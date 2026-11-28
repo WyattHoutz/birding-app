@@ -20217,7 +20217,8 @@ test('every section the report maps has a map container, wired to a renderer', a
     const start = HTML.indexOf('function ' + helper + '(');
     assert.ok(start > -1, `${helper}() should exist`);
     const body = HTML.slice(start, HTML.indexOf('\n      function ', start + 1));
-    assert.match(body, /renderMap\(/, `${helper}() must draw via renderMap()`);
+    assert.match(body, /(?:renderMap\(|phaseTimed\('[^']+',\s*renderMap\)\()/,
+      `${helper}() must draw via renderMap(), directly or through its timing wrapper`);
   }
 
   const mapped = CONTRACT.menu.filter((m) => m.map || m.appMap);
@@ -47265,7 +47266,8 @@ test('a wider chase snapshot is reprojected for a narrower radius without fetchi
   const before = app.state.fetches.length;
   const res = await A.getChase();
   assert.equal(app.state.fetches.length, before,
-    'narrowing reuses raw rows gathered farther out');
+    'narrowing reuses raw rows gathered farther out; new requests: '
+      + JSON.stringify(app.state.fetches.slice(before)));
   assert.equal(res.profile.chaseMaxMi, 5);
   assert.equal(res.cv.unseenAll.length, 2, 'the retained raw answer stays complete');
   const expectedCap = Math.max(5, res.profile.dailyDriveMi);
@@ -81884,7 +81886,7 @@ test('F330 visible Debug rendering is coalesced across an event burst', async ()
     'one cached-completion burst rebuilt the entire visible Debug log per event');
 });
 
-test('F533 diagnostics count only visible photos and export each section sort', async () => {
+test('F533 diagnostics count photo slots in the open section and export each section sort', async () => {
   const app = await boot({ storage: { ebird_report: 'hi' } });
   const A = app.window.__app, doc = app.window.document;
 
@@ -81893,15 +81895,19 @@ test('F533 diagnostics count only visible photos and export each section sort', 
   const nemesis = app.$('allUnseenBtn').closest('section');
   common.insertAdjacentHTML('beforeend',
     '<span class="thumb" data-bird="visible-a" data-q="a"></span>'
-    + '<span class="thumb" data-bird="visible-b"></span>');
+    + '<details><summary>Collapsed photos</summary>'
+    + '<span class="thumb" data-bird="visible-b"></span></details>');
   nemesis.insertAdjacentHTML('beforeend',
     '<span class="thumb" data-bird="hidden-a"></span>'
     + '<span class="thumb" data-bird="hidden-b"></span>'
     + '<span class="thumb" data-bird="hidden-c"></span>');
   const context = A.dbgContext();
-  assert.match(context, /visible photo slots on screen: 2 · 1 never queued/);
-  assert.doesNotMatch(context, /visible photo slots on screen: 5/,
-    'hidden report sections inflated the on-screen photo count');
+  assert.match(context,
+    /photo slots under the open section \(including offscreen\/collapsed\): 2 · 1 never queued/);
+  assert.doesNotMatch(context, /photo slots under the open section[^:\n]*: 5/,
+    'hidden report sections inflated the open-section photo count');
+  assert.doesNotMatch(context, /visible photo slots on screen/,
+    'collapsed or offscreen slots must not be described as physically visible');
 
   A.setRaritySort('distance');
   A.setEasySort('dist');

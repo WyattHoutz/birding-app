@@ -12,7 +12,8 @@ import time
 
 APP = Path(__file__).resolve().parents[1]
 CLOCK = str(int(time.time() * 1000))
-PATTERN = "F1551 cold|F1553 actual|F1553 held|F1553 retired|F1554"
+PATTERN = ("F1551 cold|F1553 actual|F1553 held|F1553 retired|F1554"
+           "|every section the report maps|F533 diagnostics")
 MUTATIONS = [
     ("chase omits prepared evidence", "computeChaseRows=personalEvidenceBatched(computeChaseRows);",
      "void 0;", "F1553 actual chase"),
@@ -48,6 +49,12 @@ MUTATIONS = [
      '<div id="runtime">Loading...</div>', "F1551 cold"),
     ("Today map boundary is absent", "phaseTimed('patch.map',renderMap)(mapEl, list, anchorPoint(), false);",
      "renderMap(mapEl, list, anchorPoint(), false);", "F1553 actual Today"),
+    ("timed map helper no longer delegates to the map renderer",
+     "phaseTimed('patch.map',renderMap)(mapEl, list, anchorPoint(), false);",
+     "void 0;", "every section the report maps"),
+    ("photo-slot diagnostic falsely claims physical visibility",
+     "photo slots under the open section (including offscreen/collapsed): ",
+     "visible photo slots on screen: ", "F533 diagnostics"),
 ]
 
 
