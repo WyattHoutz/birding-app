@@ -107,7 +107,7 @@ MUTATIONS = [
      "if (_stakeOrigin && visibleSectionId() === 'sec-spLookupBtn')",
      "if (_stakeOrigin)", "F1547 the Mega index"),
     ("final summaries ignore delayed native evidence",
-     "native_background_ms: timingOverlap(nativeBackgroundIntervals(), gap.start, gap.end),",
+     "native_background_ms:gap.nativeKnownMs,",
      "native_background_ms: 0,", "F1548 final heartbeat"),
     ("cache counters claim unobserved loss",
      ", instrumented hits 0; heuristic only, typed/mirror reads not fully observed; loss unverified",

@@ -5267,7 +5267,7 @@
   </main>
 
   <footer>
-    <div id="runtime">Loading…</div>
+    <div id="runtime"></div>
     <!-- eBird API Terms of Use §3: "You agree to attribute eBird.org as the
          source of the data accessed via the API wherever it is used or
          displayed. Whenever possible, please accompany this with a link back to
@@ -6034,7 +6034,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.17.1';
+      var APP_VERSION = '2.17.2';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -7662,7 +7662,7 @@
         return finishReportSeenScope(base, w2, seed);
       }
       function getReportSeenScope(ignoreWatch) {
-        return personalListEvidence(activeScope(), ignoreWatch);
+        return personalListEvidence(_personalEvidenceBatch ? _personalEvidenceBatch.scope : activeScope(), ignoreWatch);
       }
       function getReportSeen() {
         if (_taxonomyModel) updateTaxonomyImpact();
@@ -8151,6 +8151,20 @@
       var _personalPreparations = {}, _personalAutoAttempts = {};
       var _personalListIntents = {}, _personalPreparationIntents = {};
       var _personalDerivedMemo = {};
+      var _personalEvidenceBatch = null;
+      function withPersonalEvidenceBatch(run) {
+        if (_personalEvidenceBatch) return run();
+        // This context ends before any promise continuation or user input can run.
+        _personalEvidenceBatch = {scope:activeScope(), evidence:{}, watch:null};
+        try { return run(); }
+        finally { _personalEvidenceBatch = null; }
+      }
+      function personalEvidenceBatched(fn) {
+        return function () {
+          var self = this, args = arguments;
+          return withPersonalEvidenceBatch(function () { return fn.apply(self,args); });
+        };
+      }
       function personalListContinuation(pending, intent, current, reload) {
         if (!intent.latest) intent.latest = pending.catch(function () {}).then(function () {
           if (!current()) throw new Error('Personal-list request was superseded.');
@@ -8241,6 +8255,14 @@
         }
       }
       function personalListEvidence(scope, ignoreWatch) {
+        if (_personalEvidenceBatch && (!scope || scope === _personalEvidenceBatch.scope)) {
+          var key = ignoreWatch ? 'official' : 'targeting';
+          return _personalEvidenceBatch.evidence[key]
+            || (_personalEvidenceBatch.evidence[key] = readPersonalListEvidence(_personalEvidenceBatch.scope, ignoreWatch));
+        }
+        return readPersonalListEvidence(scope, ignoreWatch);
+      }
+      function readPersonalListEvidence(scope, ignoreWatch) {
         var owner = personalListOwner(scope), saved = personalListRead(owner);
         var seed = window.__SEED_BIRDLIST__ || {};
         var parents = canonicalParents(seed.reportAsParents || seed.domesticParents || {});
@@ -10107,7 +10129,7 @@
           ? window.performance.now() : null;
       }
       var _lastBeatMonotonic = heartbeatMonotonic(), _heartbeatGaps = [], _nativeLifecycleEvents = [];
-      var _nativeLifecycleBound = false, _nativeLifecycleObserved = false;
+      var _nativeLifecycleBound = false, _nativeLifecycleObserved = false, _nativeLifecycleObservedAt = 0;
       function timingOverlap(intervals, start, end) {
         var until = start, total = 0;
         intervals.slice().sort(function (a, b) { return a[0] - b[0]; }).forEach(function (range) {
@@ -10124,6 +10146,7 @@
           if (!item || !Number.isSafeInteger(item.sequence) || item.sequence <= sequence
               || ['background', 'foreground'].indexOf(item.phase) < 0
               || !Number.isFinite(item.at_ms) || item.at_ms <= 0
+              || safe.length && item.at_ms < safe[safe.length - 1].at_ms
               || !Number.isFinite(item.uptime_ms) || item.uptime_ms < 0 || item.uptime_ms < uptime) return false;
           sequence = item.sequence; uptime = item.uptime_ms;
           safe.push({sequence: sequence, phase: item.phase, at_ms: item.at_ms, uptime_ms: uptime});
@@ -10131,17 +10154,32 @@
         if (_nativeLifecycleEvents.length && (!safe.length
             || safe[safe.length - 1].sequence < _nativeLifecycleEvents[_nativeLifecycleEvents.length - 1].sequence))
           return false;
-        _nativeLifecycleEvents = safe;
+        var previous = _nativeLifecycleEvents;
+        for (var j = 0; j < safe.length; j++) {
+          var known = previous.find(function (item) { return item.sequence === safe[j].sequence; });
+          if (known && (known.phase !== safe[j].phase || known.at_ms !== safe[j].at_ms
+              || known.uptime_ms !== safe[j].uptime_ms)) return false;
+          var last = previous[previous.length - 1];
+          if (last && safe[j].sequence > last.sequence
+              && (safe[j].uptime_ms < last.uptime_ms || safe[j].at_ms < last.at_ms)) return false;
+        }
+        _nativeLifecycleEvents = previous.concat(safe.filter(function (item) {
+          return !previous.some(function (known) { return known.sequence === item.sequence; });
+        })).sort(function (a, b) { return a.sequence - b.sequence; }).slice(-24);
         _nativeLifecycleObserved = true;
+        _nativeLifecycleObservedAt = Date.now();
+        reconciledHeartbeatGaps();
         if (window.__audit) window.__audit.event('native.lifecycle', {
           category: 'lifecycle', outcome: 'ok', tags: ['performance'],
           attrs: {clock: 'native-wall-and-system-uptime', native_observed: true, events: safe}
         });
         return true;
       }
-      function nativeBackgroundIntervals() {
-        var start = null, ranges = [];
+      function nativeBackgroundIntervals(includeOpen) {
+        var start = null, ranges = [], sequence = null;
         _nativeLifecycleEvents.forEach(function (item) {
+          if (sequence != null && item.sequence !== sequence + 1) start = null;
+          sequence = item.sequence;
           if (item.phase === 'background') {
             if (start == null) start = item.at_ms;
           } else {
@@ -10149,6 +10187,8 @@
             start = null;
           }
         });
+        if (includeOpen !== false && start != null && _nativeLifecycleObservedAt > start)
+          ranges.push([start, _nativeLifecycleObservedAt]);
         return ranges;
       }
       function heartbeat() {
@@ -10171,12 +10211,43 @@
           + '; cause and provider time unverified; overlap provisional at observation time.');
       }
       function reconciledHeartbeatGaps() {
+        var intervals = nativeBackgroundIntervals(false), events = _nativeLifecycleEvents;
+        var contiguous = events.every(function (item, i) {
+          return !i || item.sequence === events[i - 1].sequence + 1;
+        });
         return _heartbeatGaps.map(function (gap) {
-          return Object.assign({}, gap, {
-            native_background_ms: timingOverlap(nativeBackgroundIntervals(), gap.start, gap.end),
-            lifecycle_evidence: _nativeLifecycleObserved
-              ? 'recorded-events-reconciled' : 'unknown-no-native-evidence'
-          });
+          var merged = [];
+          (gap.nativeRanges || []).concat(intervals).map(function (range) {
+            return [Math.max(gap.start, gap.nativeArchivedUntil || 0, range[0]), Math.min(gap.end, range[1])];
+          }).filter(function (range) { return range[1] > range[0]; })
+            .sort(function (a,b) { return a[0] - b[0]; }).forEach(function (range) {
+              var last = merged[merged.length - 1];
+              if (last && range[0] <= last[1]) last[1] = Math.max(last[1],range[1]);
+              else merged.push(range);
+            });
+          if (merged.length > 32) {
+            var archived = merged.splice(0,merged.length - 32);
+            gap.nativeArchivedMs = (gap.nativeArchivedMs || 0)
+              + timingOverlap(archived,gap.start,gap.end);
+            gap.nativeArchivedUntil = archived[archived.length - 1][1];
+            gap.nativeTruncated = true;
+          }
+          gap.nativeKnownMs = (gap.nativeArchivedMs || 0) + timingOverlap(merged,gap.start,gap.end);
+          gap.nativeRanges = merged;
+          gap.nativeCovered = gap.nativeCovered || !!(events.length && contiguous
+            && events[0].at_ms <= gap.start && events[events.length - 1].at_ms >= gap.end);
+          var covered = gap.nativeCovered && !gap.nativeTruncated;
+          var known = (gap.nativeArchivedMs || 0) + timingOverlap(
+            gap.nativeRanges.concat(nativeBackgroundIntervals()),Math.max(gap.start,gap.nativeArchivedUntil || 0),gap.end);
+          return {start:gap.start,end:gap.end,monotonic_gap_ms:gap.monotonic_gap_ms,
+            native_background_ms:gap.nativeKnownMs,
+            native_background_provisional_ms:known,
+            lifecycle_coverage:covered ? 'complete' : 'incomplete',
+            native_background_interpretation:covered ? 'recorded-overlap'
+              : 'known-minimum-incomplete-coverage',
+            lifecycle_evidence:!_nativeLifecycleObserved ? 'unknown-no-native-evidence'
+              : covered || gap.nativeKnownMs > 0 ? 'recorded-events-reconciled'
+              : 'unknown-incomplete-native-coverage'};
         });
       }
       function heartbeatStart() {
@@ -25710,8 +25781,10 @@
         }
       }
       function watchCodes() {
+        if (_personalEvidenceBatch && _personalEvidenceBatch.watch) return _personalEvidenceBatch.watch;
         var out = {};
         getWatchlist().forEach(function (e) { if (e.code) out[e.code] = 1; });
+        if (_personalEvidenceBatch) _personalEvidenceBatch.watch = out;
         return out;
       }
       function isWatched(code) {
@@ -27257,16 +27330,29 @@
       var _locIdx = { slug: null, t: 0, idx: null };
       // A captured resolver cannot carry personal membership into another owner.
       function seenResolver() {
+        if (_personalEvidenceBatch) {
+          var evidence = personalListEvidence();
+          return function (code, name) { return personalMembership(evidence, code, name); };
+        }
         var owner = personalListKey(personalListOwner()), generation = _identityGeneration;
         return function (code, name) {
           if (generation !== _identityGeneration || owner !== personalListKey(personalListOwner())) return null;
           return personalMembership(personalListEvidence(), code, name);
         };
       }
-      function locSpeciesIndex(patchScope) {
+      function locSpeciesIndex(patchScope, batchIndex) {
         var slug = chaseAcquisitionProfile().slug, c = cachedChaseForScope();
         if (!c || !c.cv) return {};
-        if (!patchScope && _locIdx.idx && _locIdx.slug === slug && _locIdx.t === c.t) return _locIdx.idx;
+        var evidence = personalListEvidence(), seed = window.__SEED_BIRDLIST__ || {};
+        var identity = [slug,c,c.cv,c.cv.merged,c.t,personalListKey(personalListOwner()),
+          evidence.species,evidence.needsProof,evidence.complete,evidence.savedAt,evidence.stale,
+          _taxonomyModel,_taxonomyMeta,_taxonomyUnresolved,seed.reportAsParents,seed.domesticParents,
+          patchScope && patchScope.cacheIdentity,patchScope && patchScope.effectiveRegion,
+          patchScope && patchScope.publicEvidence,patchScope && _patchBoundaries[patchScope.effectiveRegion]];
+        var memo = batchIndex || (!patchScope ? _locIdx : null);
+        if (memo && memo.idx && memo.identity && identity.every(function (value, i) {
+          return value === memo.identity[i];
+        })) return memo.idx;
         var idx = {}, isSeen = seenResolver();
         (patchScope ? patchEvidenceRows(c.cv.merged || [], patchScope) : c.cv.merged || []).forEach(function (r) {
           if (!r.locId || !r.code) return;
@@ -27298,7 +27384,7 @@
             seen: isSeen(r.code, r.name)
           };
         });
-        if (!patchScope) _locIdx = { slug: slug, t: c.t, idx: idx };
+        if (memo) { memo.slug = slug; memo.t = c.t; memo.identity = identity; memo.idx = idx; }
         return idx;
       }
       // A card that showed the seen list while hiding the unseen one would
@@ -27899,7 +27985,8 @@
         function finish(el) {
           progress.forEach(function (item) { if (item.el === el) item.end(); });
         }
-        var isSeen = seenResolver();
+        var batchIndex = {}, personalOwner = personalListKey(personalListOwner());
+        var personalGeneration = _identityGeneration;
         var directoryPlaces = {};
         if (patchScope) try {
           var directory = _persistence.peekJson(hotspotCacheKey(getRegion()));
@@ -27939,8 +28026,11 @@
           }
           var place = directoryPlaces[lid]
             || { locId: lid, lat: el.getAttribute('data-lat'), lng: el.getAttribute('data-lng') };
-          return locRecentSpecies(lid, days, work, patchScope, place).then(function (rows) {
-            if (!scopeCurrent(scope) || !workCurrent(work)) return;
+          return locRecentSpecies(lid, days, work, patchScope, place).then(personalEvidenceBatched(function (rows) {
+            if (!scopeCurrent(scope) || !workCurrent(work) || !el.isConnected
+                || personalGeneration !== _identityGeneration
+                || personalOwner !== personalListKey(personalListOwner())) return;
+            var isSeen = seenResolver();
             var scoredRows = [];
             try {
               var scored = JSON.parse(el.getAttribute('data-scored') || '[]');
@@ -27962,7 +28052,7 @@
             // same source the card's own "1 rarity" sub-header counts. Without
             // it this pass rewrote every row as `rare: 0` and the rarity the
             // header was counting had no marker on any row.
-            var bucket = lid ? (locSpeciesIndex(patchScope)[lid] || {}) : {};
+            var bucket = lid ? (locSpeciesIndex(patchScope, batchIndex)[lid] || {}) : {};
             var groupRare = {};
             Object.keys(bucket).forEach(function (code) {
               var key = resolveSpecies(code, parentOf);
@@ -28104,7 +28194,7 @@
             }
             updateHydratedYieldFacts(root);
             hydratePhotos(slot);
-          }).catch(function (error) {
+          })).catch(function (error) {
             if (error && error.queueCancelled) return;
             if (scopeCurrent(scope) && workCurrent(work) && el.isConnected) {
               var slot = el.querySelector('.hslists'), failure = document.createElement('div');
@@ -28163,7 +28253,7 @@
           return d && d.species && (d.species.length > 0
             || (includeSeen && d.seenSpecies && d.seenSpecies.length > 0));
         });
-        renderMap(mapEl, list, anchorPoint(), false);
+        phaseTimed('patch.map',renderMap)(mapEl, list, anchorPoint(), false);
         listEl.innerHTML = '';
         if (!list.length) {
           listEl.innerHTML = '<div class="status">No hotspot in range is holding '
@@ -63414,7 +63504,7 @@
           var _orphan = visible
             ? visible.querySelectorAll('.thumb[data-bird]:not([data-q])').length : 0;
           if (_all) {
-            add('visible photo slots on screen: ' + _all + ' · ' + _orphan
+            add('photo slots under the open section (including offscreen/collapsed): ' + _all + ' · ' + _orphan
               + ' never queued' + (_orphan ? '  <-- a section forgot hydratePhotos()' : ''));
           }
         } catch (e) {}
@@ -63771,6 +63861,11 @@
       renderSurge=phaseTimed('feed.render',renderSurge);
       renderEventFeed=phaseTimed('feed.render',renderEventFeed,
         function (args) { return {rows:((args[1] || {}).rows || []).length}; });
+      projectChaseResult=phaseTimed('chase.projection',projectChaseResult);
+      computeChaseRows=personalEvidenceBatched(computeChaseRows);
+      renderDestinations=phaseTimed('patch.cards',personalEvidenceBatched(renderDestinations),
+        function (args) { return {rows:(args[0] || []).length}; });
+      hydrateLocSpecies=phaseTimed('patch.hydration',hydrateLocSpecies);
       dbgText=phaseTimed('debug.format',dbgText);
       dbgRender=phaseTimed('debug.render',dbgRender);
       var timedShowSection=phaseTimed('navigation.setup',showSection);
@@ -65614,6 +65709,7 @@
         sleepReset: function () {
           _sleptMs = 0; _lastBeat = Date.now(); _lastBeatMonotonic = heartbeatMonotonic();
           _wokeAt = 0; _heartbeatGaps = []; _nativeLifecycleEvents = []; _nativeLifecycleObserved = false;
+          _nativeLifecycleObservedAt = 0;
         },
         noteNativeLifecycle: noteNativeLifecycle,
         fgActiveRuntimeMs: fgActiveRuntimeMs,
@@ -66047,6 +66143,7 @@
         hotspotCard: hotspotCard, speciesListHtml: speciesListHtml,
         quickPatchSpeciesFromChase: quickPatchSpeciesFromChase,
         locSpeciesSplit: locSpeciesSplit, locSpeciesIndex: locSpeciesIndex,
+        projectChaseResult: projectChaseResult,
         computeHotspots: computeHotspots, splitHotspotBirds: splitHotspotBirds,
         setEasySort: setEasySort, easySortRows: easySortRows, renderEasyMisses: renderEasyMisses,
         hotspotFeeds: hotspotFeeds, hotspotCachedDays: hotspotCachedDays,

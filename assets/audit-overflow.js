@@ -5941,9 +5941,11 @@ server.listen(0, '127.0.0.1', () => {
     if (process.env.AUDIT_FOCUS === 'hotfix') {
       console.log(JSON.stringify(report.map(r=>({label:r.label,hotfixGeometry:r.hotfixGeometry,
         fixtureError:r.fixtureError,over:r.over,docScrollW:r.docScrollW})), null, 2));
-      process.exit(report.length===8
+      process.exit(report.length===9
         && report.some(r=>r.hotfixGeometry && r.hotfixGeometry.focusPreserved
           && r.hotfixGeometry.feedback)
+        && report.some(r=>r.hotfixGeometry && r.hotfixGeometry.cards===40
+          && r.hotfixGeometry.zoomResponded)
         && report.every(r=>r.hotfixGeometry && !r.fixtureError
         && r.over<=.5 && r.docScrollW<=WIDTH+.5) ? 0 : 1);
     }

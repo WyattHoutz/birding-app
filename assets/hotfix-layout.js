@@ -29,6 +29,8 @@ async function hotfixLayout(scan) {
       const status=doc.getElementById('startupStatus'), rect=status && status.getBoundingClientRect();
       check(status && !status.hidden && rect.width>0 && rect.height>0,
         'startup must expose visible truthful feedback');
+      check(!doc.getElementById('runtime').textContent.trim(),
+        'the footer must not duplicate the opening status');
       check(document.getElementById('startupStatus').hidden
         && document.querySelector('main').getAttribute('aria-busy')!=='true',
         'the actual initialized app must release startup protection');
@@ -251,6 +253,52 @@ async function hotfixLayout(scan) {
       if(descriptor) Object.defineProperty(navigator,'clipboard',descriptor);
       else delete navigator.clipboard;
     }
+  });
+  await record('F1553 actual cached forty-card Today scroll and map controls', async () => {
+    const profile=A.chaseAcquisitionProfile(),scope=A.activeScope();
+    const places=Array.from({length:40},(_,i)=>({
+      locId:'LCHROMEBATCH'+i,locName:'Representative cached patch '+i,
+      lat:47.75+i*.001,lng:-122.16,dist:1,score:1,rare:1,
+      species:[{code:'coripl',name:'Common Ringed Plover',dateStr:A.todayStr(),subId:'SCHROMEBATCH'+i}]
+    }));
+    const merged=places.map(place=>({...place,code:'coripl',name:'Common Ringed Plover',kind:'Rarity',
+      dateStr:A.todayStr(),state:'US-WA'}));
+    const source={profile,t:Date.now(),cv:{merged}};
+    const root=document.getElementById('destResults'),map=document.getElementById('destMap');
+    const patch=window.BirdLogic.patchEvidence;
+    let builds=0;
+    window.BirdLogic.patchEvidence=function(rows,...args) {
+      if(rows===merged) builds++;
+      return patch(rows,...args);
+    };
+    try {
+      A.seedChase(profile.slug,source);
+      places.forEach(place=>A.seedEbirdCache('data/obs/'+place.locId+'/recent?back=3',[{
+        speciesCode:'coripl',comName:'Common Ringed Plover',locId:place.locId,
+        lat:place.lat,lng:place.lng,subnational1Code:'US-WA',obsDt:A.todayStr(),subId:'S'+place.locId
+      }]));
+      A.showSection('sec-destBtn',{load:false});
+      const started=performance.now();
+      A.renderDestinations(places,map,root,true,false,scope);
+      const cardBuildMs=performance.now()-started;
+      await A.hydrateLocSpecies(root,null,scope);
+      await paint();
+      const cards=[...root.querySelectorAll('[data-hsloc]')];
+      check(cards.length===40 && builds===1,'cached owned cards must share one qualified whole-snapshot index');
+      check(!root.querySelector('.patch-loading,.patch-load-error'),'all cached cards must settle');
+      const rect=map.getBoundingClientRect(),zoom=map.querySelector('.leaflet-control-zoom-in');
+      check(rect.width>0 && rect.height>0 && zoom,'the actual Leaflet map and zoom control must be visible');
+      const pane=map.querySelector('.leaflet-marker-pane'),before=pane.innerHTML;
+      zoom.click();await paint();
+      check(pane.innerHTML!==before,'the actual zoom click must move marker geometry');
+      cards.at(-1).scrollIntoView({block:'end'});await paint();
+      const last=cards.at(-1).getBoundingClientRect();
+      check(window.scrollY>0 && last.bottom<=window.innerHeight+1,'the last cached card must remain reachable by scrolling');
+      const measurements={cards:cards.length,indexBuilds:builds,cardBuildMs,map:rect.toJSON(),
+        lastCard:last.toJSON(),scrollY:window.scrollY,zoomResponded:true,nativeWhiteScreenVerified:false};
+      window.scrollTo(0,0);await paint();
+      return measurements;
+    } finally {window.BirdLogic.patchEvidence=patch;}
   });
   return results;
 }

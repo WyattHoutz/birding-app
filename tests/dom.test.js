@@ -93,6 +93,277 @@ function surgeSourceRoot(app, expand = true) {
   return root;
 }
 
+async function nativeBatchFixture(options = {}) {
+  const fixed=Number(process.env.BIRDCHASER_BATCH_CLOCK);
+  const DateControl=Number.isFinite(fixed) && fixed>0 ? class extends Date {
+    constructor(...args) {super(...(args.length?args:[fixed]));}
+    static now() {return fixed;}
+  } : Date;
+  const app = await boot({sample:false,indexedDB:new IDBFactory(),Date:DateControl,...options});
+  const A = app.window.__app;
+  const taxa = Array.from({length:53}, (_,i) => ({code:'batchbird'+i,name:'Batch bird '+i}));
+  await seedSeen(app,taxa.slice(0,20).map(row=>row.code),null,taxa);
+  const profile = A.chaseAcquisitionProfile();
+  const file = app.window.BirdLogic.planFeeds(profile).find(feed=>feed.kind==='notable').file;
+  const rows = Array.from({length:500},(_,i)=>({
+    speciesCode:taxa[i%53].code,comName:taxa[i%53].name,
+    locId:'LBATCH'+i%40,locName:'Public batch patch '+i%40,
+    lat:47.75,lng:-122.16,subnational1Code:'US-WA',locationPrivate:false,
+    subId:'SBATCH'+i,obsDt:recentObsStamp(),howMany:1
+  }));
+  const raw = {[file]:rows};
+  const source = {profile,t:Date.now(),rows:raw,cv:A.computeChaseRows(profile,profile.slug,raw)};
+  assert.ok(source.cv.merged.length>0,'the measured consumer must have real merged evidence');
+  A.seedChase(profile.slug,source);
+  const places = Array.from({length:40},(_,i)=>({
+    locId:'LBATCH'+i,locName:'Public batch patch '+i,lat:47.75,lng:-122.16,
+    dist:1,score:1,rare:1,species:[{code:'batchbird20',name:'Batch bird 20',
+      dateStr:recentObsStamp(),subId:'SBATCH'+i}]
+  }));
+  places.forEach(place=>A.seedEbirdCache('data/obs/'+place.locId+'/recent?back=3',
+    rows.filter(row=>row.locId===place.locId)));
+  return {app,A,profile,raw,source,places,taxa};
+}
+
+test('F1553 actual chase and forty-card consumers prepare personal evidence once per synchronous batch', async () => {
+  const {app,A,profile,raw,places}=await nativeBatchFixture();
+  const W=app.window,proto=W.Storage.prototype,get=proto.getItem;
+  let reads=0,total=0;
+  proto.getItem=function(key) {
+    total++;
+    if(String(key).includes(A.PERSONAL_LIST_NS)) reads++;
+    return get.call(this,key);
+  };
+  try {
+    const control=JSON.stringify(A.computeChaseRows(profile,profile.slug,raw));
+    reads=0;total=0;
+    assert.equal(JSON.stringify(A.computeChaseRows(profile,profile.slug,raw)),control);
+    const chase={personalReads:reads,getters:total};
+    reads=0;total=0;
+    A.renderDestinations(places,app.$('destMap'),app.$('destResults'),true);
+    const cards={personalReads:reads,getters:total};
+    assert.equal(app.$('destResults').querySelectorAll('[data-hsloc]').length,40);
+    console.log('F1553 actual synchronous batches',JSON.stringify({chase,cards,
+      chaseDigest:crypto.createHash('sha256').update(control).digest('hex'),
+      cardDigest:crypto.createHash('sha256').update(app.$('destResults').textContent).digest('hex')}));
+    if(process.env.BIRDCHASER_BATCH_OUTPUT) fs.writeFileSync(process.env.BIRDCHASER_BATCH_OUTPUT,
+      JSON.stringify({chase:JSON.parse(control),cards:app.$('destResults').textContent}));
+    assert.ok(chase.personalReads<=2,'500 observations must not reread owned personal history per observation: '+chase.personalReads);
+    assert.ok(cards.personalReads<=2,'card splits and markers must share one prepared personal answer: '+cards.personalReads);
+    assert.ok(chase.getters<1000 && cards.getters<20000,
+      'prepared evidence must also remove repeated owner/watch predicates, not just snapshot reads');
+    await seedSeen(app,['batchbird20']);
+    A.renderDestinations(places,app.$('destMap'),app.$('destResults'),true);
+    assert.equal(app.$('destResults').querySelectorAll('.needflag').length,0,
+      'a subsequent batch must reread changed personal history, not cache absence');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {proto.getItem=get;W.close();}
+});
+
+test('F1553 actual owned scoped hydration shares a qualified index and observes same-time progressive views', async () => {
+  const {app,A,source,places,profile}=await nativeBatchFixture({fetch:()=>[]});
+  const W=app.window,patch=W.BirdLogic.patchEvidence,scope=A.activeScope();
+  let builds=0;
+  W.BirdLogic.patchEvidence=function(rows,...args) {
+    if(rows===source.cv.merged) builds++;
+    return patch(rows,...args);
+  };
+  try {
+    A.showSection('sec-destBtn',{load:false});
+    A.renderDestinations(places,app.$('destMap'),app.$('destResults'),true,false,scope);
+    await A.hydrateLocSpecies(app.$('destResults'),null,scope);
+    assert.equal(builds,1,'one owned hydration batch must not qualify the whole snapshot forty times');
+    assert.equal(app.$('destResults').querySelector('.patch-loading,.patch-load-error'),null);
+    assert.equal(app.$('destResults').querySelectorAll('[data-hsloc]').length,40);
+    assert.equal(app.state.fetches.filter(url=>/data\/obs\/LBATCH/.test(url)).length,0,
+      'cached hydration is processing, not forty new provider requests');
+    const prior=A.locSpeciesIndex(scope);
+    const unscoped=A.locSpeciesIndex();
+    const newer={...source,cv:{...source.cv,merged:[...source.cv.merged,{
+      locId:'LBATCHNEW',code:'batchbird21',name:'Batch bird 21',kind:'Rarity',
+      dateStr:recentObsStamp(2),state:'US-WA',lat:47.75,lng:-122.16
+    },{
+      locId:'LBATCHNEW',code:'batchbird21',name:'Batch bird 21',kind:'Need',
+      dateStr:recentObsStamp(),state:'US-WA',lat:47.75,lng:-122.16
+    },{
+      locId:'LBATCHFOREIGN',code:'batchbird21',name:'Batch bird 21',kind:'Rarity',
+      dateStr:recentObsStamp(),state:'US-OR',lat:45.5,lng:-122.6
+    }]}};
+    A.seedChase(profile.slug,newer);
+    assert.equal(A.locSpeciesIndex(scope).LBATCHNEW.batchbird21.rare,1,
+      'a replaced source/view at the same timestamp is fresh evidence');
+    assert.equal(prior.LBATCHNEW,undefined,'preparing an index must not mutate prior evidence');
+    assert.equal(A.locSpeciesIndex(scope).LBATCHFOREIGN,undefined,
+      'a qualified index cannot admit foreign positive rarity evidence');
+    assert.equal(Object.keys(A.locSpeciesIndex({...scope,effectiveRegion:'US-OR'})).some(key=>key==='LBATCH0'),false,
+      'changing geographic scope must change index eligibility');
+    assert.ok(A.locSpeciesIndex().LBATCHNEW,'same-time new source must invalidate the unscoped memo');
+    assert.equal(A.locSpeciesIndex().LBATCHNEW.batchbird21.rare,1,
+      'the existing unscoped memo must also key source/view references, not only time');
+    assert.equal(unscoped.LBATCHNEW,undefined);
+    A.seedChase(profile.slug,{...newer,cv:{...newer.cv,merged:[...newer.cv.merged].reverse()}});
+    assert.equal(A.locSpeciesIndex(scope).LBATCHNEW.batchbird21.rare,1,
+      'an older notable row that loses the date comparison must still preserve rarity');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {W.BirdLogic.patchEvidence=patch;W.close();}
+});
+
+test('F1553 held hydration rechecks personal and progressive evidence after awaits without discarding scored birds', async () => {
+  const {app,A,source,places,profile,taxa}=await nativeBatchFixture({fetch:()=>[]});
+  const W=app.window,scope=A.activeScope(),root=app.$('destResults');
+  let first,second;
+  try {
+    A.showSection('sec-destBtn',{load:false});
+    for (const [i,set] of [[0,resolve=>{first=resolve;}],[1,resolve=>{second=resolve;}]]) {
+      A.seedEbirdCache('data/obs/'+places[i].locId+'/recent?back=3',new Promise(set));
+    }
+    A.renderDestinations(places.slice(0,2),app.$('destMap'),root,true,false,scope);
+    const pending=A.hydrateLocSpecies(root,null,scope);
+    const row=(i)=>({speciesCode:'batchbird20',comName:'Batch bird 20',locId:places[i].locId,
+      lat:47.75,lng:-122.16,subnational1Code:'US-WA',obsDt:recentObsStamp(),subId:'SLATE'+i});
+    first([row(0)]);
+    await waitFor(()=>root.querySelector('[data-hsloc="LBATCH0"]').getAttribute('data-unseen-n')==='1',
+      'first current card finishes while second response is pending');
+    await seedSeen(app,['batchbird20'],null,taxa);
+    A.seedChase(profile.slug,{...source,cv:{...source.cv,merged:[{
+      code:'batchbird20',name:'Batch bird 20',locId:'LBATCH1',kind:'Rarity',
+      dateStr:recentObsStamp(),state:'US-WA',lat:47.75,lng:-122.16
+    }]}});
+    second([row(1)]);
+    await pending;
+    const card=root.querySelector('[data-hsloc="LBATCH1"]');
+    assert.equal(card.getAttribute('data-unseen-n'),'0','fresh personal completion must not inherit earlier absence');
+    assert.match(card.textContent,/Batch bird 20/,'known seen evidence remains on the card');
+    assert.equal(card.querySelector('.needflag,.rarebadge'),null,'seen rows lose target flags, not the bird');
+    assert.equal(await A.setWatchlist([{code:'batchbird20',name:'Batch bird 20'}]),true);
+    const updated=A.computeChaseRows(profile,profile.slug,source.rows);
+    assert.ok(updated.unseenAll.some(row=>row.code==='batchbird20'),'next batch honors the new explicit Watch choice');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(first)first([]);if(second)second([]);W.close();}
+});
+
+test('F1553 retired hydration cannot publish after profile or scope replacement', async () => {
+  for(const change of ['scope','profile']) {
+    const {app,A,places}=await nativeBatchFixture({fetch:()=>[]});
+    const W=app.window,root=app.$('destResults'),scope=A.activeScope();
+    let release;
+    try {
+      A.showSection('sec-destBtn',{load:false});
+      A.seedEbirdCache('data/obs/LBATCH0/recent?back=3',new Promise(resolve=>{release=resolve;}));
+      A.renderDestinations(places.slice(0,1),app.$('destMap'),root,true,false,scope);
+      const before=root.querySelector('.hslists').textContent;
+      const pending=A.hydrateLocSpecies(root,null,scope);
+      if(change==='scope') A.setCountyView('US-WA-033');
+      else W.localStorage.setItem(A.BC_PROFILE_PTR,'native-batch-other-profile');
+      release([{speciesCode:'batchbird21',comName:'Retired response sentinel',locId:'LBATCH0',
+        lat:47.75,lng:-122.16,subnational1Code:'US-WA',obsDt:recentObsStamp()}]);
+      assert.equal(await pending,false,change+' owner must retire');
+      assert.equal(root.querySelector('.hslists')?.textContent || '',change==='profile'?before:'',
+        'an obsolete response cannot write current card evidence');
+      assert.doesNotMatch(root.textContent,/Retired response sentinel/);
+    } finally {if(release)release([]);W.close();}
+  }
+});
+
+test('F1553 actual Today consumers expose bounded sanitized opt-in projection card map and hydration spans', async () => {
+  const {app,A,source,places,profile}=await nativeBatchFixture({fetch:()=>[]});
+  const W=app.window;
+  let copied='';
+  Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+    writeText(text) {copied=text;return Promise.resolve();}
+  }});
+  try {
+    app.$('dbgTimingsToggle').click();
+    A.showSection('sec-destBtn',{load:false});
+    A.projectChaseResult(source,profile,profile.slug,A.activeScope());
+    A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true);
+    await A.hydrateLocSpecies(app.$('destResults'),null,A.activeScope());
+    app.$('dbgCopy').click();
+    const evidence=JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]);
+    for(const phase of ['chase.projection','patch.cards','patch.map','patch.hydration']) {
+      assert.ok(evidence.samples.some(sample=>sample.phase===phase && sample.elapsedMs>=0),
+        'actual consumer must record '+phase);
+    }
+    assert.ok(evidence.samples.length<=64);
+    assert.doesNotMatch(JSON.stringify(evidence),/batchbird|LBATCH|47\.75|-122\.16/);
+    assert.match(evidence.interpretation,/not CPU or physical paint/);
+  } finally {W.close();}
+});
+
+test('F1554 actual diagnostic retains historical overlap across rollover and rejects conflicting snapshots', async () => {
+  const app=await boot(),A=app.window.__app,date=app.window.Date,original=date.now,base=original();
+  const event=(sequence,phase,at)=>({sequence,phase,at_ms:base+at,uptime_ms:at});
+  const gaps=()=>JSON.parse(A.dbgContext().match(/Heartbeat observations.*: (\[[^\n]+\])/)[1]);
+  try {
+    date.now=()=>base;A.sleepReset();
+    date.now=()=>base+31000;A.heartbeat();
+    const first=[event(1,'background',10000),event(2,'foreground',30000)];
+    assert.equal(A.noteNativeLifecycle({events:first}),true);
+    assert.equal(gaps()[0].native_background_ms,20000);
+    const rollover=Array.from({length:12},(_,i)=>event(i+3,i%2?'foreground':'background',100000+i*1000));
+    assert.equal(A.noteNativeLifecycle({events:rollover}),true);
+    assert.equal(gaps()[0].native_background_ms,20000,
+      'eviction is not evidence of zero historical background overlap');
+    assert.equal(gaps()[0].lifecycle_coverage,'incomplete');
+    const before=JSON.stringify(gaps());
+    assert.equal(A.noteNativeLifecycle({events:[...rollover.slice(0,-1),
+      {...rollover.at(-1),at_ms:base+999999}]}),false,'same sequence cannot rewrite a prior clock');
+    assert.equal(A.noteNativeLifecycle({events:[event(15,'background',1000)]}),false,
+      'newer sequence with an older uptime cannot extend the observed session');
+    assert.equal(JSON.stringify(gaps()),before,'invalid snapshots cannot erase known history');
+    date.now=()=>base;A.sleepReset();
+    date.now=()=>base+201000;A.heartbeat();
+    for(let offset=0;offset<80;offset+=12) {
+      A.noteNativeLifecycle({events:Array.from({length:Math.min(12,80-offset)},(_,i)=>
+        event(offset+i+1,(offset+i)%2?'foreground':'background',2000+(offset+i)*2000))});
+    }
+    assert.equal(gaps()[0].native_background_ms,80000,
+      'bounded interval history must preserve the already established floor after its own rollover');
+    assert.equal(gaps()[0].lifecycle_coverage,'incomplete');
+  } finally {date.now=original;app.window.close();}
+});
+
+test('F1551 cold markup exposes only one opening status and preserves attribution', () => {
+  const dom=new JSDOM(HTML),D=dom.window.document;
+  try {
+    assert.match(D.getElementById('startupStatus').textContent,/Opening Bird Chaser/);
+    assert.equal(D.getElementById('runtime').textContent.trim(),'',
+      'the separate runtime footer must not repeat the startup loading placeholder');
+    assert.match(D.querySelector('footer').textContent,/eBird|Bird Chaser/);
+  } finally {dom.window.close();}
+});
+
+test('F1554 diagnostics distinguish covered zero from unavailable coverage and reconcile late overlapping pairs', async () => {
+  const app=await boot(),A=app.window.__app,date=app.window.Date,original=date.now,base=original();
+  const event=(sequence,phase,at)=>({sequence,phase,at_ms:base+at,uptime_ms:at});
+  const gaps=()=>JSON.parse(A.dbgContext().match(/Heartbeat observations.*: (\[[^\n]+\])/)[1]);
+  try {
+    date.now=()=>base;A.sleepReset();
+    date.now=()=>base+31000;A.heartbeat();
+    assert.equal(gaps()[0].lifecycle_evidence,'unknown-no-native-evidence');
+    A.noteNativeLifecycle({events:[event(1,'foreground',0),event(2,'foreground',31000)]});
+    assert.equal(gaps()[0].native_background_ms,0);
+    assert.equal(gaps()[0].lifecycle_coverage,'complete');
+    assert.equal(gaps()[0].lifecycle_evidence,'recorded-events-reconciled');
+    A.sleepReset();
+    date.now=()=>base+62000;A.heartbeat();
+    A.noteNativeLifecycle({events:[event(5,'foreground',61000)]});
+    assert.equal(gaps()[0].lifecycle_evidence,'unknown-incomplete-native-coverage');
+    assert.equal(gaps()[0].lifecycle_coverage,'incomplete');
+    A.sleepReset();
+    date.now=()=>base+93000;A.heartbeat();
+    A.noteNativeLifecycle({events:[event(1,'background',70000)]});
+    assert.equal(gaps()[0].native_background_ms,0,'an open interval is not permanently established overlap');
+    assert.equal(gaps()[0].native_background_provisional_ms,23000,'open background contributes only provisionally');
+    A.noteNativeLifecycle({events:[event(1,'background',70000),event(2,'foreground',80000)]});
+    assert.equal(gaps()[0].native_background_ms,10000,
+      'a late closing event must refine a provisional open interval instead of keeping an overestimate');
+    A.noteNativeLifecycle({events:[event(1,'background',70000),event(2,'foreground',80000),
+      event(3,'background',85000),event(4,'foreground',90000)]});
+    assert.equal(gaps()[0].native_background_ms,15000,'overlapping snapshots must not double-count established intervals');
+  } finally {date.now=original;app.window.close();}
+});
+
 test('F1462 actual Bird Gen rebuilds mixed-county groups from bounded raw evidence without changing the source', async () => {
   const app = await boot();
   const A=app.window.__app, now=Date.now();
@@ -28888,8 +29159,8 @@ test('Nemesis birds ranks against the chosen anchor, with the default matching h
 
 
 test('rare means the same thing on a hotspot card and in the 7-day list', () => {
-  const idx = HTML.slice(HTML.indexOf('function locSpeciesIndex('),
-    HTML.indexOf('function locSpeciesIndex(') + 2400);
+  const indexFrom = HTML.indexOf('function locSpeciesIndex(');
+  const idx = HTML.slice(indexFrom, HTML.indexOf('function locSpeciesSplit(', indexFrom));
   assert.match(idx, /r\.kind === 'Rarity' \? 1 : 0/,
     'the hotspot index reads rare off the same field');
   // RARITY IS STICKY per species and place. Reported from the device: a Tufted
