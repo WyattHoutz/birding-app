@@ -16,6 +16,15 @@ async function hotfixLayout(scan) {
   await A.ensureActiveCountyCatalog();
   await record('F1555 F1556 F1557 saved-home painted chips and interaction', async () => {
     const prior=A.tempHome(),priorTheme=A.getTheme(),measurements=[],submenus=[],dialogs=[];
+    let resizeObserverDeliveryErrors=0;
+    const resizeError=event=>{
+      if(String(event.message).includes('ResizeObserver loop')) resizeObserverDeliveryErrors++;
+    };
+    window.addEventListener('error',resizeError);
+    const settle=async()=>{
+      await paint();await new Promise(resolve=>requestAnimationFrame(resolve));
+      check(!resizeObserverDeliveryErrors,'Home size updates must not trigger ResizeObserver delivery errors');
+    };
     function chip(home,scope,label) {
       const surface=home.querySelector('.saved-home-chip') || home;
       const style=getComputedStyle(surface),region=getComputedStyle(scope);
@@ -40,24 +49,24 @@ async function hotfixLayout(scan) {
       for(const kind of ['home','temp']) {
         if(kind==='temp') await A.saveTempHome({lat:47.8,lng:-122.3,label:'Synthetic saved trip'});
         for(const theme of A.THEMES) {
-          A.setTheme(theme);A.showMenu();await paint();
+          A.setTheme(theme);A.showMenu();await settle();
           const home=document.getElementById('hdrHome'),scope=document.getElementById('hdrScopeTag');
           const geometry=chip(home,scope,kind+'/'+theme+'/main');
           const text=scope.textContent,width=scope.getBoundingClientRect().width;
           scope.style.maxWidth=width+'px';scope.textContent=text+' '+text;
-          await paint();
+          await settle();
           const wrapped=chip(home,scope,kind+'/'+theme+'/wrapped main');
           check(wrapped.region.height>geometry.region.height,'wrapped-label control must actually add a line');
-          scope.textContent=text;scope.style.maxWidth='';await paint();
+          scope.textContent=text;scope.style.maxWidth='';await settle();
           check(home.dataset.savedBaseKind===kind,'shortcut must identify the active saved location');
           const saved=JSON.stringify([A.getHome(),A.tempHome()]);
-          home.click();await paint();
+          home.click();await settle();
           check(document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor').open,
             'shortcut must open its active editor');
           check(JSON.stringify([A.getHome(),A.tempHome()])===saved,'opening the shortcut cannot change saved locations');
           measurements.push({kind,theme,...geometry,wrapped});
           for(const section of ['sec-surgeBtn','sec-spLookupBtn','sec-rankBtn','sec-destBtn']) {
-            A.showSection(section,{load:false});await paint();
+            A.showSection(section,{load:false});await settle();
             const shortcut=document.getElementById('navHome'),tag=document.getElementById('navScopeTag');
             submenus.push({kind,theme,section,...chip(shortcut,tag,kind+'/'+theme+'/'+section)});
             check(shortcut.contains(document.elementFromPoint(
@@ -65,16 +74,16 @@ async function hotfixLayout(scan) {
               shortcut.getBoundingClientRect().top+shortcut.getBoundingClientRect().height/2)),
               'submenu shortcut must remain independently hit-testable');
             if(section==='sec-surgeBtn') {
-              A.showInfoSheet('bird-gen-feed',{});await paint();
+              A.showInfoSheet('bird-gen-feed',{});await settle();
               dialogs.push({kind,theme,...chip(shortcut,tag,kind+'/'+theme+'/dialog')});
-              document.getElementById('appSheet').querySelector('.sheetclose').click();await paint();
+              document.getElementById('appSheet').querySelector('.sheetclose').click();await settle();
               chip(shortcut,tag,kind+'/'+theme+'/closed dialog');
             }
             const before=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope(),A.personalPeriod()]);
-            shortcut.focus();shortcut.click();await paint();
+            shortcut.focus();shortcut.click();await settle();
             check(document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor').open,
               'submenu shortcut must open its active editor');
-            document.getElementById('navBack').click();await paint();
+            document.getElementById('navBack').click();await settle();
             check(!document.getElementById(section).hidden && document.activeElement===shortcut,
               'Back must restore the actual submenu and shortcut focus');
             chip(shortcut,tag,kind+'/'+theme+'/returned '+section);
@@ -86,9 +95,10 @@ async function hotfixLayout(scan) {
     } finally {
       if(prior) await A.saveTempHome(prior);else await A.clearTempHome();
       A.setTheme(priorTheme);
-      A.showMenu();await paint();
+      A.showMenu();await settle();
+      window.removeEventListener('error',resizeError);
     }
-    return {measurements,submenus,dialogs,nativeScreenshotAcceptanceVerified:false};
+    return {measurements,submenus,dialogs,resizeObserverDeliveryErrors,nativeScreenshotAcceptanceVerified:false};
   });
   await record('F1545 cold startup before app initialization', async () => {
     const frame = document.createElement('iframe');

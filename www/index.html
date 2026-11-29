@@ -65475,6 +65475,7 @@
         });
         if (!_savedHomeChipResize && typeof ResizeObserver === 'function') {
           // Match the painted chip, not the 44px button, including wrapped labels.
+          var pending = new Map(), frame = 0;
           _savedHomeChipResize = new ResizeObserver(function (entries) {
             entries.forEach(function (entry) {
               var box = entry.borderBoxSize;
@@ -65482,9 +65483,15 @@
               if (!isFinite(height) || height <= 0) height = entry.target.getBoundingClientRect().height;
               if (!height) return;
               var button = $(entry.target.id === 'hdrScopeTag' ? 'hdrHome' : 'navHome');
-              var value = height + 'px';
-              if (button && button.style.getPropertyValue('--saved-home-chip-height') !== value)
-                button.style.setProperty('--saved-home-chip-height', value);
+              if (button) pending.set(button, height + 'px');
+            });
+            if (pending.size && !frame) frame = requestAnimationFrame(function () {
+              frame = 0;
+              pending.forEach(function (value, button) {
+                if (button.style.getPropertyValue('--saved-home-chip-height') !== value)
+                  button.style.setProperty('--saved-home-chip-height', value);
+              });
+              pending.clear();
             });
           });
           ['hdrScopeTag', 'navScopeTag'].forEach(function (id) {
