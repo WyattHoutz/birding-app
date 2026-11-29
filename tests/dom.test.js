@@ -166,6 +166,41 @@ test('F1553 hotfix qualified chase projection bounds repeated geometry and rerea
   } finally {app.window.close();}
 });
 
+test('F1553 forward actual observed projection shares qualified geometry and preserves changed-boundary withholding', async () => {
+  const ring=Array.from({length:512},(_,i)=>{
+    const angle=i/512*Math.PI*2;
+    return [-122.16+Math.cos(angle),47.75+Math.sin(angle)];
+  });ring.push(ring[0]);
+  const {app,A,source}=await nativeBatchFixture({fetch:()=>[],
+    boundaryFetch:()=>Promise.resolve({ok:true,json:async()=>({regions:{
+      'US-WA':{geometry:{type:'Polygon',coordinates:[ring]}}
+    }})})
+  });
+  try {
+    const boundary=await A.ensurePatchScope(A.activeScope()),coordinates=boundary.geometry.coordinates;
+    let walks=0;
+    Object.defineProperty(boundary.geometry,'coordinates',{get(){walks++;return coordinates;}});
+    const full={...source,feedStates:Object.fromEntries(Object.keys(source.rows).map(file=>[file,'ok']))};
+    const now=app.window.Date.now(),raw=JSON.stringify(source.rows);
+    const expected=A.surgeObservedResult(full,now);
+    assert.equal(expected.merged.length,500,'actual consumer must retain the full qualified fixture');
+    walks=0;
+    const requests=app.state.fetches.length,value=A.surgeObservedResult(full,now);
+    assert.equal(JSON.stringify(value),JSON.stringify(expected),'complete observed output must survive');
+    assert.ok(walks>0 && walks<=12,'observed admission and unknown counting must share geometry: '+walks);
+    assert.equal(app.state.fetches.length,requests,'synchronous projection must not acquire new data');
+    coordinates[0]=ring.map(point=>[point[0]+10,point[1]]);
+    const changed=A.surgeObservedResult(full,now);
+    assert.equal(changed.merged.length,0,'a new call must reread in-place boundary edits');
+    assert.equal(changed.scopeWithheld,500,'unknown geographic evidence must remain explicitly withheld');
+    assert.equal(changed.evidenceRows,source.rows,'retain original source evidence for later qualification');
+    assert.equal(Object.values(A.projectBirdGenObservations(full).rows).flat().length,0,
+      'the owned raw projection itself must not retain unqualified rows behind a later filter');
+    assert.equal(JSON.stringify(source.rows),raw);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1553 hotfix actual retained favorites prepare personal evidence without retaining stale answers', async () => {
   const {app,A,taxa}=await nativeBatchFixture({fetch:()=>[]});
   const W=app.window,proto=W.Storage.prototype,get=proto.getItem;
@@ -1379,24 +1414,33 @@ test('F1548 actual lazy snapshot diagnostics distinguish ABA Mega eligibility fr
   }
 });
 
-test('F1555 Home and Temp Home header shortcuts share the region chip surface and accessible state', async () => {
+test('F1555 F1556 Home and Temp Home main and submenu shortcuts share the region chip surface and accessible state', async () => {
   for(const kind of ['home','temp']) {
     const app=await boot({storage:kind==='temp'?{
       'ebird_home_lat:shared-v1':'19.65','ebird_home_lng:shared-v1':'-155.99',
       ebird_temp_home_v1:JSON.stringify({lat:47.8,lng:-122.3,label:'Saved trip'})
     }:undefined});
     try {
-      await app.window.__app.reconcileSavedBase();app.window.__app.showMenu();
-      const home=app.$('hdrHome'),scope=app.$('hdrScope').firstElementChild;
-      const surface=app.window.getComputedStyle(home),region=app.window.getComputedStyle(scope);
-      for(const property of ['backgroundColor','borderTopWidth','borderTopStyle','borderTopColor','borderRadius','color']) {
-        assert.equal(surface[property],region[property],kind+' shortcut matches scope '+property);
+      const A=app.window.__app;
+      await A.reconcileSavedBase();
+      for(const theme of A.THEMES) {
+        A.setTheme(theme);
+        for(const [homeId,scopeId] of [['hdrHome','hdrScopeTag'],['navHome','navScopeTag']]) {
+          if(homeId==='hdrHome') A.showMenu();
+          else A.showSection('sec-surgeBtn',{load:false});
+          const home=app.$(homeId),scope=app.$(scopeId);
+          const surface=app.window.getComputedStyle(home.querySelector('.saved-home-chip') || home);
+          const region=app.window.getComputedStyle(scope);
+          for(const property of ['backgroundColor','borderTopWidth','borderTopStyle','borderTopColor','borderRadius','color']) {
+            assert.equal(surface[property],region[property],kind+'/'+theme+'/'+homeId+' matches scope '+property);
+          }
+          assert.notEqual(surface.backgroundColor,'rgba(0, 0, 0, 0)');
+          assert.notEqual(surface.borderTopStyle,'none');
+          assert.equal(home.dataset.savedBaseKind,kind);
+          assert.match(home.getAttribute('aria-label'),kind==='temp'?/Temp Home.*settings/:/Home.*settings/);
+          assert.equal(home.querySelector('svg').getAttribute('stroke'),'currentColor');
+        }
       }
-      assert.notEqual(surface.backgroundColor,'rgba(0, 0, 0, 0)');
-      assert.notEqual(surface.borderTopStyle,'none');
-      assert.equal(home.dataset.savedBaseKind,kind);
-      assert.match(home.getAttribute('aria-label'),kind==='temp'?/Temp Home.*settings/:/Home.*settings/);
-      assert.equal(home.querySelector('svg').getAttribute('stroke'),'currentColor');
       assert.deepEqual(app.state.errors,[]);
     } finally {app.window.close();}
   }

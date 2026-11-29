@@ -907,7 +907,7 @@
       margin-left: 0; white-space: normal; overflow-wrap: anywhere; }
     header > #hdrHome { grid-column: 2; display: inline-flex;
       align-items: center; justify-content: center; }
-    #hdrHome svg, #navHome svg { width: calc(22px * var(--s)); height: calc(22px * var(--s)); }
+    #hdrHome svg, #navHome svg { width: calc(22px * var(--s)); height: calc(22px * var(--s)); max-height: 100%; }
     html[data-display="large"] header > #hdrScope,
     html[data-display="high-visibility"] header > #hdrScope { grid-column: 3; }
     header .hdrscope span { display: block; }
@@ -1325,14 +1325,19 @@
     #navTitle { flex: 1 1 auto; min-width: 1px; font-weight: 800; font-size: calc(15px * var(--s)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .navregion { flex: 0 0 auto; max-width: 44%; min-width: 44px; margin-left: auto; display: inline-flex; }
     #navbar #navHome { flex: 0 0 auto; min-width: 44px; min-height: 44px; padding: 0;
-      display: inline-flex; align-items: center; justify-content: center; }
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: calc(11px * var(--s)); line-height: 1.2; }
     #navbar #navRegion { max-width: 100%; min-width: 44px; min-height: 44px;
       padding: 2px 0; border: 0; background: none; box-shadow: none; color: var(--link);
       font-size: calc(11px * var(--s)); line-height: 1.2; text-align: right;
       white-space: normal; overflow-wrap: anywhere; }
-    #navRegion .tag, #hdrScope .tag, #hdrHome { display: block; padding: 6px; color: #fff;
+    #navRegion .tag, #hdrScope .tag, #hdrHome .saved-home-chip, #navHome .saved-home-chip { display: block; padding: 6px; color: #fff;
       background: #487c64; border: 2px solid #a1bfb3; border-radius: 999px;
       font-size: inherit; font-weight: 800; white-space: normal; overflow-wrap: anywhere; }
+    #hdrHome .saved-home-chip, #navHome .saved-home-chip {
+      display: inline-flex; align-items: center; justify-content: center;
+      box-sizing: border-box; padding: 0 6px;
+      height: var(--saved-home-chip-height, calc(1.2em + 16px)); }
     .home-save-status { border: 2px solid var(--muted); border-radius: 8px; padding: 10px; }
     .home-save-status:empty { display: none; }
     .saved-location-value { overflow-wrap: anywhere; }
@@ -6036,7 +6041,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.17.4';
+      var APP_VERSION = '2.17.5';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -54611,10 +54616,11 @@
         var out = Object.assign({}, res), unknown = 0, bounded = boundedPublicRegion(scope.effectiveRegion);
         function project(rows, region) {
           if (!bounded) return (rows || []).slice();
-          var admitted = publicEvidenceFromSource(rows, scope, region);
+          var membershipCache = new Map();
+          var admitted = publicEvidenceFromSource(rows, scope, region, membershipCache);
           (rows || []).forEach(function (row) {
-            if (publicEvidenceMembership(row, scope).state === 'unknown'
-                && !publicEvidenceFromSource([row], scope, region).length) unknown++;
+            if (publicEvidenceMembership(row, scope, membershipCache).state === 'unknown'
+                && !publicEvidenceFromSource([row], scope, region, membershipCache).length) unknown++;
           });
           return admitted;
         }
@@ -65448,6 +65454,7 @@
 
       var _savedLocationEditorGeneration = 0;
       var _savedLocationReturn = null;
+      var _savedHomeChipResize;
       function refreshSavedBaseShortcuts() {
         var kind = savedBaseKind(), active = !!activeSavedBase();
         var label = kind === 'temp' ? 'Temp Home (Active)' : active ? 'Home (Active)' : 'Home (Not set)';
@@ -65455,16 +65462,35 @@
           var button = $(id);
           if (!button) return;
           if (button.dataset.savedBaseKind !== kind || !button.firstElementChild) {
-            button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+            button.innerHTML = '<span class="saved-home-chip" aria-hidden="true">'
+              + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
               + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
               + (kind === 'temp' ? '<rect x="4" y="7" width="16" height="14" rx="2"/>'
                 + '<path d="M9 7V3h6v4M8 7v14M16 7v14"/>'
-                : '<path d="M3 10.5 12 3l9 7.5M5 9v12h5v-7h4v7h5V9"/>') + '</svg>';
+                : '<path d="M3 10.5 12 3l9 7.5M5 9v12h5v-7h4v7h5V9"/>') + '</svg></span>';
           }
           button.dataset.savedBaseKind = kind;
           button.setAttribute('aria-label', 'Open ' + label + ' settings');
           button.title = label + ' settings';
         });
+        if (!_savedHomeChipResize && typeof ResizeObserver === 'function') {
+          // Match the painted chip, not the 44px button, including wrapped labels.
+          _savedHomeChipResize = new ResizeObserver(function (entries) {
+            entries.forEach(function (entry) {
+              var box = entry.borderBoxSize;
+              var height = box && (box[0] || box).blockSize;
+              if (!isFinite(height) || height <= 0) height = entry.target.getBoundingClientRect().height;
+              if (!height) return;
+              var button = $(entry.target.id === 'hdrScopeTag' ? 'hdrHome' : 'navHome');
+              var value = height + 'px';
+              if (button && button.style.getPropertyValue('--saved-home-chip-height') !== value)
+                button.style.setProperty('--saved-home-chip-height', value);
+            });
+          });
+          ['hdrScopeTag', 'navScopeTag'].forEach(function (id) {
+            if ($(id)) _savedHomeChipResize.observe($(id));
+          });
+        }
       }
       function openSavedLocationEditor(kind) {
         if (kind !== 'temp' && tempHome()) kind = 'temp';

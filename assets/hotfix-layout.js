@@ -14,8 +14,27 @@ async function hotfixLayout(scan) {
   A.cancelStalledWork();
   A.setActiveReport('wa'); A.setCountyView('');
   await A.ensureActiveCountyCatalog();
-  await record('F1555 saved-home header chip surface and interaction', async () => {
-    const prior=A.tempHome(),priorTheme=A.getTheme(),measurements=[];
+  await record('F1555 F1556 F1557 saved-home painted chips and interaction', async () => {
+    const prior=A.tempHome(),priorTheme=A.getTheme(),measurements=[],submenus=[],dialogs=[];
+    function chip(home,scope,label) {
+      const surface=home.querySelector('.saved-home-chip') || home;
+      const style=getComputedStyle(surface),region=getComputedStyle(scope);
+      const painted=surface.getBoundingClientRect(),adjacent=scope.getBoundingClientRect();
+      const target=home.getBoundingClientRect(),glyph=home.querySelector('svg').getBoundingClientRect();
+      const regionTarget=scope.closest('button').getBoundingClientRect();
+      for(const property of ['backgroundColor','borderTopWidth','borderTopStyle','borderTopColor','borderRadius','color']) {
+        check(style[property]===region[property],label+' surface differs at '+property);
+      }
+      check(style.backgroundColor!=='rgba(0, 0, 0, 0)' && style.borderTopStyle!=='none',
+        label+' must have a visible filled bordered surface');
+      check(Math.abs(painted.height-adjacent.height)<=.5,label+' painted height must match the region chip');
+      check(target.width>=43.5 && target.height>=43.5,label+' must retain its 44px touch target');
+      check(regionTarget.width>=43.5 && regionTarget.height>=43.5,label+' region must retain its 44px touch target');
+      check(glyph.width>=18 && glyph.height>=18 && glyph.top>=painted.top
+        && glyph.bottom<=painted.bottom+.5,label+' glyph must remain readable and unclipped');
+      return {target:target.toJSON(),regionTarget:regionTarget.toJSON(),painted:painted.toJSON(),region:adjacent.toJSON(),
+        background:style.backgroundColor,border:style.borderTopWidth+' '+style.borderTopStyle+' '+style.borderTopColor};
+    }
     try {
       await A.clearTempHome();
       for(const kind of ['home','temp']) {
@@ -23,21 +42,45 @@ async function hotfixLayout(scan) {
         for(const theme of A.THEMES) {
           A.setTheme(theme);A.showMenu();await paint();
           const home=document.getElementById('hdrHome'),scope=document.getElementById('hdrScopeTag');
-          const style=getComputedStyle(home),region=getComputedStyle(scope),rect=home.getBoundingClientRect();
-          for(const property of ['backgroundColor','borderTopWidth','borderTopStyle','borderTopColor','borderRadius','color']) {
-            check(style[property]===region[property],kind+' home surface differs at '+property);
-          }
-          check(style.backgroundColor!=='rgba(0, 0, 0, 0)' && style.borderTopStyle!=='none',
-            'saved-home shortcut must have a visible filled bordered surface');
-          check(rect.width>=44 && rect.height>=44,'saved-home chip must retain its touch target');
+          const geometry=chip(home,scope,kind+'/'+theme+'/main');
+          const text=scope.textContent,width=scope.getBoundingClientRect().width;
+          scope.style.maxWidth=width+'px';scope.textContent=text+' '+text;
+          await paint();
+          const wrapped=chip(home,scope,kind+'/'+theme+'/wrapped main');
+          check(wrapped.region.height>geometry.region.height,'wrapped-label control must actually add a line');
+          scope.textContent=text;scope.style.maxWidth='';await paint();
           check(home.dataset.savedBaseKind===kind,'shortcut must identify the active saved location');
           const saved=JSON.stringify([A.getHome(),A.tempHome()]);
           home.click();await paint();
           check(document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor').open,
             'shortcut must open its active editor');
           check(JSON.stringify([A.getHome(),A.tempHome()])===saved,'opening the shortcut cannot change saved locations');
-          measurements.push({kind,theme,target:rect.toJSON(),background:style.backgroundColor,
-            border:style.borderTopWidth+' '+style.borderTopStyle+' '+style.borderTopColor});
+          measurements.push({kind,theme,...geometry,wrapped});
+          for(const section of ['sec-surgeBtn','sec-spLookupBtn','sec-rankBtn','sec-destBtn']) {
+            A.showSection(section,{load:false});await paint();
+            const shortcut=document.getElementById('navHome'),tag=document.getElementById('navScopeTag');
+            submenus.push({kind,theme,section,...chip(shortcut,tag,kind+'/'+theme+'/'+section)});
+            check(shortcut.contains(document.elementFromPoint(
+              shortcut.getBoundingClientRect().left+shortcut.getBoundingClientRect().width/2,
+              shortcut.getBoundingClientRect().top+shortcut.getBoundingClientRect().height/2)),
+              'submenu shortcut must remain independently hit-testable');
+            if(section==='sec-surgeBtn') {
+              A.showInfoSheet('bird-gen-feed',{});await paint();
+              dialogs.push({kind,theme,...chip(shortcut,tag,kind+'/'+theme+'/dialog')});
+              document.getElementById('appSheet').querySelector('.sheetclose').click();await paint();
+              chip(shortcut,tag,kind+'/'+theme+'/closed dialog');
+            }
+            const before=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope(),A.personalPeriod()]);
+            shortcut.focus();shortcut.click();await paint();
+            check(document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor').open,
+              'submenu shortcut must open its active editor');
+            document.getElementById('navBack').click();await paint();
+            check(!document.getElementById(section).hidden && document.activeElement===shortcut,
+              'Back must restore the actual submenu and shortcut focus');
+            chip(shortcut,tag,kind+'/'+theme+'/returned '+section);
+            check(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope(),A.personalPeriod()])===before,
+              'submenu editor and Back must preserve saved scope and personal period');
+          }
         }
       }
     } finally {
@@ -45,7 +88,7 @@ async function hotfixLayout(scan) {
       A.setTheme(priorTheme);
       A.showMenu();await paint();
     }
-    return {measurements,nativeScreenshotAcceptanceVerified:false};
+    return {measurements,submenus,dialogs,nativeScreenshotAcceptanceVerified:false};
   });
   await record('F1545 cold startup before app initialization', async () => {
     const frame = document.createElement('iframe');

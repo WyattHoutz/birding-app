@@ -5943,7 +5943,8 @@ server.listen(0, '127.0.0.1', () => {
         fixtureError:r.fixtureError,over:r.over,docScrollW:r.docScrollW})), null, 2));
       process.exit(report.length===10
         && report.some(r=>r.label.startsWith('F1555 ') && r.hotfixGeometry
-          && r.hotfixGeometry.measurements.length===6)
+          && r.hotfixGeometry.measurements.length===6
+          && r.hotfixGeometry.submenus.length===24 && r.hotfixGeometry.dialogs.length===6)
         && report.some(r=>r.hotfixGeometry && r.hotfixGeometry.focusPreserved
           && r.hotfixGeometry.feedback)
         && report.some(r=>r.hotfixGeometry && r.hotfixGeometry.cards===40
