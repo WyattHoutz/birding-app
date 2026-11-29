@@ -125,6 +125,18 @@ async function nativeBatchFixture(options = {}) {
   return {app,A,profile,raw,source,places,taxa};
 }
 
+test('F1553 hotfix empty retained cache keeps its inexpensive no-evidence path', async () => {
+  const {app,A}=await nativeBatchFixture({fetch:()=>[]});
+  const W=app.window,proto=W.Storage.prototype,get=proto.getItem;
+  let reads=0;
+  proto.getItem=function(key){reads++;return get.call(this,key);};
+  try {
+    assert.equal(A.loadSurgeRetained(),null);
+    assert.ok(reads<50,'empty retained evidence must not prepare an unnecessary personal batch: '+reads);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {proto.getItem=get;W.close();}
+});
+
 test('F1553 hotfix qualified chase projection bounds repeated geometry and rereads changed boundaries', async () => {
   const ring=Array.from({length:512},(_,i)=>{
     const angle=i/512*Math.PI*2;

@@ -64004,7 +64004,12 @@
       surgeRetainedProjection=phaseTimed('retained.snapshot',surgeRetainedProjection,
         function (_,value) { return {parts:value && value.parts && Object.keys(value.parts).length}; });
       loadSurgeRetainedAsync=phaseTimed('retained.hydrate',loadSurgeRetainedAsync);
-      surgeRetainedModel=phaseTimed('retained.eligibility',personalEvidenceBatched(surgeRetainedModel));
+      var originalSurgeRetainedModel=surgeRetainedModel;
+      var batchSurgeRetainedModel=personalEvidenceBatched(surgeRetainedModel);
+      surgeRetainedModel=phaseTimed('retained.eligibility',function(cache) {
+        return cache && cache.parts && Object.keys(cache.parts).length
+          ? batchSurgeRetainedModel(cache) : originalSurgeRetainedModel(cache);
+      });
       projectBirdGenPart=phaseTimed('retained.project',projectBirdGenPart,
         function (args) { var value=args[1] || {}; return {rows:(value.evidenceRows || value.rows || []).length}; });
       saveSurgeRetainedPart=phaseTimed('retained.save',saveSurgeRetainedPart);
