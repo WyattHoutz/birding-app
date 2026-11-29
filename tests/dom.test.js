@@ -160,6 +160,133 @@ test('F1553 actual chase and forty-card consumers prepare personal evidence once
   } finally {proto.getItem=get;W.close();}
 });
 
+test('F1553 actual card name lookups prepare version-checked regional evidence within one synchronous batch', async () => {
+  let decodes=0;
+  const {app,A,places,taxa}=await nativeBatchFixture({fetch:()=>[],beforeParse(W) {
+    let persistence;
+    Object.defineProperty(W,'BirdPersistence',{
+      get:()=>persistence,
+      set(value) {
+        persistence=value;
+        const create=value.create;
+        value.create=function(options) {
+          const store=create(options),peek=store.peekJson;
+          store.peekJson=function(key,...args) {
+            if(String(key).includes('ebird_species_v3:')) decodes++;
+            return peek.call(this,key,...args);
+          };
+          return store;
+        };
+      }
+    });
+  }});
+  const W=app.window,medium=W.HotspotCards.medium;
+  const key=A.bcReal(A.speciesCacheKey('US-WA'));
+  const rows=taxa.map(row=>({...row,alpha:row.code==='batchbird20'?'OLDX':'BIRD'}));
+  const save=alpha=>W.localStorage.setItem(key,JSON.stringify({at:W.Date.now(),
+    rows:rows.map(row=>({...row,alpha:row.code==='batchbird20'?alpha:row.alpha}))}));
+  try {
+    save('OLDX');
+    A.cachedSpeciesIndex('US-WA');
+    decodes=0;
+    A.renderDestinations(places.slice(0,10),app.$('destMap'),app.$('destResults'),true);
+    assert.equal(decodes,1,'repeated name/code rendering cannot decode the entire regional directory per label');
+    assert.match(app.$('destResults').textContent,/OLDX/);
+    let changed=false;
+    W.HotspotCards.medium=function(options) {
+      const html=medium.call(this,options);
+      if(!changed) {changed=true;save('NEWX');}
+      return html;
+    };
+    decodes=0;
+    A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true);
+    const cards=app.$('destResults').querySelectorAll('[data-hsloc]');
+    assert.match(cards[0].textContent,/OLDX/);
+    assert.match(cards[1].textContent,/NEWX/,'a same-time byte replacement during the batch must invalidate prepared lookup evidence');
+    assert.equal(decodes,2);
+    W.HotspotCards.medium=medium;
+    save('NEXT');
+    A.renderDestinations(places.slice(0,1),app.$('destMap'),app.$('destResults'),true);
+    assert.match(app.$('destResults').textContent,/NEXT/,'a later batch cannot inherit earlier regional naming');
+    W.localStorage.setItem('bc_profile','other');
+    W.localStorage.setItem(A.bcReal('ebird_report'),'wa');
+    const otherKey=A.bcReal(A.speciesCacheKey('US-WA'));
+    W.localStorage.setItem(otherKey,JSON.stringify({at:W.Date.now(),rows:[{code:'batchbird20',
+      name:'Batch bird 20',alpha:'OTHR'}]}));
+    A.renderDestinations(places.slice(0,1),app.$('destMap'),app.$('destResults'),true);
+    assert.match(app.$('destResults').textContent,/OTHR/,'a different profile must read its own regional directory');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {W.HotspotCards.medium=medium;W.close();}
+});
+
+test('F1553 actual scoped hydration qualifies only the directory places requested by its owned cards', async () => {
+  const {app,A,places}=await nativeBatchFixture({fetch:()=>[]});
+  const W=app.window,patch=W.BirdLogic.patchEvidence,scope=A.activeScope();
+  const directory=places.map(place=>({...place,subnational1Code:'US-WA',
+    subnational2Code:'US-WA-061'})).concat(Array.from({length:1000},(_,i)=>({
+    locId:'LDIRECTORY'+i,locName:'Unrequested directory patch '+i,lat:47.75,lng:-122.16,
+    subnational1Code:'US-WA',subnational2Code:'US-WA-061'
+  })));
+  let qualified=0;
+  W.BirdLogic.patchEvidence=function(rows,...args) {
+    if(rows.some(row=>String(row.locId||'').startsWith('LDIRECTORY'))
+        || rows.length===2 && rows.every(row=>row.locName==='Public batch patch '+row.locId.slice(6))) {
+      qualified+=rows.length;
+    }
+    return patch(rows,...args);
+  };
+  try {
+    W.localStorage.setItem(A.bcReal('ebird_hotspots_v2:US-WA'),JSON.stringify({
+      at:W.Date.now(),rows:directory
+    }));
+    A.showSection('sec-destBtn',{load:false});
+    A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true,false,scope);
+    await A.hydrateLocSpecies(app.$('destResults'),null,scope);
+    assert.equal(qualified,2,'a two-card batch must not geometrically classify every unrequested state-directory place');
+    assert.equal(app.$('destResults').querySelectorAll('[data-hydrated-score]').length,2);
+    assert.equal(app.state.fetches.filter(url=>/data\/obs\/LBATCH/.test(url)).length,0);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {W.BirdLogic.patchEvidence=patch;W.close();}
+});
+
+test('F1553 actual retained writes rebase byte versions without decoding discarded snapshots', async () => {
+  let discardedReads=0;
+  const {app,A,source}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {
+    let persistence;
+    Object.defineProperty(W,'BirdPersistence',{
+      get:()=>persistence,
+      set(value) {
+        persistence=value;
+        const create=value.create;
+        value.create=function(options) {
+          const store=create(options),peek=store.peekJson;
+          store.peekJson=function(key,controls) {
+            if(String(key).includes('ebird_surge_retained_v1:') && controls?.onVersion) discardedReads++;
+            return peek.call(this,key,controls);
+          };
+          return store;
+        };
+      }
+    });
+  }});
+  try {
+    assert.equal(await A.saveSurgeRetainedPart('observed',{state:'ok',merged:source.cv.merged}),true);
+    discardedReads=0;
+    const updates=[1,2,3].map(revision=>A.saveSurgeRetainedPart('favorite',{
+      state:'ok',rows:[],revision
+    }));
+    assert.deepEqual(await Promise.all(updates),[true,true,true]);
+    assert.equal(discardedReads,0,'version-only rebasing must not construct a discarded whole-snapshot view');
+    const W=app.window,key=Array.from({length:W.localStorage.length},(_,i)=>W.localStorage.key(i))
+      .find(value=>value.includes('ebird_surge_retained_v1:'));
+    const saved=await A.unpackJson(W.localStorage.getItem(key));
+    assert.equal(saved.parts.favorite.value.revision,3,'queued owned updates must remain durable in order');
+    assert.equal(JSON.stringify(saved.parts.observed.value.merged),JSON.stringify(source.cv.merged),
+      'version rebasing cannot discard another retained source');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1553 actual owned scoped hydration shares a qualified index and observes same-time progressive views', async () => {
   const {app,A,source,places,profile}=await nativeBatchFixture({fetch:()=>[]});
   const W=app.window,patch=W.BirdLogic.patchEvidence,scope=A.activeScope();
@@ -277,10 +404,13 @@ test('F1553 actual Today consumers expose bounded sanitized opt-in projection ca
     A.showSection('sec-destBtn',{load:false});
     A.projectChaseResult(source,profile,profile.slug,A.activeScope());
     A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true);
+    W.localStorage.setItem(A.bcReal('ebird_hotspots_v2:US-WA'),JSON.stringify({
+      at:W.Date.now(),rows:places.slice(0,2).map(place=>({...place,subnational1Code:'US-WA'}))
+    }));
     await A.hydrateLocSpecies(app.$('destResults'),null,A.activeScope());
     app.$('dbgCopy').click();
     const evidence=JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]);
-    for(const phase of ['chase.projection','patch.cards','patch.map','patch.hydration']) {
+    for(const phase of ['chase.projection','patch.cards','patch.map','patch.hydration','patch.name-evidence','patch.directory']) {
       assert.ok(evidence.samples.some(sample=>sample.phase===phase && sample.elapsedMs>=0),
         'actual consumer must record '+phase);
     }
@@ -330,7 +460,73 @@ test('F1551 cold markup exposes only one opening status and preserves attributio
     assert.equal(D.getElementById('runtime').textContent.trim(),'',
       'the separate runtime footer must not repeat the startup loading placeholder');
     assert.match(D.querySelector('footer').textContent,/eBird|Bird Chaser/);
+    assert.equal(dom.window.getComputedStyle(D.querySelector('footer')).display,'none',
+      'held startup markup must not expose the unversioned attribution/debug page');
   } finally {dom.window.close();}
+});
+
+test('F1551 native bootstrap releases launch imagery after shell setup without awaiting background work', async () => {
+  const frames=[],calls=[];
+  let W;
+  const app=await boot({nativeCompression:true,beforeParse(window) {
+    W=window;
+    window.Capacitor={isNativePlatform:()=>true,getPlatform:()=> 'ios',Plugins:{
+      SplashScreen:{hide() {
+        calls.push({
+          busy:W.document.querySelector('main').getAttribute('aria-busy'),
+          opening:W.document.getElementById('startupStatus').hidden,
+          version:W.document.getElementById('ver').textContent,
+          menu:W.document.getElementById('menuList').children.length
+        });
+        return new Promise(()=>{});
+      }}
+    }};
+    window.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+  }});
+  try {
+    assert.equal(calls.length,0,'a held logical frame must not release the native launch view early');
+    frames.splice(0).forEach(callback=>callback(W.performance.now()));
+    assert.equal(calls.length,1,'actual bootstrap must request native release without waiting for provider work');
+    assert.equal(calls[0].busy,null);
+    assert.equal(calls[0].opening,true);
+    assert.ok(calls[0].menu>0,'navigation must be constructed before handoff');
+    assert.match(calls[0].version,/Bird Chaser · v/);
+    assert.notEqual(W.getComputedStyle(app.document.querySelector('footer')).display,'none');
+    W.__app.showSection('sec-refreshBtn',{load:false});
+    assert.equal(app.$('sec-refreshBtn').hidden,false,'a pending native hide promise must not block app navigation');
+    assert.equal(W.__app.finishNativeLaunch(),false);
+    frames.splice(0).forEach(callback=>callback(W.performance.now()));
+    assert.equal(calls.length,1,'navigation and repeated completion cannot release twice');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {W.close();}
+});
+
+test('F1551 native launch handoff safely handles unavailable rejected and retired bridges', async () => {
+  for(const mode of ['web','missing','throw','reject','bridge-replaced','plugin-replaced']) {
+    const frames=[];
+    let calls=0;
+    const app=await boot({nativeCompression:true,beforeParse(W) {
+      W.Capacitor={isNativePlatform:()=>mode!=='web',getPlatform:()=> 'ios',Plugins:{
+        SplashScreen:mode==='missing'?undefined:{hide() {
+          calls++;
+          if(mode==='throw') throw new Error('fixture launch failure');
+          return mode==='reject'?Promise.reject(new Error('fixture launch failure')):Promise.resolve();
+        }}
+      }};
+      W.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+    }});
+    const W=app.window;
+    try {
+      if(mode==='bridge-replaced') W.Capacitor={...W.Capacitor};
+      if(mode==='plugin-replaced') W.Capacitor.Plugins.SplashScreen={hide(){calls++;}};
+      frames.splice(0).forEach(callback=>callback(W.performance.now()));
+      await new Promise(resolve=>setTimeout(resolve,0));
+      assert.equal(calls,['throw','reject'].includes(mode)?1:0,mode);
+      assert.equal(W.__app.finishNativeLaunch(),false,mode+' must not create retry loops');
+      assert.equal(W.document.querySelector('main').hasAttribute('aria-busy'),false,mode);
+      assert.deepEqual(app.state.errors,[],mode);
+    } finally {W.close();}
+  }
 });
 
 test('F1554 diagnostics distinguish covered zero from unavailable coverage and reconcile late overlapping pairs', async () => {
@@ -13954,6 +14150,7 @@ function boot(opts = {}) {
         return abortable(new Promise(() => {}));
       };
       window.onerror = (msg) => { state.errors.push(String(msg)); };
+      if(opts.beforeParse) opts.beforeParse(window);
     },
   });
   return new Promise((resolve) => {

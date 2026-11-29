@@ -5,6 +5,13 @@
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
+    },
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "launchShowDuration": 30000,
+      "backgroundColor": "#FFFFFF",
+      "showSpinner": true,
+      "spinnerColor": "#0072B2"
     }
   }
 }

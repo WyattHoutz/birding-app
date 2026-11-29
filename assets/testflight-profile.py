@@ -87,8 +87,29 @@ def verify_native(app):
         raise ValueError("Location purpose strings must describe the same existing location use")
     if not (app / "public" / "birdgen-notifications.js").is_file():
         raise ValueError("App is missing the native notification JavaScript bridge")
+    launch = {}
+    version = info.get("CFBundleShortVersionString", "")
+    if isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version):
+        if tuple(map(int, version.split("."))) >= (2, 17, 3):
+            try:
+                config = json.loads((app / "capacitor.config.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise ValueError("App is missing a readable native launch configuration") from error
+            plugins = config.get("plugins") if isinstance(config, dict) else None
+            splash = plugins.get("SplashScreen") if isinstance(plugins, dict) else None
+            duration = splash.get("launchShowDuration") if isinstance(splash, dict) else None
+            if (not isinstance(splash, dict) or splash.get("launchAutoHide") is not True
+                    or type(duration) is not int or not 0 < duration <= 30000):
+                raise ValueError("App must preserve a bounded native launch automatic-hide policy")
+            classes = config.get("packageClassList")
+            if not isinstance(classes, list) or classes.count("SplashScreenPlugin") != 1:
+                raise ValueError("App is missing unique native launch SplashScreenPlugin registration")
+            if b"SplashScreenPlugin" not in binary:
+                raise ValueError("Native executable is missing SplashScreenPlugin")
+            launch["nativeLaunch"] = {"automaticHide": True, "configuredAutoHideMs": duration,
+                                      "pluginClass": "SplashScreenPlugin", "compiledMarker": True}
     return {"nativeMarkers": len(NATIVE_MARKERS), "backgroundFetch": True, "locationPurposeStrings": 2,
-            **verify_sdk_scene(info)}
+            **verify_sdk_scene(info), **launch}
 
 
 def profile_info(profile, bundle_id):

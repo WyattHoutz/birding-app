@@ -31,10 +31,13 @@ async function hotfixLayout(scan) {
         'startup must expose visible truthful feedback');
       check(!doc.getElementById('runtime').textContent.trim(),
         'the footer must not duplicate the opening status');
+      const footer=doc.querySelector('footer').getBoundingClientRect();
+      check(footer.width===0 && footer.height===0,
+        'held startup must not draw the legacy attribution/debug page');
       check(document.getElementById('startupStatus').hidden
         && document.querySelector('main').getAttribute('aria-busy')!=='true',
         'the actual initialized app must release startup protection');
-      return {feedback:rect.toJSON(),rawPanelsHidden:true,nativeStartupDelayVerified:false};
+      return {feedback:rect.toJSON(),footer:footer.toJSON(),rawPanelsHidden:true,nativeStartupDelayVerified:false};
     } finally { frame.remove(); }
   });
   await record('F1545 retained-scale provincial geography workload', async () => {

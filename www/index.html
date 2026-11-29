@@ -1253,6 +1253,7 @@
     @media (prefers-reduced-motion: reduce) { .pullhint.spin { animation: none; } }
     .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: var(--shadow); margin-bottom: 14px; }
     main[aria-busy="true"] > section.panel { display: none; }
+    main[aria-busy="true"] ~ footer { display: none; }
     /* Second line of defence for the sideways drag. The clip on <html> above
        provably did NOT stop it on device — WKWebView still pans the visual
        viewport — and a headless Chromium sweep of all 25 panels at every text
@@ -6034,7 +6035,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.17.2';
+      var APP_VERSION = '2.17.3';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -26573,6 +26574,26 @@
       function cachedSpeciesIndex(region) {
         return _persistence.peekJson(speciesCacheKey(region));
       }
+      function speciesLookupIndex(region) {
+        if (!_personalEvidenceBatch) return cachedSpeciesIndex(region);
+        var key = speciesCacheKey(region);
+        var identity = [bcReal(key), _identityGeneration, _taxonomyModel, _taxonomyMeta,
+          _taxonomyReferenceEpoch];
+        var indices = _personalEvidenceBatch.speciesLookups
+          || (_personalEvidenceBatch.speciesLookups = Object.create(null));
+        var memo = indices[key];
+        if (memo && identity.every(function (value, i) { return value === memo.identity[i]; })
+            && memo.unchanged && memo.unchanged()) return memo.value;
+        var unchanged, value = phaseTimed('patch.name-evidence', function () {
+          return _persistence.peekJson(key, {
+            onVersion: function (predicate) { unchanged = predicate; }
+          });
+        }, function (_, snapshot) {
+          return { rows: snapshot && Array.isArray(snapshot.rows) ? snapshot.rows.length : 0 };
+        })();
+        indices[key] = { identity: identity, unchanged: unchanged, value: value };
+        return value;
+      }
       // GBIF's backbone taxonomy does not resolve common names — "White
       // Wagtail" matches nothing — so every GBIF call needs the scientific
       // name. The species index already carries it; this just reads it back
@@ -26580,7 +26601,7 @@
       function sciNameFor(code) {
         if (!code) return '';
         try {
-          var c = cachedSpeciesIndex(getObsRegion());
+          var c = speciesLookupIndex(getObsRegion());
           var rows = (c && c.rows) || [];
           for (var i = 0; i < rows.length; i++) {
             if (rows[i].code === code) return rows[i].sci || '';
@@ -26604,7 +26625,7 @@
         var source = hit ? 'canonical' : '', regional = 'not-consulted', rows = [];
         if (!hit) {
           try {
-            var cached = cachedSpeciesIndex(getObsRegion());
+            var cached = speciesLookupIndex(getObsRegion());
             rows = cached && Array.isArray(cached.rows) ? cached.rows : [];
             regional = cached ? 'readable' : 'missing';
           } catch (error) { regional = 'unreadable'; }
@@ -27992,7 +28013,14 @@
           var directory = _persistence.peekJson(hotspotCacheKey(getRegion()));
           if (directory && directory.at <= Date.now()
               && Date.now() - directory.at < HOTSPOT_TTL_MS && Array.isArray(directory.rows)) {
-            patchEvidenceRows(directory.rows, patchScope).forEach(function (place) {
+            var requested = Object.create(null);
+            cards.forEach(function (card) { requested[card.getAttribute('data-hsloc')] = true; });
+            var requestedPlaces = directory.rows.filter(function (place) {
+              return place && requested[place.locId];
+            });
+            phaseTimed('patch.directory', patchEvidenceRows, function (args) {
+              return { rows: args[0].length };
+            })(requestedPlaces, patchScope).forEach(function (place) {
               directoryPlaces[place.locId] = place;
             });
           }
@@ -50578,8 +50606,7 @@
         return drafts.filter(function (draft) { return draft.current() && draft.unchanged(); });
       }
       function rebaseSurgeRetained(storageKey, drafts) {
-        var unchanged;
-        _persistence.peekJson(storageKey, { onVersion: function (predicate) { unchanged = predicate; } });
+        var unchanged = _persistence.versionJson(storageKey);
         drafts.forEach(function (draft) { if (draft.current()) draft.unchanged = unchanged; });
       }
       function readSurgeRetainedCache(token, observed, accept) {
@@ -58765,6 +58792,30 @@
         if (warn) h2.appendChild(warn);
         if (refresh) h2.appendChild(refresh);
       }
+      var _nativeLaunchRequested = false;
+      function finishNativeLaunch() {
+        if (_nativeLaunchRequested) return false;
+        function unavailable() {
+          dbg('warn', 'Native launch handoff unavailable; automatic timeout retained.');
+        }
+        try {
+          var cap = window.Capacitor;
+          if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return false;
+          var plugins = cap.Plugins, plugin = plugins && plugins.SplashScreen;
+          var hide = plugin && plugin.hide;
+          if (typeof hide !== 'function') return false;
+          _nativeLaunchRequested = true;
+          var frame = window.requestAnimationFrame || function (callback) { setTimeout(callback, 0); };
+          frame(function () {
+            try {
+              if (_appUnloading || window.Capacitor !== cap || cap.Plugins !== plugins
+                  || plugins.SplashScreen !== plugin || plugin.hide !== hide || !cap.isNativePlatform()) return;
+              Promise.resolve(hide.call(plugin)).catch(unavailable);
+            } catch (error) { unavailable(); }
+          });
+          return true;
+        } catch (error) { unavailable(); return false; }
+      }
       function buildNav() {
         var main = document.querySelector('main'); if (!main) return;
         var menu = document.createElement('nav');
@@ -66449,7 +66500,8 @@
         auditLog: function () { return _audit; },
         initBetaRuntime: initBetaRuntime, initBetaTools: initBetaTools,
         showExpiredBeta: showExpiredBeta, shareDiagnostic: shareDiagnostic,
-        betaState: function () { return _betaState; }
+        betaState: function () { return _betaState; },
+        finishNativeLaunch: finishNativeLaunch
       };
       var bootBeta = initBetaRuntime();
       loadRankCache().then(function () {
@@ -66499,6 +66551,7 @@
       // History builders are deliberately NOT started at boot. Migration's
       // multi-year walk is manual and resumable; first-run interactive
       // sections own the eBird budget until the reader explicitly asks for it.
+      finishNativeLaunch();
     })();
   </script>
 </body>

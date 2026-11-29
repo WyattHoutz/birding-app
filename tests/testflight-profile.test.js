@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 
 test('F1059 profile and exported app guards reject wrong identity, expiry, distribution and debug entitlement', () => {
   const script = `
-import copy, importlib.util, plistlib, subprocess, sys, tempfile
+import copy, importlib.util, json, plistlib, subprocess, sys, tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("profile_guard", sys.argv[1])
@@ -98,6 +98,34 @@ with tempfile.TemporaryDirectory(prefix="bird-native-contract-") as temporary:
         "nativeMarkers": len(markers), "backgroundFetch": True, "locationPurposeStrings": 2,
         "iosSdk": "iphoneos27.2", "xcode": "2720", "minimumOs": "15.0", "sceneLifecycle": True}
     check_commands(True)
+    launch_info = {**native_info, "CFBundleShortVersionString": "2.17.3"}
+    write_info(launch_info)
+    rejects(lambda: guard.verify_native(app))
+    launch_path = app / "capacitor.config.json"
+    launch_config = {"packageClassList": ["SplashScreenPlugin"],
+                     "plugins": json.loads(Path(sys.argv[2]).read_text())["plugins"]}
+    launch_path.write_text(json.dumps(launch_config))
+    rejects(lambda: guard.verify_native(app))
+    executable.write_bytes(binary + b"\\0SplashScreenPlugin")
+    assert guard.verify_native(app)["nativeLaunch"]["automaticHide"] is True
+    commands[1][5] = "2.17.3"
+    check_commands(True)
+    for field, value in [("launchAutoHide", False), ("launchAutoHide", "true"),
+                         ("launchShowDuration", 0), ("launchShowDuration", 30001),
+                         ("launchShowDuration", True), ("launchShowDuration", "30000")]:
+        changed = copy.deepcopy(launch_config)
+        changed["plugins"]["SplashScreen"][field] = value
+        launch_path.write_text(json.dumps(changed))
+        check_commands(False, "bounded native launch")
+    for changed in [{}, {"plugins": launch_config["plugins"]},
+                    {**launch_config, "packageClassList": []}]:
+        launch_path.write_text(json.dumps(changed))
+        check_commands(False, "native launch")
+    launch_path.write_text(json.dumps(launch_config))
+    executable.write_bytes(binary)
+    check_commands(False, "SplashScreenPlugin")
+    write_info(native_info)
+    commands[1][5] = "1.168.0"
     for key, value, message in [
         ("DTSDKName", "iphoneos26.5", "SDK 27"), ("DTSDKName", "iphonesimulator27.2", "SDK 27"),
         ("DTSDKName", None, "SDK 27"), ("DTPlatformName", "iphonesimulator", "SDK 27"),
@@ -167,7 +195,9 @@ with tempfile.TemporaryDirectory(prefix="bird-native-contract-") as temporary:
 print("profile and exported-app negative controls passed")
 `;
   const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [
-    '-B', '-c', script, path.join(__dirname, '..', 'assets', 'testflight-profile.py'),
+    '-B', '-c', script,
+    process.env.BIRDCHASER_PROFILE_GUARD || path.join(__dirname, '..', 'assets', 'testflight-profile.py'),
+    path.join(__dirname, '..', 'capacitor.config.json'),
   ], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   assert.match(result.stdout, /negative controls passed/);

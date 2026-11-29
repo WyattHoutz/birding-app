@@ -6,14 +6,29 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 
 APP = Path(__file__).resolve().parents[1]
 CLOCK = str(int(time.time() * 1000))
-PATTERN = ("F1551 cold|F1553 actual|F1553 held|F1553 retired|F1554"
+PATTERN = ("F1551|F1553 actual|F1553 held|F1553 retired|F1554"
            "|every section the report maps|F533 diagnostics")
+STARTUP_PATTERN = "F1551"
+RETAINED_PATTERN = "F1553 actual retained writes|F247 retained"
+NAMES_PATTERN = "F1553 actual card name|F1553 actual Today|F247 regional species"
+DIRECTORY_PATTERN = "F1553 actual scoped hydration qualifies|F1553 actual Today|F1460 actual Today"
+PROFILE_MUTATIONS = [
+    ("native launch accepts disabled automatic hide",
+     'splash.get("launchAutoHide") is not True', 'False'),
+    ("native launch accepts an unbounded configured delay",
+     'not 0 < duration <= 30000', 'False'),
+    ("native launch ignores plugin registration",
+     'not isinstance(classes, list) or classes.count("SplashScreenPlugin") != 1', 'False'),
+    ("native launch ignores the compiled plugin marker",
+     'if b"SplashScreenPlugin" not in binary:', 'if False:'),
+]
 MUTATIONS = [
     ("chase omits prepared evidence", "computeChaseRows=personalEvidenceBatched(computeChaseRows);",
      "void 0;", "F1553 actual chase"),
@@ -55,6 +70,41 @@ MUTATIONS = [
     ("photo-slot diagnostic falsely claims physical visibility",
      "photo slots under the open section (including offscreen/collapsed): ",
      "visible photo slots on screen: ", "F533 diagnostics"),
+    ("startup exposes the legacy footer",
+     '    main[aria-busy="true"] ~ footer { display: none; }',
+     '', "F1551 cold"),
+    ("startup never requests native handoff", "      finishNativeLaunch();",
+     "      void 0;", "F1551 native bootstrap"),
+    ("startup hides native launch before the logical frame",
+     "var frame = window.requestAnimationFrame || function (callback) { setTimeout(callback, 0); };",
+     "var frame = function (callback) { callback(); };", "F1551 native bootstrap"),
+    ("startup repeats native handoff", "if (_nativeLaunchRequested) return false;",
+     "void 0;", "F1551 native bootstrap"),
+    ("startup releases a retired native bridge",
+     "if (_appUnloading || window.Capacitor !== cap || cap.Plugins !== plugins\n"
+     "                  || plugins.SplashScreen !== plugin || plugin.hide !== hide || !cap.isNativePlatform()) return;",
+     "if (_appUnloading) return;", "F1551 native launch handoff"),
+    ("retained version checks decode discarded snapshots",
+     "var unchanged = _persistence.versionJson(storageKey);",
+     "var unchanged; _persistence.peekJson(storageKey, { onVersion: function (predicate) { unchanged = predicate; } });",
+     RETAINED_PATTERN),
+    ("regional names decode the whole directory per label",
+     "if (!_personalEvidenceBatch) return cachedSpeciesIndex(region);",
+     "if (true) return cachedSpeciesIndex(region);", NAMES_PATTERN),
+    ("regional names ignore a same-time byte replacement",
+     "&& memo.unchanged && memo.unchanged()) return memo.value;",
+     "&& memo.unchanged) return memo.value;", NAMES_PATTERN),
+    ("regional name evidence has no bounded timing",
+     "phaseTimed('patch.name-evidence', function () {",
+     "phaseTimed('cache.name-evidence', function () {", NAMES_PATTERN),
+    ("directory hydration classifies unrequested places",
+     "return place && requested[place.locId];", "return place;", DIRECTORY_PATTERN),
+    ("directory hydration drops geographic qualification",
+     "phaseTimed('patch.directory', patchEvidenceRows, function (args) {",
+     "phaseTimed('patch.directory', function (rows) { return rows; }, function (args) {", DIRECTORY_PATTERN),
+    ("directory qualification has no bounded timing",
+     "phaseTimed('patch.directory', patchEvidenceRows, function (args) {",
+     "phaseTimed('cache.directory', patchEvidenceRows, function (args) {", DIRECTORY_PATTERN),
 ]
 
 
@@ -75,8 +125,13 @@ def measure(output):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--startup", action="store_true")
+    parser.add_argument("--retained", action="store_true")
+    parser.add_argument("--names", action="store_true")
+    parser.add_argument("--directory", action="store_true")
     args = parser.parse_args()
     source = (APP / "www" / "index.html").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="bc-native-batch-proof-") as temporary:
@@ -84,11 +139,13 @@ def main():
         shutil.copytree(APP / "www", www)
         candidate = www / "index.html"
         control_output = Path(temporary) / "control.json"
-        control = run(www, PATTERN, control_output)
+        pattern = STARTUP_PATTERN if args.startup else RETAINED_PATTERN if args.retained else NAMES_PATTERN if args.names else DIRECTORY_PATTERN if args.directory else PATTERN
+        control = run(www, pattern, control_output)
         if control.returncode:
             print(control.stdout + control.stderr)
             raise RuntimeError("Unmodified actual consumers must pass")
-        print("CONTROL: all native batch consumers passed", flush=True)
+        label = "startup" if args.startup else "retained persistence" if args.retained else "regional names" if args.names else "hydration directory" if args.directory else "native batch"
+        print(f"CONTROL: all {label} consumers passed", flush=True)
         if args.baseline:
             candidate.write_bytes(subprocess.run(
                 ["git", "show", "96dba8ca7a02cb122f772f9b3ce4355b6768f495:www/index.html"],
@@ -120,6 +177,14 @@ def main():
             print(json.dumps({"before": before, "after": after}), flush=True)
             return
         for label, old, new, pattern in MUTATIONS:
+            if args.startup and not label.startswith("startup "):
+                continue
+            if args.retained and not label.startswith("retained "):
+                continue
+            if args.names and not label.startswith("regional "):
+                continue
+            if args.directory and not label.startswith("directory "):
+                continue
             if source.count(old) != 1:
                 raise RuntimeError("Mutation requires one exact anchor: " + label)
             candidate.write_text(source.replace(old, new, 1), encoding="utf-8")
@@ -129,6 +194,25 @@ def main():
                 print(output)
                 raise RuntimeError("Mutation must fail through an actual assertion: " + label)
             print("CAUGHT: " + label, flush=True)
+        if args.startup:
+            source_guard = (APP / "assets" / "testflight-profile.py").read_text(encoding="utf-8")
+            candidate_guard = Path(temporary) / "testflight-profile.py"
+            for label, old, new in [("native launch contract control", None, None), *PROFILE_MUTATIONS]:
+                if old and source_guard.count(old) != 1:
+                    raise RuntimeError("Native mutation requires one exact anchor: " + label)
+                candidate_guard.write_text(source_guard.replace(old, new, 1) if old else source_guard,
+                                           encoding="utf-8")
+                result = subprocess.run(
+                    ["node", "--test", "tests/testflight-profile.test.js"], cwd=APP,
+                    env={**os.environ, "BIRDCHASER_PROFILE_GUARD": str(candidate_guard)},
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=240, check=False)
+                output = result.stdout + result.stderr
+                if (not old and result.returncode != 0) or (old and (
+                        result.returncode != 1 or "SyntaxError" in output or "AssertionError" not in output)):
+                    print(output)
+                    raise RuntimeError("Native artifact guard control/mutation failed: " + label)
+                print(("CAUGHT: " if old else "CONTROL: ") + label, flush=True)
 
 
 if __name__ == "__main__":
