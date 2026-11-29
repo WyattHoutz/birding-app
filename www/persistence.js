@@ -266,13 +266,16 @@
       try { return adapter(text, 'read')(key) === saved.payload; }
       catch (error) { return false; }
     }
-    function versionJson(key) {
-      var payload = adapter(text, 'read')(key);
+    function versionJson(key, controls) {
+      controls = controls || {};
+      var context = controls.context && Object.assign({}, controls.context);
+      var payload = adapter(text, 'read')(key, context);
       if (payload && typeof payload.then === 'function') {
         throw new TypeError('JSON version checks require a synchronous backend.');
       }
+      if (controls.onRead) controls.onRead(payload);
       return function () {
-        try { return adapter(text, 'read')(key) === payload; }
+        try { return adapter(text, 'read')(key, context) === payload; }
         catch (error) { return false; }
       };
     }

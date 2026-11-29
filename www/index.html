@@ -1330,7 +1330,7 @@
       padding: 2px 0; border: 0; background: none; box-shadow: none; color: var(--link);
       font-size: calc(11px * var(--s)); line-height: 1.2; text-align: right;
       white-space: normal; overflow-wrap: anywhere; }
-    #navRegion .tag, #hdrScope .tag { display: block; padding: 6px; color: #fff;
+    #navRegion .tag, #hdrScope .tag, #hdrHome { display: block; padding: 6px; color: #fff;
       background: #487c64; border: 2px solid #a1bfb3; border-radius: 999px;
       font-size: inherit; font-weight: 800; white-space: normal; overflow-wrap: anywhere; }
     .home-save-status { border: 2px solid var(--muted); border-radius: 8px; padding: 10px; }
@@ -5833,8 +5833,9 @@
       }
       // app key -> storage key
       function bcReal(k) {
+        if (k === PROFILE_PTR || typeof k === 'string' && bcShared(k)) return k;
         var p = bcProfile();
-        if (!p || k === PROFILE_PTR || bcShared(k)) return k;
+        if (!p || bcShared(k)) return k;
         return PROFILE_NS + p + ':' + k;
       }
       // storage key -> app key, or null when it belongs to another profile.
@@ -8153,11 +8154,43 @@
       var _personalListIntents = {}, _personalPreparationIntents = {};
       var _personalDerivedMemo = {};
       var _personalEvidenceBatch = null;
+      function scopeBatchInputs(scope) {
+        var profile = bcProfile(), slug = scope.parentSlug;
+        function read(key) {
+          var value = {};
+          try {
+            _persistence.versionJson(key, {
+              context: { profile: profile }, onRead: function (raw) { value = raw; }
+            });
+          } catch (error) {}
+          return value;
+        }
+        var report = BL.REPORTS && BL.REPORTS[slug];
+        return [profile, _scopeGeneration, _identityGeneration, new Date().getFullYear(),
+          read(K.report), read(CUSTOM_KEY), read(COUNTY_VIEW_KEY + ':' + slug),
+          read(PERSONAL_PERIOD_KEY), read(IDENTITY_REV_KEY),
+          read(WATCH_KEY), read(PERSONAL_CHOICES_KEY),
+          _taxonomyModel, _taxonomyMeta, _taxonomyReferenceEpoch, _taxonomyUnresolved,
+          BL.REPORTS, report,
+          report && report.label, report && report.stateCode,
+          _runtimeCounties[slug], _runtimeCountyScopes[slug]];
+      }
+      function preparePersonalScope(batch) {
+        _personalEvidenceBatch = null;
+        try {
+          batch.scope = activeScope();
+          batch.scopeInputs = scopeBatchInputs(batch.scope);
+          batch.scope = activeScope();
+        } finally { _personalEvidenceBatch = batch; }
+      }
       function withPersonalEvidenceBatch(run) {
         if (_personalEvidenceBatch) return run();
         // This context ends before any promise continuation or user input can run.
-        _personalEvidenceBatch = {scope:activeScope(), evidence:{}, watch:null};
-        try { return run(); }
+        _personalEvidenceBatch = {evidence:{}, watch:null};
+        try {
+          preparePersonalScope(_personalEvidenceBatch);
+          return run();
+        }
         finally { _personalEvidenceBatch = null; }
       }
       function personalEvidenceBatched(fn) {
@@ -20981,6 +21014,21 @@
         return c.code === 'US-HI-001' ? 'Hawaii County (Big Island)' : c.label;
       }
       function activeScope() {
+        var batch = _personalEvidenceBatch;
+        if (batch) {
+          var inputs = scopeBatchInputs(batch.scope);
+          if (batch.scopeInputs && inputs.every(function (value, index) {
+            return value === batch.scopeInputs[index];
+          })) return batch.scope;
+          _personalEvidenceBatch = null;
+          try {
+            preparePersonalScope(batch);
+            batch.evidence = {};
+            batch.watch = null;
+            batch.speciesLookups = null;
+            return batch.scope;
+          } finally { _personalEvidenceBatch = batch; }
+        }
         var report = getReport();
         var county = getCountyView();
         var year = new Date().getFullYear();
@@ -27971,8 +28019,8 @@
           + (days == null ? LOC_SPECIES_DAYS : days) + ' days.</div>';
       }
       var _patchLoadingHolds = new Set();
-      function patchLoadingHold(work, onEnd) {
-        var hold = { work: work };
+      function patchLoadingHold(work, onEnd, status, current) {
+        var hold = { work: work, status: status, current: current };
         hold.end = function (cancelled) {
           if (_patchLoadingHolds.delete(hold)) onEnd(!!cancelled);
         };
@@ -28269,6 +28317,7 @@
         });
       }
       function renderDestinations(list, mapEl, listEl, deferHydration) {
+        listEl._destinationRenderGeneration = (listEl._destinationRenderGeneration || 0) + 1;
         var includeSeen = arguments.length > 4 && arguments[4];
         var patchScope = arguments.length > 5 && arguments[5] || activeScope();
         // A hotspot with NO unseen birds is not a destination. The ranking is
@@ -28292,6 +28341,7 @@
         // relative to what else is on offer today. See BL.yieldBand.
         var _scores = list.map(function (x) { return x.score; });
         list.forEach(function (d, i) {
+          if (patchScope.cacheIdentity && !scopeCurrent(patchScope)) return;
           var baseFacts = [
             Number.isFinite(d.fallbackEvidenceDays)
               ? 'Older evidence · last report ' + d.fallbackEvidenceDays
@@ -28512,7 +28562,7 @@
           btn.disabled = false;
           if (cancelled) st.textContent = 'Patch loading stopped. Partial results retained; refresh to continue.';
           else st.textContent = st.textContent.replace(' · Loading more patch birds…', '');
-        });
+        }, st, ownsStatus);
         var preserve = results.getAttribute('data-patch-context') === contextKey
           && !!results.querySelector('.hscard');
         var needsCountyYear = !countySeenEvidenceReady(scope);
@@ -28594,6 +28644,7 @@
             loadHotspotIndex(p.stateCode, work).then(function (hotspots) {
               var candidates = destinationDirectCandidates(hotspots, home, radius, 20, p.travelCfg, scope);
               var rounds = destinationDirectCheckpoints(radius);
+              var renderedDirect = null;
               function paintDirect(deferHydration) {
                 var merged = mergeDirectDestinationRows(
                   c.rows || {}, c.speciesCodes || [], candidates, directRows, rareCodes);
@@ -28610,13 +28661,42 @@
                 var directProfile = Object.assign({}, p, { counties: directCounties });
                 var cv = computeChaseRows(
                   directProfile, p.slug, merged.rows, merged.codes, [], scope);
-                paint(rerankFromAnchor(cv.destinations.map(function (cluster) {
+                var projected = rerankFromAnchor(cv.destinations.map(function (cluster) {
                   return Object.assign(toDest(cluster), { speciesDays: 7 });
-                })), deferHydration);
+                }));
+                var source = cachedChaseForScope(), evidence = personalListEvidence(scope);
+                var references = [source, source && source.rows, source && source.cv,
+                  source && source.cv && source.cv.merged, _taxonomyModel, _taxonomyMeta,
+                  _taxonomyReferenceEpoch, _taxonomyUnresolved, _patchBoundaries[scope.effectiveRegion]];
+                var signature = null;
+                try {
+                  signature = JSON.stringify([projected, cv.merged, evidence,
+                    watchCodes(), todayStr(),
+                    (cv.merged || []).map(function (row) { return fmtWhenShort(row.dateStr); })]);
+                } catch (error) {}
+                if (signature !== null && renderedDirect && renderedDirect.signature === signature
+                    && renderedDirect.deferred === deferHydration
+                    && renderedDirect.generation === results._destinationRenderGeneration
+                    && references.every(function (value, index) { return value === renderedDirect.references[index]; })
+                    && renderedDirect.choicesCurrent.every(function (current) { return current(); })
+                    && renderedDirect.namesCurrent()) return cv;
+                var namesCurrent = function () { return false; }, choicesCurrent = [];
+                try {
+                  namesCurrent = _persistence.versionJson(speciesCacheKey(scope.parentRegion));
+                  choicesCurrent = [PERSONAL_CHOICES_KEY, 'ebird_favs'].map(function (key) {
+                    return _persistence.versionJson(key);
+                  });
+                } catch (error) { signature = null; }
+                paint(projected, deferHydration);
+                renderedDirect = { signature: signature, references: references, deferred: deferHydration,
+                  generation: results._destinationRenderGeneration,
+                  namesCurrent: namesCurrent, choicesCurrent: choicesCurrent };
                 return cv;
               }
               return rounds.reduce(function (chain, round) {
                 return chain.then(function () {
+                  return new Promise(function (resolve) { setTimeout(resolve, 0); });
+                }).then(function () {
                   if (!scopeCurrent(scope) || !workCurrent(work)
                       || !ownsStatus()) return false;
                   var batch = candidates.filter(function (h) {
@@ -30877,7 +30957,13 @@
       }
       var _persistence = {
         text: {
-          read: function (key) {
+          read: function (key, details) {
+            if (details && Object.prototype.hasOwnProperty.call(details, 'profile')) {
+              if (typeof details.profile !== 'string' || typeof key !== 'string')
+                throw new TypeError('Version metadata requires a captured profile and typed key.');
+              return _rawLS.getItem(!details.profile || bcShared(key)
+                ? key : PROFILE_NS + details.profile + ':' + key);
+            }
             return persistenceRawKey(key) ? _rawLS.getItem(key) : localStorage.getItem(key);
           },
           write: function (key, payload, details) {
@@ -50682,7 +50768,15 @@
         var write = previous.catch(function () { return false; }).then(async function () {
           if (!draft.current() || !draft.unchanged()) return false;
           var source = {};
-          await readSurgeRetainedCache(token, source, function () { return draft.unchanged(); });
+          var memory = _surgeRetainedMemory[storageKey];
+          if (memory && memory.draft.current() && memory.draft.unchanged()
+              && memory.stored === true) {
+            _persistence.versionJson(storageKey, {
+              onRead: function (raw) { source.raw = raw; }
+            });
+          } else {
+            await readSurgeRetainedCache(token, source, function () { return draft.unchanged(); });
+          }
           if (!draft.current() || !draft.unchanged()) return false;
           var cache = surgeRetainedProjection();
           if (!cache || cache.context !== context || !cache.parts) {
@@ -50695,7 +50789,8 @@
               hotspots: ppteRetainedHotspots(ppte.value.evidenceRows, ppte.value.hotspots)
             });
           }
-          _surgeRetainedMemory[storageKey] = { draft: draft, value: cache };
+          var retainedMemory = { draft: draft, value: cache, stored: false };
+          _surgeRetainedMemory[storageKey] = retainedMemory;
           var admitted = [];
           return zcPut(storageKey, cache, function (write) {
             if (write.cancelled) return;
@@ -50713,6 +50808,7 @@
             return true;
           }, { context: { expectedRaw: source.raw }, track: true }).then(function (stored) {
             if (stored && _persistence.isJsonCurrent(storageKey, cache)) {
+              retainedMemory.stored = true;
               var arrived = (_surgeRetainedPending[token.queueKey] || []).filter(function (next) {
                 return next.predecessor === draft && next.current();
               });
@@ -57119,7 +57215,11 @@
         }
         var at = section && section._at;
         var status = at ? scopeTransitionStatus(at, section) : null;
-        if (status) status.setAttribute('aria-busy', 'false');
+        var pendingPatch = status && Array.from(_patchLoadingHolds).some(function (hold) {
+          return hold.status === status && workCurrent(hold.work)
+            && hold.current && hold.current();
+        });
+        if (status && !pendingPatch) status.setAttribute('aria-busy', 'false');
         return true;
       }
       var _autoLoaded = {};

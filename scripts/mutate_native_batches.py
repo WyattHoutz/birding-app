@@ -13,12 +13,13 @@ import time
 
 APP = Path(__file__).resolve().parents[1]
 CLOCK = str(int(time.time() * 1000))
-PATTERN = ("F1551|F1553 actual|F1553 held|F1553 retired|F1554"
-           "|every section the report maps|F533 diagnostics")
+PATTERN = ("F1551|F1553 actual|F1553 held|F1553 retired|F1554|F1555"
+           "|every section the report maps|F533 diagnostics|F965 leaving Today")
 STARTUP_PATTERN = "F1551"
 RETAINED_PATTERN = "F1553 actual retained writes|F247 retained"
 NAMES_PATTERN = "F1553 actual card name|F1553 actual Today|F247 regional species"
 DIRECTORY_PATTERN = "F1553 actual scoped hydration qualifies|F1553 actual Today|F1460 actual Today"
+EXPANSION_PATTERN = "F1553 actual scope|F1553 actual warm retained|F1553 actual Today checkpoints|F1555|F247 retained"
 PROFILE_MUTATIONS = [
     ("native launch accepts disabled automatic hide",
      'splash.get("launchAutoHide") is not True', 'False'),
@@ -29,7 +30,78 @@ PROFILE_MUTATIONS = [
     ("native launch ignores the compiled plugin marker",
      'if b"SplashScreenPlugin" not in binary:', 'if False:'),
 ]
+PERSISTENCE_MUTATIONS = [
+    ("version metadata omits the actual admission receipt",
+     "if (controls.onRead) controls.onRead(payload);\n      return function () {",
+     "void 0;\n      return function () {"),
+    ("version metadata borrows a mutable profile context",
+     "controls.context && Object.assign({}, controls.context)", "controls.context"),
+    ("version predicates ignore their captured profile",
+     "try { return adapter(text, 'read')(key, context) === payload; }",
+     "try { return adapter(text, 'read')(key) === payload; }"),
+]
 MUTATIONS = [
+    ("scope preparation is absent",
+     "var batch = _personalEvidenceBatch;\n        if (batch) {",
+     "var batch = null;\n        if (batch) {", "F1553 actual scope"),
+    ("scope preparation leaves a failed context active",
+     "try {\n          preparePersonalScope(_personalEvidenceBatch);\n          return run();",
+     "preparePersonalScope(_personalEvidenceBatch);\n        try {\n          return run();",
+     "F1553 held personal"),
+    ("scope admission certifies a preceding profile with new metadata",
+     "batch.scopeInputs = scopeBatchInputs(batch.scope);\n          batch.scope = activeScope();",
+     "batch.scopeInputs = scopeBatchInputs(batch.scope);",
+     "F1553 actual scope admission"),
+    ("scope preparation ignores its captured profile",
+     "if (details && Object.prototype.hasOwnProperty.call(details, 'profile')) {",
+     "if (false && details && Object.prototype.hasOwnProperty.call(details, 'profile')) {",
+     "F1553 actual scope"),
+    ("scope metadata failure discards current cards",
+     "} catch (error) {}\n          return value;\n        }\n        var report = BL.REPORTS",
+     "} catch (error) { throw error; }\n          return value;\n        }\n        var report = BL.REPORTS",
+     "F1553 held personal"),
+    ("scope preparation ignores changed bytes",
+     "return value === batch.scopeInputs[index];",
+     "return true;", "F1553 actual scope"),
+    ("scope preparation ignores changed model references",
+     "BL.REPORTS, report,\n          report && report.label, report && report.stateCode,",
+     "null, null,\n          null, null,", "F1553 actual scope"),
+    ("scope preparation ignores changed personal choices",
+     "read(WATCH_KEY), read(PERSONAL_CHOICES_KEY),",
+     "null, null,", "F1553 actual scope"),
+    ("retained warm writes repeat baseline decoding",
+     "&& memory.stored === true) {", "&& false) {", "F1553 actual warm retained"),
+    ("retained warm writes promote memory-only allocations",
+     "&& memory.stored === true) {", "&& true) {", "F1553 actual warm retained"),
+    ("checkpoint repaint reuse is absent",
+     "if (signature !== null && renderedDirect && renderedDirect.signature === signature",
+     "if (false && renderedDirect && renderedDirect.signature === signature", "F1553 actual Today checkpoints"),
+    ("checkpoint repaint ignores changed view references",
+     "&& references.every(function (value, index) { return value === renderedDirect.references[index]; })",
+     "&& true", "F1553 actual Today checkpoints"),
+    ("checkpoint repaint ignores changed naming bytes",
+     "&& renderedDirect.namesCurrent()) return cv;",
+     "&& true) return cv;", "F1553 actual Today checkpoints"),
+    ("checkpoint repaint ignores changed personal-choice bytes",
+     "&& renderedDirect.choicesCurrent.every(function (current) { return current(); })",
+     "&& true", "F1553 actual Today checkpoints"),
+    ("checkpoint reuse drops required deferred hydration",
+     "&& renderedDirect.deferred === deferHydration",
+     "&& true", "F1553 actual Today checkpoints"),
+    ("checkpoint batches never yield a task opportunity",
+     "return new Promise(function (resolve) { setTimeout(resolve, 0); });",
+     "return Promise.resolve();", "F1553 actual Today checkpoints"),
+    ("checkpoint metadata failure suppresses positive cards",
+     "} catch (error) { signature = null; }\n                paint(projected, deferHydration);",
+     "} catch (error) { throw error; }\n                paint(projected, deferHydration);",
+     "F1553 actual Today checkpoints"),
+    ("checkpoint autoload settles an active owned scan",
+     "if (status && !pendingPatch) status.setAttribute('aria-busy', 'false');",
+     "if (status) status.setAttribute('aria-busy', 'false');",
+     "F965 leaving Today"),
+    ("header shortcut loses its shared chip surface",
+     "#navRegion .tag, #hdrScope .tag, #hdrHome {",
+     "#navRegion .tag, #hdrScope .tag {", "F1555"),
     ("chase omits prepared evidence", "computeChaseRows=personalEvidenceBatched(computeChaseRows);",
      "void 0;", "F1553 actual chase"),
     ("cards omit prepared evidence", "personalEvidenceBatched(renderDestinations),",
@@ -132,6 +204,7 @@ def main():
     parser.add_argument("--retained", action="store_true")
     parser.add_argument("--names", action="store_true")
     parser.add_argument("--directory", action="store_true")
+    parser.add_argument("--expansion", action="store_true")
     args = parser.parse_args()
     source = (APP / "www" / "index.html").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="bc-native-batch-proof-") as temporary:
@@ -139,7 +212,7 @@ def main():
         shutil.copytree(APP / "www", www)
         candidate = www / "index.html"
         control_output = Path(temporary) / "control.json"
-        pattern = STARTUP_PATTERN if args.startup else RETAINED_PATTERN if args.retained else NAMES_PATTERN if args.names else DIRECTORY_PATTERN if args.directory else PATTERN
+        pattern = EXPANSION_PATTERN if args.expansion else STARTUP_PATTERN if args.startup else RETAINED_PATTERN if args.retained else NAMES_PATTERN if args.names else DIRECTORY_PATTERN if args.directory else PATTERN
         control = run(www, pattern, control_output)
         if control.returncode:
             print(control.stdout + control.stderr)
@@ -177,6 +250,8 @@ def main():
             print(json.dumps({"before": before, "after": after}), flush=True)
             return
         for label, old, new, pattern in MUTATIONS:
+            if args.expansion and not label.startswith(("scope ", "retained warm ", "checkpoint ", "header ")):
+                continue
             if args.startup and not label.startswith("startup "):
                 continue
             if args.retained and not label.startswith("retained "):
@@ -194,6 +269,27 @@ def main():
                 print(output)
                 raise RuntimeError("Mutation must fail through an actual assertion: " + label)
             print("CAUGHT: " + label, flush=True)
+        if not (args.startup or args.retained or args.names or args.directory):
+            persistence_source = (APP / "www" / "persistence.js").read_text(encoding="utf-8")
+            persistence_candidate = www / "persistence.js"
+            for label, old, new in [("version metadata control", None, None), *PERSISTENCE_MUTATIONS]:
+                if old and persistence_source.count(old) != 1:
+                    raise RuntimeError("Version metadata requires one exact anchor: " + label)
+                persistence_candidate.write_text(
+                    persistence_source.replace(old, new, 1) if old else persistence_source,
+                    encoding="utf-8")
+                result = subprocess.run(
+                    ["node", "--test", "--test-name-pattern=persistence version metadata",
+                     "tests/persistence.test.js"], cwd=APP,
+                    env={**os.environ, "BIRDCHASER_PERSISTENCE": str(persistence_candidate)},
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=240, check=False)
+                output = result.stdout + result.stderr
+                if (not old and result.returncode != 0) or (old and (
+                        result.returncode != 1 or "SyntaxError" in output or "AssertionError" not in output)):
+                    print(output)
+                    raise RuntimeError("Version metadata control/mutation failed: " + label)
+                print(("CAUGHT: " if old else "CONTROL: ") + label, flush=True)
         if args.startup:
             source_guard = (APP / "assets" / "testflight-profile.py").read_text(encoding="utf-8")
             candidate_guard = Path(temporary) / "testflight-profile.py"

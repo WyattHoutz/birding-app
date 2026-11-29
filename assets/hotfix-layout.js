@@ -14,6 +14,39 @@ async function hotfixLayout(scan) {
   A.cancelStalledWork();
   A.setActiveReport('wa'); A.setCountyView('');
   await A.ensureActiveCountyCatalog();
+  await record('F1555 saved-home header chip surface and interaction', async () => {
+    const prior=A.tempHome(),priorTheme=A.getTheme(),measurements=[];
+    try {
+      await A.clearTempHome();
+      for(const kind of ['home','temp']) {
+        if(kind==='temp') await A.saveTempHome({lat:47.8,lng:-122.3,label:'Synthetic saved trip'});
+        for(const theme of A.THEMES) {
+          A.setTheme(theme);A.showMenu();await paint();
+          const home=document.getElementById('hdrHome'),scope=document.getElementById('hdrScopeTag');
+          const style=getComputedStyle(home),region=getComputedStyle(scope),rect=home.getBoundingClientRect();
+          for(const property of ['backgroundColor','borderTopWidth','borderTopStyle','borderTopColor','borderRadius','color']) {
+            check(style[property]===region[property],kind+' home surface differs at '+property);
+          }
+          check(style.backgroundColor!=='rgba(0, 0, 0, 0)' && style.borderTopStyle!=='none',
+            'saved-home shortcut must have a visible filled bordered surface');
+          check(rect.width>=44 && rect.height>=44,'saved-home chip must retain its touch target');
+          check(home.dataset.savedBaseKind===kind,'shortcut must identify the active saved location');
+          const saved=JSON.stringify([A.getHome(),A.tempHome()]);
+          home.click();await paint();
+          check(document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor').open,
+            'shortcut must open its active editor');
+          check(JSON.stringify([A.getHome(),A.tempHome()])===saved,'opening the shortcut cannot change saved locations');
+          measurements.push({kind,theme,target:rect.toJSON(),background:style.backgroundColor,
+            border:style.borderTopWidth+' '+style.borderTopStyle+' '+style.borderTopColor});
+        }
+      }
+    } finally {
+      if(prior) await A.saveTempHome(prior);else await A.clearTempHome();
+      A.setTheme(priorTheme);
+      A.showMenu();await paint();
+    }
+    return {measurements,nativeScreenshotAcceptanceVerified:false};
+  });
   await record('F1545 cold startup before app initialization', async () => {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox','allow-same-origin');

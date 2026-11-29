@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const Persistence = require('../www/persistence.js');
+const Persistence = require(process.env.BIRDCHASER_PERSISTENCE || '../www/persistence.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const acorn = require('acorn');
@@ -314,6 +314,28 @@ test('persistence JSON versions invalidate optional memory without certifying a 
   assert.equal(replacement(), false);
   const asynchronous = Persistence.create({ text: { read: async () => raw } });
   assert.throws(() => asynchronous.versionJson('optional'), /synchronous backend/);
+});
+
+test('persistence version metadata captures one undecoded receipt and binds the captured profile across checks', () => {
+  const payloads={alpha:'z:owned-alpha',beta:'z:owned-alpha'};
+  const context={profile:'alpha'},reads=[];
+  let receipt;
+  const persistence=Persistence.create({
+    codec:{unpack:()=>{throw new Error('Version metadata cannot decode the snapshot');}},
+    text:{read:(key,owner)=>{
+      assert.equal(key,'owned');
+      reads.push(owner?.profile);
+      return payloads[owner?.profile];
+    }}
+  });
+  const current=persistence.versionJson('owned',{context,onRead:raw=>{receipt=raw;}});
+  assert.equal(receipt,'z:owned-alpha','the receipt must describe the same physical read as its predicate');
+  assert.equal(current(),true);
+  context.profile='beta';
+  payloads.alpha='z:replacement-alpha';
+  assert.equal(current(),false,'a caller context mutation cannot switch to identical foreign bytes');
+  assert.deepEqual(reads,['alpha','alpha','alpha']);
+  assert.equal(receipt,'z:owned-alpha','later checks cannot rewrite the captured admission receipt');
 });
 
 test('persistence storage byte metadata counts current encoded UTF-16 bytes without decoding payloads', () => {

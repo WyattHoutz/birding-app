@@ -160,6 +160,132 @@ test('F1553 actual chase and forty-card consumers prepare personal evidence once
   } finally {proto.getItem=get;W.close();}
 });
 
+test('F1553 actual scope preparation bounds physical reads and observes synchronous owner and view changes', async () => {
+  const {app,A,places}=await nativeBatchFixture();
+  const W=app.window,proto=W.Storage.prototype,get=proto.getItem,medium=W.HotspotCards.medium;
+  let reads=0;
+  proto.getItem=function(key) {reads++;return get.call(this,key);};
+  try {
+    A.renderDestinations(places.slice(0,10),app.$('destMap'),app.$('destResults'),true);
+    const expected=app.$('destResults').textContent;
+    reads=0;
+    A.renderDestinations(places.slice(0,10),app.$('destMap'),app.$('destResults'),true);
+    assert.equal(app.$('destResults').textContent,expected);
+    assert.ok(reads<2400,'ten cards must not repeatedly reconstruct the complete current scope: '+reads);
+    let changed=false;
+    W.HotspotCards.medium=function(options) {
+      const html=medium.call(this,options);
+      if(!changed) {
+        changed=true;
+        const before=A.activeScope();
+        W.localStorage.setItem('ebird_personal_period_v1','all');
+        const after=A.activeScope();
+        assert.equal(after.targetPeriod,'all','a same-time period byte change cannot inherit the prepared scope');
+        assert.notEqual(after.cacheIdentity,before.cacheIdentity);
+      }
+      return html;
+    };
+    A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true);
+    assert.equal(app.$('destResults').querySelectorAll('[data-hsloc]').length,1,
+      'remaining synchronous cards retire when their captured scope changes');
+    W.HotspotCards.medium=medium;
+    W.localStorage.setItem('ebird_personal_period_v1','current');
+    changed=false;
+    W.HotspotCards.medium=function(options) {
+      const html=medium.call(this,options);
+      if(!changed) {
+        changed=true;
+        const before=A.activeScope();
+        const original=W.BirdLogic.REPORTS.wa;
+        W.BirdLogic.REPORTS.wa={...original,label:'Replacement regional model'};
+        try {
+          assert.equal(A.activeScope().label,'Replacement regional model',
+            'same-owner model reference replacement must not retain its former label');
+          assert.notEqual(A.activeScope(),before);
+        } finally {W.BirdLogic.REPORTS.wa=original;}
+        A.activeScope();
+        assert.equal(A.watchCodes().batchbird0,undefined);
+        W.localStorage.setItem('ebird_personal_choices_v1',JSON.stringify({version:1,
+          watch:[{code:'batchbird0',name:'Batch bird 0'}],favorites:[]}));
+        A.activeScope();
+        assert.equal(A.watchCodes().batchbird0,1,
+          'changing personal-choice bytes inside construction must invalidate prepared Watch evidence');
+      }
+      return html;
+    };
+    A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {proto.getItem=get;W.HotspotCards.medium=medium;W.close();}
+});
+
+test('F1553 actual scope admission rejects a profile change between scope construction and metadata capture', async () => {
+  const {app,A,places}=await nativeBatchFixture({fetch:()=>[]});
+  const W=app.window,proto=W.Storage.prototype,get=proto.getItem,scope=A.activeScope();
+  let changed=false;
+  const observed=[];
+  proto.getItem=function(key) {
+    if(!changed && key===A.BC_PROFILE_PTR && String(new W.Error().stack).includes('scopeBatchInputs')) {
+      changed=true;
+      W.localStorage.setItem(A.BC_PROFILE_PTR,'admission-control-profile');
+    }
+    if(changed && String(key).includes(A.PERSONAL_LIST_NS)) observed.push(A.activeScope().profile);
+    return get.call(this,key);
+  };
+  try {
+    A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true,false,scope);
+    A.personalListEvidence();
+    assert.equal(changed,true,'the control must interleave a pointer change at initial metadata capture');
+    assert.ok(observed.length>0,'the actual personal consumer must observe the admitted scope');
+    assert.ok(observed.every(profile=>profile==='admission-control-profile'),
+      'new-profile metadata cannot certify a scope constructed for the preceding profile');
+    assert.equal(app.$('destResults').querySelectorAll('[data-hsloc]').length,0,
+      'cards owned by the previous profile must retire, not borrow the new profile namespace');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {proto.getItem=get;W.close();}
+});
+
+test('F1553 actual warm retained writes reuse only a verified owned snapshot without redundant decoding', async () => {
+  let retainedReads=0;
+  const {app,A,source}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {
+    let persistence;
+    Object.defineProperty(W,'BirdPersistence',{get:()=>persistence,set(value) {
+      persistence=value;
+      const create=value.create;
+      value.create=function(options) {
+        const store=create(options),read=store.getJson;
+        store.getJson=function(key,...args) {
+          if(String(key).includes('ebird_surge_retained_v1:')) retainedReads++;
+          return read.call(this,key,...args);
+        };
+        return store;
+      };
+    }});
+  }});
+  try {
+    assert.equal(await A.saveSurgeRetainedPart('observed',{state:'ok',merged:source.cv.merged}),true);
+    await A.loadSurgeRetainedAsync();
+    retainedReads=0;
+    assert.deepEqual(await Promise.all([1,2,3].map(revision=>A.saveSurgeRetainedPart('favorite',{
+      state:'ok',rows:[],revision
+    }))),[true,true,true]);
+    assert.equal(retainedReads,0,'warm owned queued updates cannot unpack and clone the same verified retained baseline again');
+    const W=app.window,key=Array.from({length:W.localStorage.length},(_,i)=>W.localStorage.key(i))
+      .find(value=>value.includes('ebird_surge_retained_v1:'));
+    const saved=await A.unpackJson(W.localStorage.getItem(key));
+    assert.equal(saved.parts.favorite.value.revision,3);
+    assert.equal(JSON.stringify(saved.parts.observed.value.merged),JSON.stringify(source.cv.merged));
+    const proto=W.Storage.prototype,set=proto.setItem;
+    proto.setItem=function(target,value) {if(target!==key)return set.call(this,target,value);};
+    try {
+      assert.equal(await A.saveSurgeRetainedPart('favorite',{state:'ok',rows:[],revision:4}),false);
+    } finally {proto.setItem=set;}
+    retainedReads=0;
+    assert.equal(await A.saveSurgeRetainedPart('mass',{state:'ok',rows:[]}),true);
+    assert.equal(retainedReads,1,'a memory-only failed allocation must re-admit the persisted baseline before another update');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1553 actual card name lookups prepare version-checked regional evidence within one synchronous batch', async () => {
   let decodes=0;
   const {app,A,places,taxa}=await nativeBatchFixture({fetch:()=>[],beforeParse(W) {
@@ -333,6 +459,56 @@ test('F1553 actual owned scoped hydration shares a qualified index and observes 
       'an older notable row that loses the date comparison must still preserve rarity');
     assert.deepEqual(app.state.errors,[]);
   } finally {W.BirdLogic.patchEvidence=patch;W.close();}
+});
+
+test('F1553 held personal batches retire across awaits and failed preparation without relying on taxonomy replacement', async () => {
+  for (const preparationFailure of [false,'read','preparation']) {
+    const {app,A,places}=await nativeBatchFixture();
+    const W=app.window,proto=W.Storage.prototype,get=proto.getItem;
+    try {
+      const key=A.bcReal(A.personalListKey(A.personalListOwner()));
+      const saved=JSON.parse(W.localStorage.getItem(key));
+      if(preparationFailure) {
+        const report=W.BirdLogic.REPORTS.wa;
+        let failLabel=false;
+        if(preparationFailure==='preparation') {
+          W.BirdLogic.REPORTS.wa={...report};
+          Object.defineProperty(W.BirdLogic.REPORTS.wa,'label',{
+            get() {
+              if(failLabel) throw new Error('Owned preparation read failure');
+              return report.label;
+            }
+          });
+        }
+        proto.getItem=function(target) {
+          if(String(target).includes('ebird_watchlist')) {
+            if(preparationFailure==='read') throw new Error('Owned metadata read failure');
+            failLabel=true;
+          }
+          return get.call(this,target);
+        };
+        try {
+          const render=()=>A.renderDestinations(places.slice(0,2),
+            app.$('destMap'),app.$('destResults'),true);
+          if(preparationFailure==='preparation') assert.throws(render,/Owned preparation read failure/);
+          else {
+            assert.doesNotThrow(render,'unreadable optional metadata must disable preparation, not discard current cards');
+            assert.match(app.$('destResults').textContent,/Batch bird 20/);
+          }
+        } finally {proto.getItem=get;W.BirdLogic.REPORTS.wa=report;}
+      }
+      A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true);
+      assert.equal(app.$('destResults').querySelectorAll('.needflag').length,2);
+      await Promise.resolve();
+      W.localStorage.setItem(key,JSON.stringify({...saved,codes:['batchbird20'],
+        rows:[{code:'batchbird20',name:'Batch bird 20'}],declaredCount:1,coverage:'complete'}));
+      A.renderDestinations(places.slice(0,2),app.$('destMap'),app.$('destResults'),true);
+      assert.equal(app.$('destResults').querySelectorAll('.needflag').length,0,
+        'the next batch must re-admit changed history bytes even with identical scope, clock and taxonomy references');
+      assert.match(app.$('destResults').textContent,/Batch bird 20/);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {proto.getItem=get;W.close();}
+  }
 });
 
 test('F1553 held hydration rechecks personal and progressive evidence after awaits without discarding scored birds', async () => {
@@ -1126,6 +1302,29 @@ test('F1548 actual lazy snapshot diagnostics distinguish ABA Mega eligibility fr
         : /ABA Mega snapshot \(not Chase\): durable snapshot not applicable to this scope/);
       assert.match(messages, /saved Chase state is separate/);
     } finally { app.window.close(); }
+  }
+});
+
+test('F1555 Home and Temp Home header shortcuts share the region chip surface and accessible state', async () => {
+  for(const kind of ['home','temp']) {
+    const app=await boot({storage:kind==='temp'?{
+      'ebird_home_lat:shared-v1':'19.65','ebird_home_lng:shared-v1':'-155.99',
+      ebird_temp_home_v1:JSON.stringify({lat:47.8,lng:-122.3,label:'Saved trip'})
+    }:undefined});
+    try {
+      await app.window.__app.reconcileSavedBase();app.window.__app.showMenu();
+      const home=app.$('hdrHome'),scope=app.$('hdrScope').firstElementChild;
+      const surface=app.window.getComputedStyle(home),region=app.window.getComputedStyle(scope);
+      for(const property of ['backgroundColor','borderTopWidth','borderTopStyle','borderTopColor','borderRadius','color']) {
+        assert.equal(surface[property],region[property],kind+' shortcut matches scope '+property);
+      }
+      assert.notEqual(surface.backgroundColor,'rgba(0, 0, 0, 0)');
+      assert.notEqual(surface.borderTopStyle,'none');
+      assert.equal(home.dataset.savedBaseKind,kind);
+      assert.match(home.getAttribute('aria-label'),kind==='temp'?/Temp Home.*settings/:/Home.*settings/);
+      assert.equal(home.querySelector('svg').getAttribute('stroke'),'currentColor');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
   }
 });
 
@@ -2454,6 +2653,93 @@ test('F1541 card hydration stays visibly pending over retained birds until compl
       } else assert.equal(app.$('destResults').querySelector('.patch-load-error'), null);
       assert.deepEqual(app.state.errors, []);
     } finally { if (release) release(); app.window.__app.cancelStalledWork(); app.window.close(); }
+  }
+});
+
+test('F1553 actual Today checkpoints preserve fresh classification but reuse unchanged owned card construction', async () => {
+  for(const replacement of ['none','view','names','choices','yield','unreadable']) {
+    let release, constructions=0,taskBeforeCompletion=false;
+    const places=[1,2].map(n=>({locId:'L1532COLD'+n,locName:'Synthetic cold marsh '+n,
+      lat:48.45,lng:-123.4,subnational2Code:'CA-BC-CP',subnational1Code:'CA-BC',
+      countryCode:'CA',numSpeciesAllTime:200-n}));
+    const bird={speciesCode:'amerob',comName:'American Robin',locId:places[0].locId,
+      lat:48.45,lng:-123.4,
+      obsDt:recentObsStamp(),subId:'S1532COLD',howMany:1,locationPrivate:false};
+    const app=await boot({sample:false,storage:{
+      ebird_custom_regions:JSON.stringify([{slug:'u-bc',label:'British Columbia',
+        lat:48.45,lng:-123.4,stateCode:'CA-BC',tzStdOffset:-8,tzObservesDst:true}]),
+      ebird_report:'u-bc','ebird_home_lat:u-bc':'48.45','ebird_home_lng:u-bc':'-123.4'
+    },fetch:url=>{
+      if(/ref\/hotspot\/CA-BC/.test(url)) return places;
+      if(/data\/obs\/L1532COLD2\/recent/.test(url)) return new Promise(resolve=>{release=()=>resolve([]);});
+      if(/data\/obs\/L1532COLD1\/recent/.test(url)) return [bird];
+      if(/data\/obs\//.test(url)) return [{...bird,...places[0],locId:'L1532PRIVATE',subId:'S1532PRIVATE',locationPrivate:true}];
+      return [];
+    }});
+    const W=app.window,A=W.__app,medium=W.HotspotCards.medium,proto=W.Storage.prototype,get=proto.getItem;
+    try {
+      await seedSeen(app,[],null,[bird]);
+      const key=A.bcReal(A.speciesCacheKey('CA-BC'));
+      const saveNames=alpha=>W.localStorage.setItem(key,JSON.stringify({at:W.Date.now(),
+        rows:[{code:bird.speciesCode,name:bird.comName,alpha}]}));
+      if(replacement==='choices') W.localStorage.setItem('ebird_personal_choices_v1',
+        JSON.stringify({version:1,watch:[],favorites:[]}));
+      if(replacement==='unreadable') proto.getItem=function(target) {
+        if(target===key) throw new Error('Owned regional metadata unavailable');
+        return get.call(this,target);
+      };
+      W.HotspotCards.medium=function(options) {
+        const html=medium.call(this,options);
+        {
+          constructions++;
+          if(constructions===2 && replacement==='view') {
+            try {
+              const profile=A.chaseAcquisitionProfile();
+              const rows={};
+              const cv=A.computeChaseRows(profile,profile.slug,rows);
+              A.seedChase(profile.slug,{profile,t:W.Date.now(),rows,cv:{...cv,merged:[...cv.merged]}});
+            } catch(error) {throw new Error('Fixture view replacement failed: '+error.message);}
+          }
+          if(constructions===2 && replacement==='names') saveNames('NEWX');
+          if(constructions===2 && replacement==='choices') W.localStorage.setItem('ebird_personal_choices_v1',
+            W.localStorage.getItem('ebird_personal_choices_v1')+' ');
+          if(constructions===2 && replacement==='yield') W.setTimeout(()=>{
+            taskBeforeCompletion=app.$('destStatus').getAttribute('aria-busy')==='true';
+          },0);
+        }
+        return html;
+      };
+      A.showSection('sec-destBtn',{load:false});A.fgSchedReset(Date.now());
+      await A.loadDestinations();
+      await assert.doesNotReject(waitFor(()=>release && constructions>0,'first owned partial checkpoint').catch(error=>{
+        throw new Error(error.message+' '+JSON.stringify({status:app.$('destStatus').textContent,
+          replacement,constructions,held:!!release,cards:app.$('destResults').querySelectorAll('[data-hsloc]').length,
+          personal:A.personalListEvidence().state,membership:A.isSpeciesSeen(bird.speciesCode,bird.comName),
+          directRequests:app.state.fetches.filter(url=>/L1532COLD/.test(url)),errors:app.state.errors}));
+      }));
+      assert.equal(app.$('destStatus').getAttribute('aria-busy'),'true');
+      release();release=null;
+      await waitFor(()=>app.$('destStatus').getAttribute('aria-busy')==='false','all bounded direct checkpoints');
+      await assert.doesNotReject(waitFor(()=>app.$('destResults').querySelector('[data-unseen-n]'),'retained owned hydration').catch(error=>{
+        throw new Error(error.message+' '+JSON.stringify({replacement,constructions,
+          status:app.$('destStatus').textContent,body:app.$('destResults').textContent,
+          cards:[...app.$('destResults').querySelectorAll('[data-hsloc]')].map(card=>({
+            days:card.getAttribute('data-hsdays'),scored:card.getAttribute('data-scored'),
+            loading:!!card.querySelector('.patch-loading'),failed:!!card.querySelector('.patch-load-error')
+          })),errors:app.state.errors}));
+      }));
+      assert.equal(constructions,replacement==='unreadable'?5:
+        ['none','yield'].includes(replacement)?2:3,
+        'unchanged empty rounds reuse cards; replaced view/name evidence must re-admit construction: '+replacement);
+      assert.match(app.$('destResults').textContent,/American Robin/);
+      assert.equal(app.$('destResults').querySelectorAll('[data-hsloc]').length,1);
+      assert.equal(app.state.fetches.filter(url=>/data\/obs\/L1532COLD1\/recent/.test(url)).length,1);
+      if(replacement==='yield') assert.equal(taskBeforeCompletion,true,
+        'empty checkpoints must yield an event-loop task opportunity before the entire direct chain completes; not paint proof');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      proto.getItem=get;W.HotspotCards.medium=medium;A.cancelStalledWork();if(release)release();W.close();
+    }
   }
 });
 
@@ -12824,7 +13110,7 @@ test('F965 leaving Today patches cancels its queued direct scan without adopting
     try {
       const A = app.window.__app;
       await seedSeen(app, [], null, [{ code: 'mallar3', name: 'Mallard' }]);
-      A.showSection('sec-destBtn');
+      A.showSection('sec-destBtn',mode==='stay'?{load:false}:undefined);
       const profile = A.chaseProfile();
       A.seedChase(profile.slug, {
         t: Date.now(), rarity: false, rows: {}, speciesCodes: [],
@@ -12838,9 +13124,12 @@ test('F965 leaving Today patches cancels its queued direct scan without adopting
         })),
       }));
       A.fgSchedReset(Date.now());
-      await A.loadDestinations();
+      if(mode==='stay') await A.autoLoad(app.$('sec-destBtn'));
+      else await A.loadDestinations();
       await waitFor(() => held.length === 1 && A.fgState().queued === 1,
         'one active and one queued direct hotspot request');
+      if(mode==='stay') assert.equal(app.$('destStatus').getAttribute('aria-busy'),'true',
+        'autoload cannot settle a current owned direct scan while responses remain held');
       if (mode === 'reenter') {
         held[0]([]);
         await waitFor(() => held.length === 2, 'the second direct hotspot request');
@@ -12861,6 +13150,9 @@ test('F965 leaving Today patches cancels its queued direct scan without adopting
       const calls = app.state.fetches.filter(url => /data\/obs\/L965[12]\/recent/.test(url));
       assert.equal(calls.length, mode === 'leave' ? 1 : 2);
       if (mode === 'stay') {
+        await waitFor(() => app.$('destStatus').getAttribute('aria-busy') === 'false'
+          && /hotspots from direct evidence/.test(app.$('destStatus').textContent),
+          'owned direct checkpoints complete after their cooperative task boundaries');
         assert.match(app.$('destStatus').textContent, /hotspots from direct evidence/);
       } else {
         assert.equal(app.$('destStatus').textContent, before,
