@@ -18,6 +18,37 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const BL = require(process.env.BIRDCHASER_LOGIC || path.join(__dirname, '..', 'www', 'logic.js'));
+test('F1553 hotfix patch membership bounds geometry without sharing conflicting or missing evidence', () => {
+  const coordinates=[[[-123,47],[-122,47],[-122,48],[-123,48],[-123,47]]];
+  let walks=0;
+  const geometry={type:'Polygon',get coordinates(){walks++;return coordinates;}};
+  const boundary={code:'US-WA-033',accuracyMi:.01,geometry};
+  const inside={lat:47.5,lng:-122.5,co:'US-WA-033'};
+  const variants=[inside,{...inside,lng:null,lon:-122.5},
+    {...inside,coordinatesMissing:true},{...inside,county:'US-WA-061'},
+    {...inside,country:'CA'},{...inside,co:'US-WA-061'},
+    {...inside,lat:46},{...inside,lat:47},
+    {...inside,lng:null,lon:null},{...inside,lng:null,lon:-100},
+    {...inside,subnational1Code:'US-OR'}];
+  const rows=Array.from({length:50},()=>variants.map(row=>({...row}))).flat();
+  const expected=rows.filter(row=>variants.slice(0,2).some(value=>JSON.stringify(row)===JSON.stringify(value)));
+  const original=JSON.stringify(rows);
+  const result=BL.patchEvidence(rows,boundary.code,boundary);
+  assert.deepEqual(result,expected);
+  assert.equal(result[0],rows[0],'qualification must return the original evidence object');
+  assert.ok(walks>0 && walks<=12,'duplicate evidence must not repeat full boundary walks: '+walks);
+  assert.equal(JSON.stringify(rows),original);
+  coordinates[0]=coordinates[0].map(point=>[point[0]+10,point[1]]);
+  assert.deepEqual(BL.patchEvidence(rows,boundary.code,boundary),[],
+    'a later call must reread in-place boundary changes, not persist answers');
+  coordinates[0]=coordinates[0].map(point=>[point[0]-10,point[1]]);
+  let country='US';
+  const token={toString(){const value=country;country='CA';return value;}};
+  const dynamic=[{lat:47.5,lng:-122.5,country:token},{lat:47.5,lng:-122.5,country:token}];
+  assert.deepEqual(BL.patchEvidence(dynamic,boundary.code,boundary),[dynamic[0]],
+    'nonprimitive administration must not acquire a reusable signature');
+});
+
 test('F1515 saved-base policy needs exact boundaries, configured radius and Home-first proof', () => {
   const boundary = {accuracyMi:.01,geometry:{type:'Polygon',
     coordinates:[[[0,0],[1,0],[1,1],[.5,.5],[0,1],[0,0]]]}};

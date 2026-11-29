@@ -769,6 +769,8 @@
     if (!/^[A-Z]{2}-[A-Z0-9]+(?:-[A-Z0-9]+)?$/.test(region || '')) {
       return (records || []).slice();
     }
+    // Reuse only this projection's exact evidence; later geometry/scope edits start fresh.
+    var membershipCache = boundary ? new Map() : null;
     return (records || []).filter(function (record) {
       if (record && record.co && ['county', 'subnational2', 'subnational2Code'].some(function (key) {
         return record[key] && String(record[key]).trim().toUpperCase()
@@ -776,7 +778,22 @@
       })) return false;
       var evidence = record && record.co
         ? Object.assign({}, record, { county: record.co }) : record;
-      return administrativeMembership(evidence, region, boundary).state === 'inside';
+      var signature = null;
+      if (membershipCache && evidence) {
+        var values = [
+          'lat', 'lng', 'lon', 'coordinatesMissing', 'coordinates_missing',
+          'county', 'subnational2Code', 'subnational2', 'state', 'subnational1Code',
+          'subnational1', 'country', 'countryCode'
+        ].map(function (key) { return evidence[key]; });
+        if (values.every(function (value) {
+          return value == null || typeof value === 'string' || typeof value === 'boolean'
+            || typeof value === 'number' && Number.isFinite(value);
+        })) signature = JSON.stringify(values);
+        if (signature && membershipCache.has(signature)) return membershipCache.get(signature);
+      }
+      var inside = administrativeMembership(evidence, region, boundary).state === 'inside';
+      if (signature) membershipCache.set(signature, inside);
+      return inside;
     });
   }
 

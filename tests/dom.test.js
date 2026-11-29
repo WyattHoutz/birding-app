@@ -125,6 +125,68 @@ async function nativeBatchFixture(options = {}) {
   return {app,A,profile,raw,source,places,taxa};
 }
 
+test('F1553 hotfix qualified chase projection bounds repeated geometry and rereads changed boundaries', async () => {
+  const ring=Array.from({length:512},(_,i)=>{
+    const angle=i/512*Math.PI*2;
+    return [-122.16+Math.cos(angle),47.75+Math.sin(angle)];
+  });ring.push(ring[0]);
+  const {app,A,source,profile}=await nativeBatchFixture({fetch:()=>[],
+    boundaryFetch:()=>Promise.resolve({ok:true,json:async()=>({regions:{
+      'US-WA':{geometry:{type:'Polygon',coordinates:[ring]}}
+    }})})
+  });
+  try {
+    const scope=A.activeScope(),boundary=await A.ensurePatchScope(scope);
+    const coordinates=boundary.geometry.coordinates;
+    let walks=0;
+    Object.defineProperty(boundary.geometry,'coordinates',{get(){walks++;return coordinates;}});
+    const original=JSON.stringify(source.rows),expected=JSON.stringify(source.cv);
+    const value=A.projectChaseResult(source,profile,profile.slug,scope);
+    assert.equal(JSON.stringify(value.cv),expected,'complete qualified positive output must survive');
+    assert.ok(value.cv.destinations.length>0);
+    assert.ok(walks>0 && walks<=8,'repeated same-place observations must not rewalk geometry: '+walks);
+    coordinates[0]=ring.map(point=>[point[0]+10,point[1]]);
+    const changed=A.projectChaseResult(source,profile,profile.slug,scope);
+    assert.equal(changed.cv.destinations.length,0,'same-reference geometry edits must not reuse membership');
+    assert.equal(changed.cv.merged.length,value.cv.merged.length,'retain source evidence outside patches');
+    assert.equal(JSON.stringify(source.rows),original);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1553 hotfix actual retained favorites prepare personal evidence without retaining stale answers', async () => {
+  const {app,A,taxa}=await nativeBatchFixture({fetch:()=>[]});
+  const W=app.window,proto=W.Storage.prototype,get=proto.getItem;
+  try {
+    const rows=Array.from({length:500},(_,i)=>({code:taxa[i%53].code,
+      name:taxa[i%53].name,time:W.Date.now(),locId:'LBATCH'+i%40,
+      lat:47.75,lng:-122.16,subnational1Code:'US-WA'}));
+    assert.equal(await A.saveSurgeRetainedPart('favorite',{state:'ok',rows}),true);
+    const expected=JSON.stringify(A.loadSurgeRetained());
+    let reads=0,personal=0;
+    proto.getItem=function(key){
+      reads++;
+      if(String(key).includes(A.PERSONAL_LIST_NS)) personal++;
+      return get.call(this,key);
+    };
+    assert.equal(JSON.stringify(A.loadSurgeRetained()),expected);
+    assert.ok(reads<1000 && personal<=2,'retained favorites need one bounded personal answer: '+reads+'/'+personal);
+    proto.getItem=get;
+    const providerRequests=()=>app.state.fetches.filter(url=>/^https?:\/\/(?!localhost(?:[:/]|$))/.test(String(url))).length;
+    await seedSeen(app,taxa.map(row=>row.code),null,taxa);
+    let requests=providerRequests();
+    assert.equal(A.loadSurgeRetained().favorite.rows.length,0,'a new batch must observe personal refresh');
+    assert.equal(providerRequests(),requests,'synchronous eligibility must not acquire provider data');
+    await seedSeen(app,[],null,taxa);
+    requests=providerRequests();
+    assert.equal(A.loadSurgeRetained().favorite.rows.length,rows.length);
+    assert.equal(providerRequests(),requests,'synchronous eligibility must not acquire provider data');
+    W.localStorage.setItem(A.BC_PROFILE_PTR,'retained-owner-control');
+    assert.equal(A.loadSurgeRetained(),null,'new profile must not inherit the preceding retained model');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {proto.getItem=get;W.close();}
+});
+
 test('F1553 actual chase and forty-card consumers prepare personal evidence once per synchronous batch', async () => {
   const {app,A,profile,raw,places}=await nativeBatchFixture();
   const W=app.window,proto=W.Storage.prototype,get=proto.getItem;
