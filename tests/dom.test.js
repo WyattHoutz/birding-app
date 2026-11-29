@@ -4737,6 +4737,33 @@ test('F1187 complete and stale setup summaries use current owned evidence and ro
   } finally { app.window.close(); }
 });
 
+function nativeLifecycleFromDiagnosticZip(zip) {
+  for (let at = 0; at + 30 <= zip.length && zip.readUInt32LE(at) === 0x04034b50;) {
+    assert.equal(zip.readUInt16LE(at + 8), 0, 'diagnostic proof expects stored ZIP members');
+    const size = zip.readUInt32LE(at + 18), nameLength = zip.readUInt16LE(at + 26);
+    const start = at + 30 + nameLength + zip.readUInt16LE(at + 28);
+    assert.ok(start + size <= zip.length, 'diagnostic member must fit inside the ZIP');
+    const name = zip.subarray(at + 30, at + 30 + nameLength).toString('utf8');
+    if (name === 'events.jsonl') {
+      const rows = zip.subarray(start, start + size).toString('utf8')
+        .split('\n').filter(line => line.trim()).map(line => JSON.parse(line));
+      const row = rows.find(row => row.event === 'native.lifecycle');
+      assert.ok(row, 'actual native-shared structured lifecycle snapshot is retained');
+      return row;
+    }
+    at = start + size;
+  }
+  assert.fail('actual native-shared events.jsonl member is retained');
+}
+
+test('F1285 diagnostic ZIP proof reads JSON members rather than binary CRC headers', () => {
+  const native = { event: 'native.lifecycle',
+    attrs: { native_observed: true, events: [{ sequence: 1 }, { sequence: 2 }] }, nonce: 48 };
+  const packageZip = require(path.join(WWW, 'diagnostic-package.js')).zip;
+  const zip = Buffer.from(packageZip({ 'events.jsonl': JSON.stringify(native) + '\n' }));
+  assert.deepEqual(nativeLifecycleFromDiagnosticZip(zip), native);
+});
+
 test('F1285 actual closed-wizard timing survives console churn, Copy all and the native-shared ZIP', async () => {
   const app = await setupOwnedSeenApp(['stable']);
   try {
@@ -4805,9 +4832,7 @@ test('F1285 actual closed-wizard timing survives console churn, Copy all and the
     await A.shareDiagnostic('betaDiag');
     assert.ok(zip);
     const contents = zip.toString('utf8');
-    const nativeMatch = contents.match(/\{[^\n]*"event":"native\.lifecycle"[^\n]*\}/);
-    assert.ok(nativeMatch, 'actual native-shared structured lifecycle snapshot is retained');
-    const nativeRow = JSON.parse(nativeMatch[0]);
+    const nativeRow = nativeLifecycleFromDiagnosticZip(zip);
     assert.equal(nativeRow.attrs.native_observed, true);
     assert.equal(nativeRow.attrs.events[1].sequence, 2,
       'actual native-shared package includes positive retained lifecycle evidence');
