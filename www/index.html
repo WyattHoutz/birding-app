@@ -6041,7 +6041,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.17.5';
+      var APP_VERSION = '2.17.6';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -20130,6 +20130,8 @@
         return BirdPersistence.packJson(obj);
       }
       function unpackJson(s) {
+        if (_phaseCapture && _phaseCapture.enabled) return phaseTimed('cache.unpack',BirdPersistence.unpackJson,
+          function (args) { return {chars:typeof args[0] === 'string' ? args[0].length : 0}; })(s);
         return BirdPersistence.unpackJson(s);
       }
 

@@ -136,8 +136,8 @@
     options = options || {};
     var codec = options.codec || nativeCodec, text = options.text, bytes = options.binary;
     var snapshots = Object.create(null), decoded = Object.create(null);
-    function remember(key, payload, value) {
-      decoded[key] = { payload: payload, value: JSON.stringify(value) };
+    function remember(key, payload, value, contract) {
+      decoded[key] = { payload: payload, value: JSON.stringify(value), contract: contract };
     }
     function adapter(store, method) {
       if (!store || typeof store[method] !== 'function') {
@@ -204,10 +204,19 @@
         header = metadata(record, field);
         encoded = record[field];
       }
-      var value = legacyStrings.indexOf(encoded) >= 0 ? encoded
-        : field && typeof encoded !== 'string' ? encoded : await codec.unpack(encoded);
-      if (header) { header[field] = value; value = header; }
-      remember(key, payload, value);
+      var contract = { field: field, legacy: JSON.stringify(legacyStrings), unpack: codec.unpack };
+      var saved = decoded[key], previous = saved && saved.contract;
+      var reuse = saved && saved.payload === payload && previous
+        && previous.field === contract.field && previous.legacy === contract.legacy
+        && previous.unpack === contract.unpack;
+      var value;
+      if (reuse) value = JSON.parse(saved.value);
+      else {
+        value = legacyStrings.indexOf(encoded) >= 0 ? encoded
+          : field && typeof encoded !== 'string' ? encoded : await contract.unpack.call(codec, encoded);
+        if (header) { header[field] = value; value = header; }
+        remember(key, payload, value, value == null ? null : contract);
+      }
       if (controls.track) snapshots[key] = { value: value, payload: payload };
       if (controls.migrate && value != null
           && (typeof encoded !== 'string' || encoded.slice(0, 2) !== 'z:')) {

@@ -353,6 +353,135 @@ test('F1553 actual scope admission rejects a profile change between scope constr
   } finally {proto.getItem=get;W.close();}
 });
 
+test('F1553 actual warm retained readers reuse decoded bytes with full isolated output', async () => {
+  let owned = 0, target = '', attributed = false,parses=0,serializations=0;
+  const {app,A}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {
+    const atob=W.atob,Stream=W.DecompressionStream;
+    W.atob=function(encoded) { attributed=encoded===target; return atob.call(this,encoded); };
+    W.DecompressionStream=function(format) {
+      if(attributed) owned++;
+      attributed=false;
+      return new Stream(format);
+    };
+  }});
+  const W=app.window;
+  const parse=W.JSON.parse,stringify=W.JSON.stringify;
+  try {
+    const rows=Array.from({length:1892},(_,i)=>({
+      code:'batchbird20',name:'Batch bird 20',time:W.Date.now(),locId:'LBATCH'+i%40,
+      lat:47.75,lng:-122.16,subnational1Code:'US-WA',
+      marker:'synthetic retained reader '+i,extra:{complete:['kept',i]}
+    }));
+    assert.equal(await A.saveSurgeRetainedPart('favorite',{state:'ok',rows}),true);
+    const key=Array.from({length:W.localStorage.length},(_,i)=>W.localStorage.key(i))
+      .find(value=>value.includes('ebird_surge_retained_v1:'));
+    const raw=W.localStorage.getItem(key);
+    assert.ok(raw.startsWith('z:'),'the actual retained control must use real gzip');
+    target=raw.slice(2);
+    const baseline=await A.loadSurgeRetainedAsync();
+    assert.equal(baseline.favorite.rows.length,rows.length);
+    owned=0;
+    W.JSON.parse=function(value,...args) {
+      if(typeof value==='string' && value.includes('synthetic retained reader')) parses++;
+      return parse.call(this,value,...args);
+    };
+    W.JSON.stringify=function(...args) {
+      const value=stringify.apply(this,args);
+      if(typeof value==='string' && value.includes('synthetic retained reader')) serializations++;
+      return value;
+    };
+    for(let i=0;i<4;i++) {
+      const value=await A.loadSurgeRetainedAsync();
+      assert.equal(JSON.stringify(value),JSON.stringify(baseline),'complete downstream output must agree');
+      value.favorite.rows[0].extra.complete.length=0;
+    }
+    console.log('F1553 retained reader counts',JSON.stringify({owned,parses,serializations,packedChars:raw.length}));
+    assert.equal(owned,0,'four byte-current warm retained loads must not decompress four copies');
+    assert.equal(serializations,8,'warm reads must not remember and serialize the unchanged payload again');
+    const replacement=await A.unpackJson(raw);
+    replacement.parts.favorite.value.rows[0].extra.complete=['same-time replacement'];
+    W.localStorage.setItem(key,await A.packJson(replacement));
+    const fresh=await A.loadSurgeRetainedAsync();
+    assert.equal(fresh.favorite.rows[0].extra.complete[0],'same-time replacement');
+    W.localStorage.removeItem(key);
+    assert.equal(await A.loadSurgeRetainedAsync(),null,'removed bytes cannot survive as a warm hit');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {W.JSON.parse=parse;W.JSON.stringify=stringify;W.close();}
+});
+
+test('F1553 held warm retained readers reject changed bytes profile and identity after the backend await', async () => {
+  for(const change of ['bytes','profile','identity']) {
+    let hold=false,release,started;
+    const reading=new Promise(resolve=>{started=resolve;});
+    const {app,A}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {
+      let persistence;
+      Object.defineProperty(W,'BirdPersistence',{get:()=>persistence,set(value) {
+        persistence=value;
+        const create=value.create;
+        value.create=function(options) {
+          const read=options.text?.read;
+          if(read) options.text.read=function(key,...args) {
+            const raw=read.call(this,key,...args);
+            if(hold && String(key).includes('ebird_surge_retained_v1:')) {
+              hold=false;started();
+              return new Promise(resolve=>{release=()=>resolve(raw);});
+            }
+            return raw;
+          };
+          return create(options);
+        };
+      }});
+    }});
+    const W=app.window;
+    try {
+      assert.equal(await A.saveSurgeRetainedPart('favorite',{state:'ok',rows:[]}),true);
+      await A.loadSurgeRetainedAsync();
+      hold=true;
+      const pending=A.loadSurgeRetainedAsync();
+      await reading;
+      if(change==='profile') W.localStorage.setItem(A.BC_PROFILE_PTR,'retired-reader-owner');
+      if(change==='identity') W.localStorage.setItem(A.IDENTITY_REV_KEY,String(A.identityRevision()+1));
+      if(change==='bytes') {
+        const key=Array.from({length:W.localStorage.length},(_,i)=>W.localStorage.key(i))
+          .find(value=>value.includes('ebird_surge_retained_v1:'));
+        W.localStorage.setItem(key,'z:changed-unreadable');
+      }
+      release();
+      assert.equal(await pending,null,'retired '+change+' cannot publish a warmed retained model');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {if(release)release();W.close();}
+  }
+});
+
+test('F1553 retained codec timings are bounded opt-in sanitized elapsed phases', async () => {
+  const {app,A}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[]});
+  const W=app.window;
+  let copied='';
+  Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+    writeText(text){copied=text;return Promise.resolve();}
+  }});
+  try {
+    assert.equal(await A.saveSurgeRetainedPart('favorite',{state:'ok',rows:[]}),true);
+    await A.loadSurgeRetainedAsync();
+    app.$('dbgCopy').click();
+    assert.doesNotMatch(copied,/PHASE TIMINGS JSON/);
+    app.$('dbgTimingsToggle').click();
+    const key=Array.from({length:W.localStorage.length},(_,i)=>W.localStorage.key(i))
+      .find(value=>value.includes('ebird_surge_retained_v1:'));
+    const replacement=await A.unpackJson(W.localStorage.getItem(key));
+    replacement.parts.favorite.value.syntheticMarker='not a diagnostic payload';
+    W.localStorage.setItem(key,await A.packJson(replacement));
+    await A.loadSurgeRetainedAsync();
+    app.$('dbgCopy').click();
+    const evidence=JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]);
+    assert.ok(evidence.samples.some(sample=>sample.phase==='cache.unpack' && sample.chars>0));
+    assert.ok(evidence.samples.some(sample=>sample.phase==='retained.read'));
+    assert.ok(evidence.samples.length<=64);
+    assert.match(evidence.interpretation,/not CPU or physical paint/);
+    assert.doesNotMatch(JSON.stringify(evidence),/syntheticMarker|not a diagnostic payload|batchbird|LBATCH/);
+  } finally {W.close();}
+});
+
 test('F1553 actual warm retained writes reuse only a verified owned snapshot without redundant decoding', async () => {
   let retainedReads=0;
   const {app,A,source}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {

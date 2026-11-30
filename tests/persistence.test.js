@@ -8,6 +8,85 @@ const path = require('node:path');
 const acorn = require('acorn');
 const { IDBFactory } = require('fake-indexeddb');
 
+test('F1553 warm JSON reads validate bytes and decoding contracts while isolating tracked receipts', async () => {
+  let raw='j:{"t":7,"rows":[{"nested":["original"]}]}',reads=0,decodes=0,receipt,failed=false;
+  const codec={
+    unpack:async encoded=>{decodes++;return JSON.parse(encoded.slice(2));}
+  };
+  const persistence=Persistence.create({codec,text:{read:()=>{
+    reads++;if(failed)throw new Error('unreadable backend');return raw;
+  }}});
+  const controls={track:true,onRead:value=>{receipt=value;}};
+  const first=await persistence.getJson('owned',controls);
+  first.rows[0].nested.length=0;
+  const second=await persistence.getJson('owned',controls);
+  assert.deepEqual(second.rows[0].nested,['original']);
+  assert.equal(decodes,1,'a byte-current read must reuse the existing serialized representation');
+  assert.equal(reads,2,'reuse must still read the current backend');
+  assert.equal(receipt,raw);
+  assert.equal(persistence.isJsonCurrent('owned',first),false,'tracking must name the returned warm instance');
+  assert.equal(persistence.isJsonCurrent('owned',second),true);
+  raw='j:{"t":7,"rows":[{"nested":["replacement"]}]}';
+  assert.deepEqual((await persistence.getJson('owned')).rows[0].nested,['replacement']);
+  assert.equal(decodes,2,'same timestamp does not authorize reuse of changed bytes');
+  codec.unpack=async encoded=>{decodes++;return {changedCodec:JSON.parse(encoded.slice(2))};};
+  assert.ok((await persistence.getJson('owned')).changedCodec);
+  assert.equal(decodes,3,'changed codec functions require decoding again');
+  raw=null;
+  assert.equal(await persistence.getJson('owned'),null);
+  raw='z:bad';
+  let recovered=false;
+  codec.unpack=async()=>recovered ? {recovered:true} : null;
+  assert.equal(await persistence.getJson('owned'),null,'unreadable changed bytes must not return the saved value');
+  recovered=true;
+  assert.deepEqual(await persistence.getJson('owned'),{recovered:true},'a miss cannot poison unchanged bytes');
+  failed=true;
+  await assert.rejects(persistence.getJson('owned'),/unreadable backend/,
+    'a warm decoded value cannot bypass a failed current backend read');
+  failed=false;
+  codec.unpack=null;
+  await assert.rejects(persistence.getJson('owned'),/codec is unavailable/,
+    'a warm decoded value cannot bypass an unavailable decoder');
+});
+
+test('F1553 warm JSON reads cannot borrow envelope or legacy decoding contracts', async () => {
+  let raw='{"t":7,"v":"hide"}',decodes=0;
+  const persistence=Persistence.create({codec:{unpack:async encoded=>{
+    decodes++;
+    try{return JSON.parse(encoded);}catch{return null;}
+  }},text:{read:()=>raw}});
+  const legacy={payloadField:'v',legacyStrings:['hide','show']};
+  assert.deepEqual({...await persistence.getJson('owned',legacy)},{t:7,v:'hide'});
+  assert.deepEqual({...await persistence.getJson('owned',legacy)},{t:7,v:'hide'});
+  assert.equal(decodes,0);
+  assert.deepEqual({...await persistence.getJson('owned',{payloadField:'v'})},{t:7,v:null});
+  assert.deepEqual(await persistence.getJson('owned'),{t:7,v:'hide'},
+    'an unwrapped JSON read cannot borrow the envelope decoder');
+  assert.equal(decodes,2);
+  raw='{"t":7,"v":"hide","other":{"invalid":"metadata"}}';
+  await assert.rejects(persistence.getJson('owned',{payloadField:'v',legacyStrings:['hide']}),/metadata/);
+});
+
+test('F1553 warm JSON reuse preserves repeated legacy migrations and cancellation across awaits', async () => {
+  let raw='{"rows":["legacy"]}',writes=0,current=true,release;
+  const codec={unpack:async value=>JSON.parse(value),pack:async()=> 'j:{"rows":["legacy"]}'};
+  const persistence=Persistence.create({codec,text:{
+    read:()=>raw,write:(key,value)=>{writes++;raw=value;return true;}
+  }});
+  await persistence.getJson('owned');
+  await persistence.getJson('owned',{migrate:true,shouldWrite:()=>false});
+  assert.equal(writes,0,'warm legacy reuse cannot drop migration ownership checks');
+  await persistence.getJson('owned',{migrate:true});
+  assert.equal(writes,1,'warm legacy reuse must still migrate');
+  codec.unpack=async value=>{await new Promise(resolve=>{release=resolve;});return JSON.parse(value.slice(2));};
+  const pending=persistence.getJson('owned',{migrate:true,shouldWrite:()=>current});
+  await Promise.resolve();
+  current=false;
+  release();
+  await pending;
+  assert.equal(writes,1,'retirement during a cold decode must still reject migration');
+});
+
 test('persistence JSON writes await the shared codec and durable backend', async () => {
   let release, stored = false, complete = false;
   const gate = new Promise(resolve => { release = resolve; });
