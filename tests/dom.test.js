@@ -125,6 +125,411 @@ async function nativeBatchFixture(options = {}) {
   return {app,A,profile,raw,source,places,taxa};
 }
 
+async function todayLoadingFixture(count, mode, options = {}) {
+  let rows = [];
+  const app = await boot({sample:false,nativeCompression:true,indexedDB:new IDBFactory(),
+    fetch:url=>/data\/obs\/US-WA-033\/recent\?/.test(url) ? rows : [],
+    ...options});
+  const W=app.window,A=W.__app;
+  const placeCount=count<100 ? 4 : 40;
+  const taxa=Array.from({length:placeCount},(_,i)=>({
+    code:'measurebird'+i,name:'Synthetic Today bird '+i
+  }));
+  await seedSeen(app,[],null,taxa);
+  const profile=A.chaseAcquisitionProfile(),feeds=W.BirdLogic.planFeeds(profile);
+  const recent=feeds.find(feed=>feed.kind==='recent');
+  assert.ok(recent,'the control must contain a real regional observation feed');
+  rows=Array.from({length:count},(_,i)=>({
+    speciesCode:taxa[i%placeCount].code,comName:taxa[i%placeCount].name,
+    locId:'LF1561'+i%placeCount,locName:'Synthetic Today patch '+i%placeCount,
+    lat:47.75+Math.floor((i%placeCount)/8)*.005,lng:-122.16+((i%placeCount)%8)*.008,
+    subnational1Code:'US-WA',subnational2Code:'US-WA-033',locationPrivate:false,
+    obsDt:recentObsStamp(),subId:'SF1561'+i,howMany:1,
+    marker:'synthetic F1561 snapshot '+i
+  }));
+  const raw=Object.fromEntries(feeds.map(feed=>[feed.file,feed===recent ? rows : []]));
+  const now=W.Date.now(),snapshot={
+    t:now,rows:raw,codes:taxa.map(row=>row.code),
+    feedStates:Object.fromEntries(feeds.map(feed=>[feed.file,'ok'])),
+    feedTimes:Object.fromEntries(feeds.map(feed=>[feed.file,now])),
+    fetchBaseKey:A.chaseFetchBaseKey(profile),geoNotableKm:W.BirdLogic.geoNotableDistKm(profile)
+  };
+  const expected=A.computeChaseRows(profile,profile.slug,raw,snapshot.codes);
+  assert.equal(expected.destinations.length,Math.min(placeCount,10),
+    'distinct locations must survive clustering up to the existing ten-destination selection');
+  for(let i=0;i<placeCount;i++) {
+    A.seedEbirdCache('data/obs/LF1561'+i+'/recent?back=3',[]);
+  }
+  let packed='';
+  if(mode==='persisted') {
+    packed=await A.packJson(snapshot);
+    assert.ok(packed.startsWith('z:'),'persisted cold control must use the real gzip codec');
+    W.localStorage.setItem(A.bcReal(A.chaseKey(profile.slug)),packed);
+  } else if(mode==='warm') {
+    A.seedChase(profile.slug,{...snapshot,speciesCodes:snapshot.codes,profile,cv:expected,rarity:false});
+  }
+  return {app,W,A,profile,rows,expected,snapshot,packed};
+}
+
+test('F1561 actual Today baseline compares cold persisted and warm real-codec consumers', async () => {
+  for(const count of [24,1892]) for(const mode of ['cold','persisted','warm']) {
+    const {app,W,A,profile,rows,expected,snapshot,packed}=await todayLoadingFixture(count,mode);
+    const medium=W.HotspotCards.medium,parse=W.JSON.parse,stringify=W.JSON.stringify,atob=W.atob;
+    let cards=0,parses=0,serializations=0,decompressions=0,firstCardMs=null,frameBeforeCard=null,frame=false,copied='';
+    const started=W.performance.now();
+    Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+      writeText(text){copied=text;return Promise.resolve();}
+    }});
+    W.HotspotCards.medium=function(...args) {
+      cards++;
+      if(firstCardMs===null){firstCardMs=W.performance.now()-started;frameBeforeCard=frame;}
+      return medium.apply(this,args);
+    };
+    W.JSON.parse=function(value,...args) {
+      if(typeof value==='string' && value.includes('synthetic F1561 snapshot')) parses++;
+      return parse.call(this,value,...args);
+    };
+    W.JSON.stringify=function(...args) {
+      const value=stringify.apply(this,args);
+      if(typeof value==='string' && value.includes('synthetic F1561 snapshot')) serializations++;
+      return value;
+    };
+    W.atob=function(value) {
+      if(packed && value===packed.slice(2)) decompressions++;
+      return atob.call(this,value);
+    };
+    try {
+      app.$('dbgTimingsToggle').click();
+      A.fgSchedReset(W.Date.now());
+      W.requestAnimationFrame(()=>{frame=true;});
+      A.showSection('sec-destBtn');
+      await waitFor(()=>app.$('destResults').querySelector('.hscard')
+        && app.$('destStatus').getAttribute('aria-busy')==='false',
+        'actual Today regional and direct scan completion').catch(error=>{
+          console.log('F1561 incomplete control',JSON.stringify({count,mode,
+            status:app.$('destStatus').textContent,requests:app.state.fetches,
+            errors:app.state.errors,cards}));
+          throw error;
+        });
+      const completeMs=W.performance.now()-started;
+      assert.match(app.$('destResults').textContent,/Synthetic Today bird/);
+      const actual=[...app.$('destResults').querySelectorAll('[data-hsloc]')]
+        .map(card=>card.getAttribute('data-hsloc')).sort();
+      assert.deepEqual(actual,Array.from(expected.destinations,row=>row.locId).sort(),
+        'all qualified destination locations must survive actual loading');
+      W.JSON.parse=parse;W.JSON.stringify=stringify;
+      app.$('dbgCopy').click();
+      const timings=JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]);
+      console.log('F1561 Today baseline',JSON.stringify({count,mode,rawChars:JSON.stringify(rows).length,
+        snapshotRawChars:JSON.stringify(snapshot).length,
+        packedChars:packed.length,cards,parses,serializations,decompressions,firstCardMs,completeMs,frameBeforeCard,
+        observationRequests:app.state.fetches.filter(url=>/\/data\/obs\//.test(url)).length,
+        feedRequests:app.state.fetches.filter(url=>/\/data\/obs\/(?:US-|geo\/)/.test(url)).length,
+        placeRequests:app.state.fetches.filter(url=>/\/data\/obs\/LF1561/.test(url)).length,
+        phases:timings.samples.filter(sample=>/chase.projection|patch.cards|patch.map|cache.unpack/.test(sample.phase))}));
+      assert.deepEqual(app.state.errors,[]);
+      assert.equal(decompressions,mode==='persisted' ? 1 : 0);
+      if(mode==='cold') {
+        const saved=await A.loadChaseSnapshot(profile.slug);
+        assert.deepEqual(JSON.parse(JSON.stringify(saved.rows)),JSON.parse(JSON.stringify(snapshot.rows)),
+          'complete acquired observations must remain durably compressed');
+        const daily=await A.readSnapCodes(A.snapKey(profile.slug,A.todayStr()));
+        assert.deepEqual(Array.from(daily).sort(),Array.from(snapshot.codes).sort(),
+          'every target must retain its required daily receipt');
+      }
+    } finally {
+      W.HotspotCards.medium=medium;W.JSON.parse=parse;W.JSON.stringify=stringify;W.atob=atob;
+      A.cancelStalledWork();W.close();
+    }
+  }
+});
+
+test('F1561 independently held Today persistence personal and provider controls remain navigable', async () => {
+  for(const prerequisite of ['persistence','personal','provider']) {
+    let armed=false,release,fixture;
+    const appOptions={
+      storage:prerequisite==='personal' ? {ebird_display_name:'Sample Observer'} : {},
+      fetch(url) {
+        if(armed && ((prerequisite==='personal' && /\/lifelist\//.test(url))
+            || (prerequisite==='provider' && /data\/obs\/US-WA-061\/recent\?/.test(url)))) {
+          return new Promise(resolve=>{release=resolve;});
+        }
+        return /data\/obs\/US-WA-033\/recent\?/.test(url) ? fixture?.rows || [] : [];
+      },
+      beforeParse(W) {
+        let persistence;
+        Object.defineProperty(W,'BirdPersistence',{get:()=>persistence,set(value) {
+          persistence=value;
+          const create=value.create;
+          value.create=function(options) {
+            const read=options.text?.read;
+            if(read) options.text.read=function(key,...args) {
+              const raw=read.call(this,key,...args);
+              if(armed && prerequisite==='persistence' && String(key).includes('ebird_chase_v1:')) {
+                armed=false;
+                return new Promise(resolve=>{release=()=>resolve(raw);});
+              }
+              return raw;
+            };
+            return create(options);
+          };
+        }});
+      }
+    };
+    fixture=await todayLoadingFixture(24,prerequisite==='persistence' ? 'persisted' : 'cold',appOptions);
+    const {app,W,A}=fixture;
+    let loader;
+    const original=A.LOADERS.destBtn.fn;
+    A.LOADERS.destBtn.fn=function(...args){loader=Promise.resolve(original.apply(this,args));return loader;};
+    try {
+      if(prerequisite==='personal') {
+        A.setCountyView('US-WA-033');
+        A.setWatchlist([{code:'measurebird0',name:'Synthetic Today bird 0'}]);
+      }
+      armed=true;A.fgSchedReset(W.Date.now());
+      A.showSection('sec-destBtn');
+      await waitFor(()=>typeof release==='function','independently held '+prerequisite);
+      assert.equal(app.$('sec-destBtn').hidden,false);
+      assert.equal(app.$('navBack').disabled,false);
+      const status=app.$('destStatus').textContent;
+      const busy=app.$('destStatus').getAttribute('aria-busy');
+      const started=W.performance.now();
+      app.$('navBack').click();
+      const backMs=W.performance.now()-started;
+      assert.equal(app.$('sec-destBtn').hidden,true,'actual Back must not wait for '+prerequisite);
+      console.log('F1561 Today held control',JSON.stringify({prerequisite,status,
+        busy,backMs,
+        cards:app.$('destResults').querySelectorAll('.hscard').length}));
+      armed=false;
+      release(prerequisite==='personal'
+        ? ownedPersonalListFixture({region:'US-WA-033',codes:[]}) : []);
+      if(loader) await loader;
+      assert.equal(app.$('sec-destBtn').hidden,true,'late completion must not navigate back');
+      assert.equal(app.$('destResults').querySelectorAll('.hscard').length,0,
+        'retired loading must not publish cards');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      armed=false;if(release)release([]);
+      A.LOADERS.destBtn.fn=original;A.cancelStalledWork();W.close();
+    }
+  }
+});
+
+test('F1561 actual Today distinguishes empty failed unreadable and failed-storage paths', async () => {
+  for(const path of ['empty','provider-failure','unreadable','storage-failure']) {
+    let armed=false,fixture;
+    fixture=await todayLoadingFixture(24,path==='unreadable' ? 'persisted' : 'cold',{
+      fetch(url) {
+        if(path==='empty') return [];
+        if(path==='provider-failure') return {__status:404};
+        return /data\/obs\/US-WA-033\/recent\?/.test(url) ? fixture?.rows || [] : [];
+      },
+      beforeParse(W) {
+        let persistence;
+        Object.defineProperty(W,'BirdPersistence',{get:()=>persistence,set(value) {
+          persistence=value;
+          const create=value.create;
+          value.create=function(options) {
+            const read=options.text?.read;
+            if(read) options.text.read=function(key,...args) {
+              if(armed && path==='storage-failure' && String(key).includes('ebird_chase_v1:')) {
+                armed=false;return Promise.reject(new Error('synthetic storage unavailable'));
+              }
+              return read.call(this,key,...args);
+            };
+            return create(options);
+          };
+        }});
+      }
+    });
+    const {app,W,A,profile,expected}=fixture;
+    let loader;
+    const original=A.LOADERS.destBtn.fn;
+    A.LOADERS.destBtn.fn=function(...args){loader=Promise.resolve(original.apply(this,args));return loader;};
+    try {
+      if(path==='unreadable') W.localStorage.setItem(A.bcReal(A.chaseKey(profile.slug)),'z:%%%unreadable');
+      armed=true;A.fgSchedReset(W.Date.now());A.showSection('sec-destBtn');
+      await waitFor(()=>loader,'actual Today loader for '+path);
+      await loader;
+      await waitFor(()=>app.$('destStatus').getAttribute('aria-busy')==='false','settled '+path);
+      const cards=[...app.$('destResults').querySelectorAll('[data-hsloc]')];
+      if(path==='empty' || path==='provider-failure') {
+        assert.equal(cards.length,0);
+        if(path==='provider-failure') assert.match(app.$('destStatus').textContent,/cached|failed|unavailable|could not/i);
+        else assert.doesNotMatch(app.$('destStatus').textContent,/could not reach all/);
+      } else {
+        assert.deepEqual(cards.map(card=>card.getAttribute('data-hsloc')).sort(),
+          Array.from(expected.destinations,row=>row.locId).sort(),
+          'unreadable or failed reads must recover through the actual provider path');
+      }
+      assert.deepEqual(app.state.errors,[]);
+      console.log('F1561 Today negative control',JSON.stringify({path,cards:cards.length,
+        status:app.$('destStatus').textContent}));
+    } finally {
+      armed=false;A.LOADERS.destBtn.fn=original;A.cancelStalledWork();W.close();
+    }
+  }
+});
+
+test('F1561 actual Today wait phases are opt-in bounded sanitized and include real prerequisites', async () => {
+  for(const enabled of [false,true]) {
+    const {app,W,A,profile}=await todayLoadingFixture(24,'persisted');
+    let copied='';
+    Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+      writeText(text){copied=text;return Promise.resolve();}
+    }});
+    async function copy() {
+      await waitFor(()=>!app.$('dbgCopy').disabled,'clipboard ready');
+      app.$('dbgCopy').click();
+      return copied.split('PHASE TIMINGS JSON\n')[1];
+    }
+    try {
+      if(enabled) app.$('dbgTimingsToggle').click();
+      A.showSection('sec-destBtn');
+      await waitFor(()=>app.$('destResults').querySelector('.hscard')
+        && app.$('destStatus').getAttribute('aria-busy')==='false','actual prerequisite timings');
+      const capture=await copy();
+      if(!enabled) {assert.equal(capture,undefined);continue;}
+      const first=JSON.parse(capture);
+      for(const phase of ['chase.snapshot-read','patch.personal-wait','patch.shell-wait',
+        'patch.scope-wait','patch.travel-wait','patch.acquisition-wait']) {
+        assert.ok(first.samples.some(sample=>sample.phase===phase && sample.outcome==='ok'),phase);
+      }
+      for(let i=0;i<70;i++) await A.loadChaseSnapshot(profile.slug);
+      const final=JSON.parse(await copy());
+      assert.equal(final.samples.length,64);
+      assert.ok(final.samples.at(-1).id>64);
+      const allowed=new Set(['id','phase','elapsedMs','outcome','navigation','scope',
+        'visibility','endVisibility','rows','parts','chars']);
+      final.samples.forEach(sample=>{
+        assert.ok(Object.keys(sample).every(key=>allowed.has(key)),'numeric phase metadata only');
+        assert.equal(typeof sample.scope,'number');
+        assert.equal(typeof sample.navigation,'number');
+      });
+      assert.doesNotMatch(JSON.stringify(final),/Synthetic|measurebird|LF1561|47\.75|-122\.16|Sample Observer/);
+      assert.match(final.interpretation,/not CPU or physical paint/);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {A.cancelStalledWork();W.close();}
+  }
+});
+
+test('F1562 actual warm Today gives the owned shell two frame opportunities before projection and cards', async () => {
+  for(const entry of ['navigation','direct']) {
+    const {app,W,A,expected}=await todayLoadingFixture(1892,'warm');
+    const raf=W.requestAnimationFrame,medium=W.HotspotCards.medium;
+    let frames=[],cards=0,loading,copied='';
+    const original=A.LOADERS.destBtn.fn;
+    W.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+    W.HotspotCards.medium=function(...args){cards++;return medium.apply(this,args);};
+    Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+      writeText(text){copied=text;return Promise.resolve();}
+    }});
+    function projectionCount() {
+      app.$('dbgCopy').click();
+      return JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]).samples
+        .filter(sample=>sample.phase==='chase.projection').length;
+    }
+    async function frame() {
+      const callbacks=frames;frames=[];
+      callbacks.forEach(callback=>callback(W.performance.now()));
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+    A.LOADERS.destBtn.fn=function(...args){loading=Promise.resolve(original.apply(this,args));return loading;};
+    try {
+      app.$('dbgTimingsToggle').click();A.fgSchedReset(W.Date.now());
+      if(entry==='navigation') A.showSection('sec-destBtn');
+      else {A.showSection('sec-destBtn',{load:false});loading=A.loadDestinations();}
+      await waitFor(()=>!!loading,'actual warm '+entry+' loader');
+      assert.equal(app.$('sec-destBtn').hidden,false);
+      assert.equal(app.$('navBack').disabled,false);
+      assert.equal(app.$('destStatus').getAttribute('aria-busy'),'true');
+      assert.equal(projectionCount(),0,'warm projection must not run ahead of the shell handoff');
+      assert.equal(cards,0,'card preparation must not run ahead of the shell handoff');
+      await frame();
+      assert.equal(projectionCount(),0,'the first callback alone is not a shell paint opportunity');
+      assert.equal(cards,0);
+      await frame();
+      await waitFor(()=>{
+        const callbacks=frames;frames=[];
+        callbacks.forEach(callback=>callback(W.performance.now()));
+        return cards>0 && app.$('destStatus').getAttribute('aria-busy')==='false';
+      },'complete owned Today after subsequent owned frame handoffs');
+      await loading;
+      assert.deepEqual([...app.$('destResults').querySelectorAll('[data-hsloc]')]
+        .map(card=>card.getAttribute('data-hsloc')).sort(),
+        Array.from(expected.destinations,row=>row.locId).sort());
+      assert.ok(projectionCount()>0);
+      const complete=await A.getChase(false);
+      assert.deepEqual(JSON.parse(JSON.stringify(complete.cv)),JSON.parse(JSON.stringify(expected)),
+        'the complete qualified birds, hotspot scores and geography must be unchanged');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      W.requestAnimationFrame=raf;W.HotspotCards.medium=medium;
+      A.LOADERS.destBtn.fn=original;A.cancelStalledWork();W.close();
+    }
+  }
+});
+
+test('F1562 Today retires replaced shell continuations without projecting or changing a newer owner status', async () => {
+  for(const change of ['back','refresh','scope','profile','identity','anchor']) {
+    const {app,W,A}=await todayLoadingFixture(24,'warm');
+    const raf=W.requestAnimationFrame,medium=W.HotspotCards.medium;
+    let frames=[],cards=0,newer,copied='';
+    A.showSection('sec-destBtn',{load:false});
+    W.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+    W.HotspotCards.medium=function(...args){cards++;return medium.apply(this,args);};
+    Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+      writeText(text){copied=text;return Promise.resolve();}
+    }});
+    async function frame() {
+      const callbacks=frames;frames=[];
+      callbacks.forEach(callback=>callback(W.performance.now()));
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+    try {
+      app.$('dbgTimingsToggle').click();
+      const loading=A.loadDestinations();
+      await frame();
+      assert.equal(cards,0);
+      if(change==='back') app.$('navBack').click();
+      if(change==='refresh') newer=A.loadDestinations();
+      if(change==='scope') A.setCountyView('US-WA-061');
+      if(change==='profile') W.localStorage.setItem(A.BC_PROFILE_PTR,'different-shell-owner');
+      if(change==='identity') W.localStorage.setItem(A.IDENTITY_REV_KEY,String(A.identityRevision()+1));
+      if(change==='anchor') {
+        const previous=A.getHome().lat;
+        W.localStorage.setItem(A.homeKey('lat'),'47.76');
+        assert.notEqual(A.getHome().lat,previous,'the active anchor really changed');
+      }
+      if(change!=='back' && change!=='refresh') {
+        app.$('destStatus').textContent='New owner preparing qualified patches';
+        app.$('destStatus').setAttribute('aria-busy','true');
+      }
+      await frame();
+      assert.equal(await loading,false,'the old '+change+' continuation must retire');
+      assert.equal(cards,0,'retired '+change+' must not construct cards');
+      app.$('dbgCopy').click();
+      assert.equal(JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]).samples
+        .filter(sample=>sample.phase==='chase.projection').length,0,
+      'retired '+change+' must not spend synchronous projection work');
+      if(change!=='back' && change!=='refresh') {
+        assert.equal(app.$('destStatus').textContent,'New owner preparing qualified patches');
+        assert.equal(app.$('destStatus').getAttribute('aria-busy'),'true',
+          'old cleanup must not settle a new '+change+' owner');
+      }
+      if(newer) {
+        await frame();
+        await newer;
+        assert.ok(app.$('destResults').querySelector('.hscard'),'the newer refresh still completes');
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      W.requestAnimationFrame=raf;W.HotspotCards.medium=medium;
+      A.cancelStalledWork();W.close();
+    }
+  }
+});
+
 test('F1553 hotfix empty retained cache keeps its inexpensive no-evidence path', async () => {
   const {app,A}=await nativeBatchFixture({fetch:()=>[]});
   const W=app.window,proto=W.Storage.prototype,get=proto.getItem;
@@ -85267,7 +85672,7 @@ test('F723 My List joins an exact-county capture, reuses fresh evidence and expl
 });
 
 test('F724 Today’s patches names and shares its county year-list prerequisite', async () => {
-  let release;
+  let release,copied='';
   const page = new Promise((resolve) => { release = resolve; });
   const app = await boot({
     sample: false,
@@ -85275,6 +85680,10 @@ test('F724 Today’s patches names and shares its county year-list prerequisite'
     fetch: (url) => (/\/lifelist\//.test(url) ? page : null),
   });
   const A = app.window.__app;
+  Object.defineProperty(app.window.navigator,'clipboard',{configurable:true,value:{
+    writeText(text){copied=text;return Promise.resolve();}
+  }});
+  app.$('dbgTimingsToggle').click();
   await seedSeen(app,[],null,[{code:'kingfixture',name:'King Fixture Bird'}]);
   A.setCountyView('US-WA-033');
   A.setWatchlist([{code:'kingfixture',name:'King Fixture Bird'}]);
@@ -85300,6 +85709,9 @@ test('F724 Today’s patches names and shares its county year-list prerequisite'
     'the county patch loader to advance from year evidence to hotspot ranking');
   assert.doesNotMatch(app.$('destStatus').textContent, /Washington/,
     'the county stage regressed to the parent report label');
+  app.$('dbgCopy').click();
+  assert.ok(JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]).samples
+    .some(sample=>sample.phase==='patch.county-personal-wait' && sample.outcome==='ok'));
 
   void loading;
   app.window.close();

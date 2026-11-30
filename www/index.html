@@ -6041,7 +6041,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.17.6';
+      var APP_VERSION = '2.18.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -20905,11 +20905,13 @@
       }
       function loadChaseSnapshot(slug) {
         var owner = [bcProfile(), identityRevision(), _identityGeneration].join('|');
-        return _persistence.getJson(chaseKey(slug), {
-          migrate: true, shouldWrite: function () {
-            return owner === [bcProfile(), identityRevision(), _identityGeneration].join('|');
-          }
-        }).then(function (v) {
+        return phaseTimed('chase.snapshot-read', function () {
+          return _persistence.getJson(chaseKey(slug), {
+            migrate: true, shouldWrite: function () {
+              return owner === [bcProfile(), identityRevision(), _identityGeneration].join('|');
+            }
+          });
+        })().then(function (v) {
           return (v && v.rows) ? v : null;
         }).catch(function () { return null; });
       }
@@ -28564,7 +28566,8 @@
             && scopeCurrent(scope) && contextKey === patchContextKey('today');
         }
         var endLoading = patchLoadingHold(work, function (cancelled) {
-          if (generation !== _destinationLoadGeneration) return;
+          if (generation !== _destinationLoadGeneration || !scopeCurrent(scope)
+              || contextKey !== patchContextKey('today')) return;
           st.setAttribute('aria-busy', 'false');
           btn.disabled = false;
           if (cancelled) st.textContent = 'Patch loading stopped. Partial results retained; refresh to continue.';
@@ -28590,21 +28593,38 @@
         if (needsCountyYear) {
           st.textContent = 'Loading the exact ' + label + ' ' + personalBasisLabel() + '…'
             + (preserve ? ' current cached results remain visible.' : '');
-          prerequisite = ensureCountySeenEvidence(scope);
+          prerequisite = phaseTimed('patch.county-personal-wait', function () {
+            return ensureCountySeenEvidence(scope);
+          })();
         } else {
           rankStatus();
           prerequisite = Promise.resolve(true);
         }
-        return prerequisite.then(function (ready) {
+        // A warm promise chain can otherwise project and build cards before
+        // the shell has a paint opportunity. This does not move work off-thread.
+        var shellReady = phaseTimed('patch.shell-wait', function () {
+          var frame = window.requestAnimationFrame || function (fn) { setTimeout(fn, 0); };
+          return new Promise(function (resolve) {
+            frame(function () { frame(resolve); });
+          });
+        })();
+        return Promise.all([prerequisite, shellReady]).then(function (values) {
+          var ready = values[0];
           if (!ownsStatus() || !workCurrent(work)) return null;
           if (!ready || !scopeCurrent(scope)) {
             throw new Error('The exact ' + label
               + ' personal list is unavailable, so unseen results were not calculated.');
           }
           if (needsCountyYear) rankStatus();
-          return ensurePatchScope(scope).then(loadTravelZones).then(function (cfg) {
-            return getChaseForScope(takeForce() ? 'obs' : false,
-              Object.assign({}, work, { deferEnrichment: true })).then(countyView).then(function (c) {
+          return phaseTimed('patch.scope-wait', function () {
+            return ensurePatchScope(scope);
+          })().then(function () {
+            return phaseTimed('patch.travel-wait', loadTravelZones)();
+          }).then(function (cfg) {
+            return phaseTimed('patch.acquisition-wait', function () {
+              return getChaseForScope(takeForce() ? 'obs' : false,
+                Object.assign({}, work, { deferEnrichment: true }));
+            })().then(countyView).then(function (c) {
               return projectChaseResult(c,
                 Object.assign({}, c.profile || chaseProfile(), { travelCfg: cfg }), getReport().slug, scope);
             });
@@ -57357,7 +57377,9 @@
         try {
           if (spec.personalTargets) {
             paintPersonalCoverage(sec);
-            result = preparePersonalList(loadScope, false).catch(function (error) {
+            result = (sec._at === 'destBtn' ? phaseTimed('patch.personal-wait', function () {
+              return preparePersonalList(loadScope, false);
+            })() : preparePersonalList(loadScope, false)).catch(function (error) {
               dbg('warn', 'Personal coverage for ' + sec.id + ': ' + error.message);
             }).then(function () {
               if (_appUnloading || !window.document
