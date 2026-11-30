@@ -5454,10 +5454,6 @@ const AUDIT = `<script>
   async function finish(out) {
     if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','saved-locations'].includes(process.env.AUDIT_FOCUS)}) {
     if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await todayLoadingLayout(scan,preparePersonalFixture,auditStage)); }
-      catch(error) { out.push({label:'F1562 Today loading',fixtureError:String(error.stack || error)}); }
-    }
-    if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
     }
@@ -5555,6 +5551,11 @@ const AUDIT = `<script>
       } catch (error) {
         out.push({label:'F1403 aggregate local coverage',fixtureError:String(error)});
       }
+    }
+    // The actual loader retires section work; manual legacy fixtures run first.
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await todayLoadingLayout(scan,preparePersonalFixture,auditStage)); }
+      catch(error) { out.push({label:'F1562 Today loading',fixtureError:String(error.stack || error)}); }
     }
     }
     try {

@@ -5,6 +5,23 @@ module.exports = async function todayLoadingLayout(scan, preparePersonalFixture,
   const saved=new Map(Object.keys(localStorage).map(key=>[key,localStorage.getItem(key)]));
   const mark=progress || function () {};
   function check(ok,message) { if(!ok) throw new Error('F1562 '+message); }
+  function mismatch(a,b,path='cv') {
+    if(a===b) return '';
+    if(a===null || b===null || typeof a!=='object' || typeof b!=='object'
+        || Array.isArray(a)!==Array.isArray(b)) return path+': '+JSON.stringify([a,b]);
+    const keys=Object.keys(a).sort();
+    const other=Object.keys(b).sort();
+    if(JSON.stringify(keys)!==JSON.stringify(other)) return path+': different keys '+JSON.stringify({
+      actual:keys.length,expected:other.length,
+      extra:keys.filter(key=>!other.includes(key)).slice(0,3),
+      missing:other.filter(key=>!keys.includes(key)).slice(0,3)
+    });
+    for(const key of keys) {
+      const difference=mismatch(a[key],b[key],path+'.'+key);
+      if(difference) return difference;
+    }
+    return '';
+  }
   async function ready(pending,label) {
     let timer;
     try {
@@ -33,7 +50,10 @@ module.exports = async function todayLoadingLayout(scan, preparePersonalFixture,
     const raw=Object.fromEntries(feeds.map(feed=>[feed.file,feed===recent ? rows : []]));
     const codes=taxa.map(row=>row.code),cv=A.computeChaseRows(profile,profile.slug,raw,codes);
     check(cv.destinations.length===10,'the large actual fixture must have ten selected qualified destinations');
-    A.seedChase(profile.slug,{profile,cv,t:Date.now(),rows:raw,speciesCodes:codes,rarity:false,
+    const now=Date.now();
+    A.seedChase(profile.slug,{profile,cv,t:now,rows:raw,speciesCodes:codes,rarity:false,
+      feedStates:Object.fromEntries(feeds.map(feed=>[feed.file,'ok'])),
+      feedTimes:Object.fromEntries(feeds.map(feed=>[feed.file,now])),
       fetchBaseKey:A.chaseFetchBaseKey(profile),geoNotableKm:window.BirdLogic.geoNotableDistKm(profile)});
     for(let i=0;i<40;i++) A.seedEbirdCache('data/obs/LTODAY'+i+'/recent?back=3',[]);
     window.fetch=function(request,options) {
@@ -44,14 +64,21 @@ module.exports = async function todayLoadingLayout(scan, preparePersonalFixture,
     };
     A.showSection('sec-destBtn',{load:false});
     mark('F1562 warming actual bundled and directory prerequisites');
-    await ready(A.loadDestinations(),'warm control');
+    A.fgSchedReset(Date.now());
+    const warmed=await ready(A.loadDestinations(),'warm control');
     const warmStarted=performance.now();
     while(document.getElementById('destStatus').getAttribute('aria-busy')==='true') {
-      check(performance.now()-warmStarted<15000,'warm direct control exceeded its deadline');
+      check(performance.now()-warmStarted<15000,'warm direct control exceeded its deadline: '
+        +JSON.stringify({status:document.getElementById('destStatus').textContent,
+          starts:A.fgWindowState().length,hold:A.holdWhy()}));
       await frame();
     }
     check(document.querySelectorAll('#destResults .hscard').length===10,
-      'the warm control must retain ten successful cards');
+      'the warm control must retain ten successful cards: '+JSON.stringify({
+        warmed,cards:document.querySelectorAll('#destResults .hscard').length,
+        status:document.getElementById('destStatus').textContent,
+        sameAcquisition:A.chaseFetchBaseKey(A.chaseAcquisitionProfile())===A.chaseFetchBaseKey(profile)
+      }));
     window.HotspotCards.medium=function(...args){cards++;return medium.apply(this,args);};
     mark('F1562 real Chrome shell and Back');
     const retired=A.loadDestinations();
@@ -90,7 +117,8 @@ module.exports = async function todayLoadingLayout(scan, preparePersonalFixture,
         status:document.getElementById('destStatus').textContent
       }));
     const complete=await A.getChase(false);
-    check(JSON.stringify(complete.cv)===JSON.stringify(cv),'all qualified birds, scores and geography must be unchanged');
+    const difference=mismatch(complete.cv,cv);
+    check(!difference,'all qualified birds, scores and geography must be unchanged: '+difference);
     const measured=scan('F1562 Today complete owned results');
     check(measured.over<=.5 && measured.docScrollW<=innerWidth+.5
       && !['items','small','clipped','midword','crushed'].some(key=>(measured[key]||[]).length),
