@@ -59,10 +59,13 @@ test('F1553 warm JSON reads cannot borrow envelope or legacy decoding contracts'
   assert.deepEqual({...await persistence.getJson('owned',legacy)},{t:7,v:'hide'});
   assert.deepEqual({...await persistence.getJson('owned',legacy)},{t:7,v:'hide'});
   assert.equal(decodes,0);
+  assert.deepEqual(await persistence.getJson('owned',{legacyStrings:['hide','show']}),{t:7,v:'hide'},
+    'the same legacy dialect cannot borrow a different payload-field contract');
+  await persistence.getJson('owned',legacy);
   assert.deepEqual({...await persistence.getJson('owned',{payloadField:'v'})},{t:7,v:null});
   assert.deepEqual(await persistence.getJson('owned'),{t:7,v:'hide'},
     'an unwrapped JSON read cannot borrow the envelope decoder');
-  assert.equal(decodes,2);
+  assert.equal(decodes,3);
   raw='{"t":7,"v":"hide","other":{"invalid":"metadata"}}';
   await assert.rejects(persistence.getJson('owned',{payloadField:'v',legacyStrings:['hide']}),/metadata/);
 });
@@ -85,6 +88,21 @@ test('F1553 warm JSON reuse preserves repeated legacy migrations and cancellatio
   release();
   await pending;
   assert.equal(writes,1,'retirement during a cold decode must still reject migration');
+});
+
+test('F1553 envelope decode misses must recover when the same codec becomes available', async () => {
+  let available=false,decodes=0;
+  const persistence=Persistence.create({codec:{unpack:async()=>{
+    decodes++;
+    return available ? {rows:['recovered']} : null;
+  }},text:{read:()=>'{"d":"same","v":"z:unchanged"}'}});
+  assert.deepEqual({...await persistence.getJson('cache',{payloadField:'v'})},{d:'same',v:null});
+  available=true;
+  assert.deepEqual({...await persistence.getJson('cache',{payloadField:'v'})},
+    {d:'same',v:{rows:['recovered']}},'an envelope must not turn a failed decode into a warm success');
+  assert.equal(decodes,2);
+  await persistence.getJson('cache',{payloadField:'v'});
+  assert.equal(decodes,2,'a recovered non-null payload may be reused');
 });
 
 test('persistence JSON writes await the shared codec and durable backend', async () => {

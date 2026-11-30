@@ -214,8 +214,9 @@
       else {
         value = legacyStrings.indexOf(encoded) >= 0 ? encoded
           : field && typeof encoded !== 'string' ? encoded : await contract.unpack.call(codec, encoded);
+        var readable = value != null;
         if (header) { header[field] = value; value = header; }
-        remember(key, payload, value, value == null ? null : contract);
+        remember(key, payload, value, readable ? contract : null);
       }
       if (controls.track) snapshots[key] = { value: value, payload: payload };
       if (controls.migrate && value != null
