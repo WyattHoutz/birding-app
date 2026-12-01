@@ -8,6 +8,59 @@ const path = require('node:path');
 const acorn = require('acorn');
 const { IDBFactory } = require('fake-indexeddb');
 
+test('F1567 native writes reuse their exact serialized snapshot across concurrent durable acknowledgments', async () => {
+  const raws=new Map(),gates=[],sizes=[];
+  const persistence=Persistence.create({text:{
+    read:key=>raws.get(key) || null,
+    write:(key,payload)=>{raws.set(key,payload);return true;}
+  }});
+  const inputs=[0,1].map(id=>({id,rows:[{nested:['original '+id],padding:'synthetic native JSON '.repeat(100)}]}));
+  const expected=inputs.map(value=>JSON.parse(JSON.stringify(value)));
+  const pending=inputs.map((value,id)=>persistence.putJson('owned'+id,value,{
+    onPacked(payload,metadata) {
+      assert.match(payload,/^z:/,'the control must use the real gzip codec');
+      sizes[id]=metadata.rawChars;
+    },
+    beforeWrite:()=>new Promise(resolve=>{gates[id]=resolve;})
+  }));
+  const deadline=Date.now()+10000;
+  while(gates.filter(Boolean).length<2 && Date.now()<deadline) await new Promise(setImmediate);
+  assert.equal(gates.filter(Boolean).length,2,'both independent native writes must reach the held backend');
+  inputs.forEach(value=>{value.rows[0].nested[0]='caller mutation';});
+  gates[1]();gates[0]();
+  assert.deepEqual(await Promise.all(pending),[true,true]);
+  for(let id=0;id<2;id++) {
+    assert.equal(sizes[id],JSON.stringify(expected[id]).length);
+    assert.deepEqual(await Persistence.unpackJson(raws.get('owned'+id)),expected[id]);
+    const view=persistence.peekJson('owned'+id);
+    assert.deepEqual(view,expected[id],'the remembered projection must describe packed bytes, not a later mutable input');
+    view.rows[0].nested.length=0;
+    assert.deepEqual(persistence.peekJson('owned'+id),expected[id],'remembered serialization must remain isolated');
+  }
+});
+
+test('F1567 custom codecs and payload envelopes retain their original decoded contracts', async () => {
+  let raw,metadata,stored=true;
+  const persistence=Persistence.create({codec:{
+    pack:async value=>'j:'+JSON.stringify(value),unpack:Persistence.unpackJson
+  },text:{read:()=>raw,write:(key,payload)=>{if(stored)raw=payload;return stored;}}});
+  const envelope={at:7,value:{rows:['original']}};
+  assert.equal(await persistence.putJson('owned',envelope,{
+    payloadField:'value',onPacked(payload,sizes){metadata=sizes;}
+  }),true);
+  assert.equal(metadata.rawChars,null,'legacy codecs cannot invent exact serialized-size metadata');
+  assert.deepEqual(persistence.peekJson('owned'),envelope,'an inner payload cannot replace the remembered envelope');
+  assert.deepEqual(JSON.parse(JSON.stringify(await persistence.getJson('owned',{payloadField:'value'}))),envelope);
+  stored=false;
+  assert.equal(await persistence.putJson('owned',{at:8,value:{rows:['failed']}},{payloadField:'value'}),false);
+  assert.deepEqual(persistence.peekJson('owned'),envelope,'failed durability cannot remember replacement content');
+  stored=true;
+  const native=Persistence.create({text:{read:()=>raw,write:(key,payload)=>{raw=payload;return true;}}});
+  await native.putJson('envelope',envelope,{payloadField:'value'});
+  assert.deepEqual(native.peekJson('envelope'),envelope,
+    'native serialized inner payloads must not replace the complete remembered envelope');
+});
+
 test('F1553 warm JSON reads validate bytes and decoding contracts while isolating tracked receipts', async () => {
   let raw='j:{"t":7,"rows":[{"nested":["original"]}]}',reads=0,decodes=0,receipt,failed=false;
   const codec={

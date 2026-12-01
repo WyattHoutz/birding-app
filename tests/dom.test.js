@@ -887,6 +887,267 @@ test('F1553 retained codec timings are bounded opt-in sanitized elapsed phases',
   } finally {W.close();}
 });
 
+test('F1567 actual retained writer measures complete compressed progressive updates at small and large sizes', async () => {
+  for(const count of [24,1892]) {
+    let measuring=false;
+    const writes=[];
+    const {app,A}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {
+      let persistence;
+      Object.defineProperty(W,'BirdPersistence',{get:()=>persistence,set(value) {
+        persistence=value;
+        const create=value.create;
+        value.create=function(options) {
+          const write=options.text?.write;
+          if(write) options.text.write=function(key,payload,...args) {
+            if(measuring && String(key).includes('ebird_surge_retained_v1:')) writes.push(payload);
+            return write.call(this,key,payload,...args);
+          };
+          return create(options);
+        };
+      }});
+    }});
+    const W=app.window,parse=W.JSON.parse,stringify=W.JSON.stringify,pack=W.BirdPersistence.packJson;
+    const copies=[],serializations=[],packs=[],marker='synthetic F1567 writer';
+    const rows=Array.from({length:count},(_,i)=>({
+      code:'batchbird20',name:'Batch bird 20',time:W.Date.now(),locId:'LBATCH'+i%40,
+      lat:47.75,lng:-122.16,subnational1Code:'US-WA',
+      padding:marker+' '+i+' '+('synthetic retained payload '.repeat(64)),
+      extra:{complete:['kept',i]}
+    }));
+    try {
+      assert.equal(await A.saveSurgeRetainedPart('favorite',{state:'ok',rows}),true);
+      W.JSON.parse=function(value,...args) {
+        const started=W.performance.now(),result=parse.call(this,value,...args);
+        if(measuring && typeof value==='string' && value.includes(marker)) {
+          copies.push({chars:value.length,ms:W.performance.now()-started});
+        }
+        return result;
+      };
+      W.JSON.stringify=function(...args) {
+        const started=W.performance.now(),result=stringify.apply(this,args);
+        if(measuring && typeof result==='string' && result.includes(marker)) {
+          const stack=new W.Error().stack;
+          serializations.push({chars:result.length,ms:W.performance.now()-started,
+            origin:/at remember\b/.test(stack) ? 'remember' :
+              /at (?:Object\.)?packJson\b/.test(stack) ? 'codec' :
+                /at zcPut\b/.test(stack) ? 'size-counter' : 'retained-copy'});
+        }
+        return result;
+      };
+      W.BirdPersistence.packJson=function(value,...args) {
+        const started=W.performance.now(),owned=measuring && !!value?.parts?.favorite;
+        return pack.call(this,value,...args).then(result=>{
+          if(owned) packs.push({chars:result.length,ms:W.performance.now()-started});
+          return result;
+        });
+      };
+      measuring=true;
+      const started=W.performance.now(),settled=[];
+      const pending=[1,2,3,4].map(revision=>A.saveSurgeRetainedPart('mass',{
+        state:'ok',rows:[],revision
+      }).then(result=>{settled.push(W.performance.now()-started);return result;}));
+      assert.deepEqual(await Promise.all(pending),[true,true,true,true]);
+      measuring=false;
+      assert.equal(writes.length,4,'each admitted progressive update must remain durable; no coalescing');
+      assert.equal(serializations.length,8,
+        'four actual updates need only defensive model copies and codec serialization, not duplicate size/remember work');
+      for(let i=0;i<writes.length;i++) {
+        assert.match(writes[i],/^z:/,'the actual native codec must retain compression');
+        const saved=await A.unpackJson(writes[i]);
+        assert.equal(saved.parts.mass.value.revision,i+1,'durable receipts must retain update order');
+        assert.deepEqual(JSON.parse(JSON.stringify(saved.parts.favorite.value.rows)),rows,
+          'every update must retain the complete sibling source, not a projection');
+      }
+      const retained=await A.loadSurgeRetainedAsync();
+      retained.favorite.rows[0].extra.complete.length=0;
+      assert.deepEqual(Array.from((await A.loadSurgeRetainedAsync()).favorite.rows[0].extra.complete),
+        ['kept',0],'reader isolation must survive the writer optimization');
+      console.log('F1567 retained writer measurement',JSON.stringify({count,
+        rawChars:JSON.stringify(rows).length,writes:writes.length,settled,copies,serializations,packs}));
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      measuring=false;W.JSON.parse=parse;W.JSON.stringify=stringify;W.BirdPersistence.packJson=pack;W.close();
+    }
+  }
+});
+
+test('F1567 actual Bird Gen held storage provider and concurrent personal controls remain navigable', async () => {
+  for(const prerequisite of ['storage','personal','provider']) {
+    let armed=false,release,pending,personal;
+    const {app,A}=await nativeBatchFixture({nativeCompression:true,
+      storage:prerequisite==='personal' ? {ebird_display_name:'Sample Observer'} : {},
+      fetch(url) {
+        if(armed && (prerequisite==='personal' && /\/lifelist\//.test(url)
+            || prerequisite==='provider' && /\/data\/obs\/US-WA[^/]*\/recent/.test(url))) {
+          armed=false;
+          return new Promise(resolve=>{release=resolve;});
+        }
+        return [];
+      },
+      beforeParse(W) {
+        let persistence;
+        Object.defineProperty(W,'BirdPersistence',{get:()=>persistence,set(value) {
+          persistence=value;
+          const create=value.create;
+          value.create=function(options) {
+            const store=create(options),read=store.getJson;
+            store.getJson=function(key,...args) {
+              const result=read.call(this,key,...args);
+              if(armed && prerequisite==='storage' && String(key).includes('ebird_surge_retained_v1:')) {
+                armed=false;
+                return new Promise(resolve=>{release=()=>Promise.resolve(result).then(resolve);});
+              }
+              return result;
+            };
+            return store;
+          };
+        }});
+      }
+    });
+    const W=app.window;
+    try {
+      if(prerequisite==='personal') {
+        A.setCountyView('US-WA-033');
+        A.setWatchlist([{code:'batchbird20',name:'Batch bird 20'}]);
+      }
+      A.showSection('sec-surgeBtn',{load:false});
+      armed=true;A.fgSchedReset(W.Date.now());
+      if(prerequisite==='personal') {
+        personal=A.ensurePersonalList(A.activeScope(),true,null,{quiet:true,allowBrowser:false})
+          .catch(error=>({error:error.message}));
+      }
+      pending=A.loadSurge('f1567-held',true);
+      await waitFor(()=>typeof release==='function','actual Bird Gen held '+prerequisite);
+      assert.equal(app.$('sec-surgeBtn').hidden,false);
+      assert.equal(app.$('navBack').disabled,false);
+      const status=app.$('surgeStatus').textContent,started=W.performance.now();
+      app.$('navBack').click();
+      const backMs=W.performance.now()-started;
+      assert.equal(app.$('sec-surgeBtn').hidden,true,'actual Back must not wait for '+prerequisite);
+      const retired=app.$('surgeResults').innerHTML;
+      release(prerequisite==='personal'
+        ? ownedPersonalListFixture({region:'US-WA-033',codes:[]}) : []);
+      await pending;
+      if(personal) await personal;
+      assert.equal(app.$('sec-surgeBtn').hidden,true,'late completion cannot navigate back');
+      assert.equal(app.$('surgeResults').innerHTML,retired,'late publication must remain retired');
+      console.log('F1567 Bird Gen held control',JSON.stringify({prerequisite,status,backMs}));
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      armed=false;
+      if(release) release([]);
+      A.cancelStalledWork();await Promise.allSettled([pending,personal].filter(Boolean));W.close();
+    }
+  }
+});
+
+test('F1568 actual mixed API and Mass work distinguishes periodic coverage without changing watchdog ownership', async () => {
+  const clock={now:Date.now()},held=new Map(),intervals=new Set(),checks=[],pending=[];
+  let stopping=false;
+  const DateControl=class extends Date {
+    constructor(...args){super(...(args.length?args:[clock.now]));}
+    static now(){return clock.now;}
+  };
+  const {app,A}=await nativeBatchFixture({Date:DateControl,fetch(url,options) {
+    if(stopping) return [];
+    if(/F1568|\/bird-list\?/.test(url)) return new Promise((resolve,reject)=>{
+      held.set(/F1568/.test(url) ? new URL(url).pathname.split('/').at(-2) : 'mass',resolve);
+      options.signal?.addEventListener('abort',()=>{
+        const error=new Error('Synthetic aborted source');error.name='AbortError';reject(error);
+      },{once:true});
+    });
+    return [];
+  },beforeParse(W) {
+    const interval=W.setInterval,clear=W.clearInterval,timeout=W.setTimeout;
+    W.setInterval=function(fn,...args) {
+      const id=interval.call(this,fn,...args);
+      if(fn.name==='heartbeat') intervals.add(id);
+      return id;
+    };
+    W.clearInterval=function(id){intervals.delete(id);return clear.call(this,id);};
+    W.setTimeout=function(fn,delay,...args) {
+      if(fn.name==='check' && delay===5000) checks.push(fn);
+      return timeout.call(this,fn,delay,...args);
+    };
+  }});
+  const W=app.window;
+  const request=id=>{
+    const result=A.ebird('data/obs/F1568'+id+'/recent',false,true,true)
+      .then(value=>({value}),error=>({error}));
+    pending.push(result);return result;
+  };
+  const observations=()=>JSON.parse(A.dbgContext().match(/Heartbeat observations.*: (\[[^\n]+\])/)[1]);
+  function observe(check) {
+    clock.now+=61000;check();
+    return observations().at(-1);
+  }
+  try {
+    A.sleepReset();A.fgSchedReset(clock.now);
+    const first=request('first');
+    await waitFor(()=>held.has('F1568first'),'actual active API control');
+    assert.equal(intervals.size,1);
+    const active=observe(checks.at(-1));
+    const mass=A.loadMassFlockAlertSource(true,A.activeScope(),null,{allowBrowser:false})
+      .catch(error=>({error}));
+    pending.push(mass);
+    assert.equal(held.has('mass'),false,'Mass must respect the occupied governor slot');
+    held.get('F1568first')([]);await first;
+    await waitFor(()=>held.has('mass'),'actual HTML-only Mass watchdog');
+    assert.equal(intervals.size,0,'HTML alone must not silently acquire a new idle/battery policy');
+    const unmonitored=observe(checks.at(-1));
+    assert.equal(A.fgStall(),null,'a heartbeat gap must still protect the active watchdog budget');
+    A.noteNativeLifecycle({events:[
+      {sequence:1,phase:'background',at_ms:unmonitored.start,uptime_ms:1},
+      {sequence:2,phase:'foreground',at_ms:unmonitored.end,uptime_ms:61001}
+    ]});
+    const reconciled=observations().at(-1);
+    assert.equal(reconciled.lifecycle_coverage,'complete');
+    const second=request('second'),third=request('third');
+    assert.equal(intervals.size,1,'queued APIs must share one existing periodic monitor');
+    assert.equal(held.has('F1568second'),false);
+    const mixed=observe(checks.at(-1));
+    held.get('mass')(f821Page([]));await mass;
+    await waitFor(()=>held.has('F1568second'),'API after Mass completion');
+    held.get('F1568second')([]);await second;
+    assert.equal(intervals.size,1,'one API completion cannot stop the remaining queued owner');
+    clock.now+=1000;
+    await waitFor(()=>held.has('F1568third'),'last API owner');
+    held.get('F1568third')([]);await third;
+    assert.equal(intervals.size,0,'normal completion must release the periodic monitor');
+    A.fgSchedReset(clock.now);
+    const cancelled=request('cancelled'),queued=request('queued');
+    await waitFor(()=>held.has('F1568cancelled'),'active cancellation control');
+    A.cancelStalledWork();await Promise.all([cancelled,queued]);
+    assert.equal(intervals.size,0,'active and queued cancellation must release all monitor owners');
+    const slept=A.sleptMs();
+    clock.now+=61000;A.heartbeat();
+    assert.ok(A.sleptMs()>slept,'unmonitored observations must retain existing watchdog gap protection');
+    assert.deepEqual(app.state.errors,[]);
+    const idle=observations().at(-1),count=observations().length;
+    clock.now+=61000;
+    const restarted=request('restarted');
+    A.heartbeat();
+    assert.equal(observations().length,count,'starting a monitor must retire the old idle baseline');
+    await waitFor(()=>held.has('F1568restarted'),'restarted actual API');
+    held.get('F1568restarted')([]);await restarted;
+    assert.equal(intervals.size,0);
+    assert.deepEqual([active,unmonitored,reconciled,mixed,idle]
+      .map(row=>row.periodic_monitoring),[
+      'active-since-baseline','not-continuously-monitored','not-continuously-monitored',
+      'active-since-baseline','not-continuously-monitored'
+    ],'periodic API ownership must remain distinct from HTML watchdog and delayed native lifecycle coverage');
+    const messages=JSON.stringify(W.__dbg.buf);
+    assert.match(messages,/periodic-monitoring=active-since-baseline/);
+    assert.match(messages,/periodic-monitoring=not-continuously-monitored/);
+  } finally {
+    stopping=true;clock.now+=600000;A.cancelStalledWork();
+    held.forEach(resolve=>resolve([]));
+    let timer;
+    try {await Promise.race([Promise.allSettled(pending),new Promise(resolve=>{timer=setTimeout(resolve,2000);})]);}
+    finally {clearTimeout(timer);W.close();}
+  }
+});
+
 test('F1553 actual warm retained writes reuse only a verified owned snapshot without redundant decoding', async () => {
   let retainedReads=0;
   const {app,A,source}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {

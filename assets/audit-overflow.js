@@ -1352,6 +1352,12 @@ const AUDIT = `<script>
     }
     auditStage('run started');
     var A = window.__app, out = [];
+    if (${process.env.AUDIT_FOCUS === 'retained-writer'}) {
+      try { out.push(...await retainedWriterLayout(scan,preparePersonalFixture,auditStage)); }
+      catch(error) { out.push({label:'F1567 retained writer',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'today-loading'}) {
       try { out.push(...await todayLoadingLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1562 Today loading',fixtureError:String(error.stack || error)}); }
@@ -5444,6 +5450,7 @@ const AUDIT = `<script>
   const patchBoundaryLayout = ${require('./patch-boundary-layout').toString()};
   const coldPatchLayout = ${require('./cold-patch-layout').toString()};
   const todayLoadingLayout = ${require('./today-loading-layout').toString()};
+  const retainedWriterLayout = ${require('./retained-writer-layout').toString()};
   const savedLocationLayout = ${require('./saved-location-layout').toString()};
   const releaseReviewLayout = ${require('./release-review-layout').toString()};
   const birdReportLayout = ${require('./bird-report-layout').toString()};
@@ -5452,7 +5459,7 @@ const AUDIT = `<script>
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','saved-locations'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations'].includes(process.env.AUDIT_FOCUS)}) {
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
@@ -5556,6 +5563,10 @@ const AUDIT = `<script>
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await todayLoadingLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1562 Today loading',fixtureError:String(error.stack || error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await retainedWriterLayout(scan,preparePersonalFixture,auditStage)); }
+      catch(error) { out.push({label:'F1567 retained writer',fixtureError:String(error.stack || error)}); }
     }
     }
     try {
@@ -5891,6 +5902,11 @@ server.listen(0, '127.0.0.1', () => {
     server.close();
     if (!report) { console.error('audit never reported (page did not run)'); process.exit(3); }
     let bad = 0;
+    if (process.env.AUDIT_FOCUS === 'retained-writer') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===1 && report.every(r=>r.retainedWriter
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5) ? 0 : 1);
+    }
     if (process.env.AUDIT_FOCUS === 'today-loading') {
       console.log(JSON.stringify(report,null,2));
       process.exit(report.length===1 && report.every(r=>r.todayLoadingGeometry

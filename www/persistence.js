@@ -12,9 +12,10 @@
     }
     return environment.btoa(parts.join(''));
   }
-  function packJson(value) {
+  function packJson(value, controls) {
     var json;
     try { json = JSON.stringify(value); } catch (error) { return Promise.reject(error); }
+    if (controls && controls.onSerialized) controls.onSerialized(json);
     if (json.length < MIN_BYTES || typeof environment.CompressionStream !== 'function'
         || typeof environment.Response !== 'function') return Promise.resolve('j:' + json);
     try {
@@ -136,8 +137,9 @@
     options = options || {};
     var codec = options.codec || nativeCodec, text = options.text, bytes = options.binary;
     var snapshots = Object.create(null), decoded = Object.create(null);
-    function remember(key, payload, value, contract) {
-      decoded[key] = { payload: payload, value: JSON.stringify(value), contract: contract };
+    function remember(key, payload, value, contract, serialized) {
+      decoded[key] = { payload: payload,
+        value: typeof serialized === 'string' ? serialized : JSON.stringify(value), contract: contract };
     }
     function adapter(store, method) {
       if (!store || typeof store[method] !== 'function') {
@@ -175,7 +177,10 @@
       if (!codec || typeof codec.pack !== 'function') throw new Error('Persistence compression codec is unavailable.');
       var field = controls.payloadField, header = field ? metadata(value, field) : null;
       if (field && binary(value[field])) throw new TypeError('Use putBinary for binary persistence.');
-      var payload = await codec.pack(field ? value[field] : value);
+      var serialized;
+      var payload = await codec.pack(field ? value[field] : value, {
+        onSerialized: function (json) { if (!field && typeof json === 'string') serialized = json; }
+      });
       if (typeof payload !== 'string' || !/^[jz]:/.test(payload)) {
         throw new Error('Persistence codec returned an untagged payload.');
       }
@@ -183,11 +188,13 @@
         header[field] = payload;
         payload = JSON.stringify(header);
       }
-      if (controls.onPacked) controls.onPacked(payload);
+      if (controls.onPacked) controls.onPacked(payload, {
+        rawChars: typeof serialized === 'string' ? serialized.length : null
+      });
       if (controls.beforeWrite) await controls.beforeWrite();
       if (controls.shouldWrite && !controls.shouldWrite()) return false;
       var stored = await adapter(text, 'write')(key, payload, controls.context) === true;
-      if (stored) remember(key, payload, value);
+      if (stored) remember(key, payload, value, undefined, serialized);
       if (stored && controls.track) snapshots[key] = { value: value, payload: payload };
       return stored;
     }

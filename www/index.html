@@ -6041,7 +6041,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.18.0';
+      var APP_VERSION = '2.18.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -10240,14 +10240,17 @@
         if (drift < HEARTBEAT_SLEEP_MS) return;
         _sleptMs += drift;
         _wokeAt = now;
-        _heartbeatGaps.push({start: now - drift, end: now, monotonic_gap_ms: monotonicGap});
+        var monitoring = _beatTimer != null ? 'active-since-baseline' : 'not-continuously-monitored';
+        _heartbeatGaps.push({start: now - drift, end: now, monotonic_gap_ms: monotonicGap,
+          periodic_monitoring: monitoring});
         if (_heartbeatGaps.length > 32) _heartbeatGaps.shift();
         var background = timingOverlap(nativeBackgroundIntervals(), now - drift, now);
         dbg('net', 'Heartbeat gap observed: wall=' + Math.round(drift)
           + 'ms; monotonic=' + (monotonicGap == null ? 'unavailable' : Math.round(monotonicGap) + 'ms')
           + '; native-background overlap=' + Math.round(background)
           + 'ms; visibility=' + (document.hidden ? 'hidden' : 'visible')
-          + '; cause and provider time unverified; overlap provisional at observation time.');
+          + '; cause and provider time unverified; overlap provisional at observation time'
+          + '; periodic-monitoring=' + monitoring + '.');
       }
       function reconciledHeartbeatGaps() {
         var intervals = nativeBackgroundIntervals(false), events = _nativeLifecycleEvents;
@@ -10279,6 +10282,7 @@
           var known = (gap.nativeArchivedMs || 0) + timingOverlap(
             gap.nativeRanges.concat(nativeBackgroundIntervals()),Math.max(gap.start,gap.nativeArchivedUntil || 0),gap.end);
           return {start:gap.start,end:gap.end,monotonic_gap_ms:gap.monotonic_gap_ms,
+            periodic_monitoring:gap.periodic_monitoring,
             native_background_ms:gap.nativeKnownMs,
             native_background_provisional_ms:known,
             lifecycle_coverage:covered ? 'complete' : 'incomplete',
@@ -20126,8 +20130,8 @@
       // Without the tag, a rollback would leave unreadable garbage that looks
       // like corruption rather than a format change.
       var PACK_Z = 'z:', PACK_RAW = 'j:';
-      function packJson(obj) {
-        return BirdPersistence.packJson(obj);
+      function packJson(obj, controls) {
+        return BirdPersistence.packJson(obj, controls);
       }
       function unpackJson(s) {
         if (_phaseCapture && _phaseCapture.enabled) return phaseTimed('cache.unpack',BirdPersistence.unpackJson,
@@ -31169,13 +31173,15 @@
         var st = zcStat(key);
         st.put++;
         var rawChars = 0;
-        try { rawChars = JSON.stringify(val).length; st.raw += rawChars; } catch (e) {}
         var payload = '', details = source && source.context || {}, cancelled = false;
         return _persistence.putJson(key, val, {
           context: details,
           track: !!(source && source.track),
-          onPacked: function (packed) {
+          onPacked: function (packed, sizes) {
             payload = packed;
+            if (sizes && Number.isFinite(sizes.rawChars)) rawChars = sizes.rawChars;
+            else try { rawChars = JSON.stringify(val).length; } catch (e) {}
+            st.raw += rawChars;
             st.out += payload.length;
             zcLog(payload.slice(0, 2) === 'z:' ? 'PUT' : 'PUT(raw)', key, payload.length);
           },
