@@ -91811,9 +91811,11 @@ test('F1123 the real hotspot dispatcher distinguishes unhandled work from a hand
 });
 
 test('F1123/F1292 Menu and section retries wait for the full owner and recover failed sources without restarting healthy siblings', async () => {
+  // Keep the rolling-week Mass fixture within one month so it is genuinely healthy.
+  const Date = advancingFixtureDate(globalThis.Date, MIGRATION_FIXTURE_AT);
   for (const menu of [true, false]) {
   let releaseMass, massReads = 0, hold = true, failedFavorite = true;
-  const app = await boot({ sample: false, storage: {
+  const app = await boot({ Date, sample: false, storage: {
     bc_manual_retry_controls_v1: 'on',
     ebird_favs: JSON.stringify([{ id: 'f1292stall', locId: 'LF1292STALL',
       locName: 'Synthetic public patch', region: 'US-WA' }])
