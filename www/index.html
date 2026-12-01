@@ -6041,7 +6041,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.18.1';
+      var APP_VERSION = '2.18.2';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -23099,19 +23099,24 @@
           return owner === gbifOwner() && generation === _tempHomeGeneration && scopeCurrent(scope);
         }
         function current() { return owned() && (!accept || accept()); }
+        function result(saved, outcome) {
+          dbg('info', 'Temp Home save: outcome ' + outcome);
+          return saved;
+        }
         var saving = _tempHomeQueue.then(async function () {
-          if (!current()) return false;
+          if (!current()) return result(false, 'retired-before-read');
           var observed = {};
           await readTempHome(observed, current);
-          if (!current()) return false;
+          if (!current()) return result(false, 'retired-before-write');
           var saved = await _persistence.putJson(TEMP_HOME_KEY, candidate, {
             context: { expectedRaw: observed.raw }, shouldWrite: current
           });
           // The write itself changes the baseline captured by a lookup's admission.
-          if (!saved || !owned()) return false;
+          if (!saved) return result(false, 'write-unverified');
+          if (!owned()) return result(false, 'retired-after-write');
           savedBaseChanged();
-          return true;
-        }).catch(function () { return false; });
+          return result(true, 'saved-verified');
+        }).catch(function () { return result(false, 'error'); });
         _tempHomeQueue = saving;
         return saving;
       }
@@ -65689,23 +65694,32 @@
         button.disabled = true;
         status.textContent = device ? 'Asking for your location. Temp Home is unchanged.' : 'Finding candidate. Temp Home is unchanged.';
         return chooseSavedLocation(query, device, tempEditor('homeChoices'), current, function (point) {
-          return savedLocationAssessment(point, scope, radius).then(function (assessment) {
           if (!current()) return false;
           point = homeLocationCandidate(point, device ? 'Current location' : point.label);
-          _tempHomeCandidate = { point: point, current: current, contextCurrent: contextCurrent };
+          var candidate = { point: point, current: current, contextCurrent: contextCurrent };
+          _tempHomeCandidate = candidate;
           tempEditor('homeCandidateReview').hidden = false;
           tempEditor('homeDeviceSave').hidden = false;
-          tempEditor('homeDeviceSave').textContent = assessment.warning ? 'Save temporary location anyway' : 'Save temporary location';
           tempEditor('homeOutsideSave').hidden = true;
           tempEditor('homeCandidateSummary').textContent = (device ? 'Current location' : 'Search result')
             + ': ' + point.label + ' (' + point.lat.toFixed(5) + ', ' + point.lng.toFixed(5) + '). Not saved.';
           savedLocationMapHandoff(tempEditor('homeCandidateSummary'), point);
-          tempEditor('homeCandidateConsent').textContent = 'Check the candidate pin. Saving replaces only Temp Home, never default Home. Clear cancels editing and leaves both unchanged. ' + assessment.text;
           renderMap(tempEditor('homeCandidateMap'), [{ lat: point.lat, lng: point.lng,
             num: 'C', locName: 'Candidate Temp Home - not saved' }], null, false, '#0072b2');
-          status.textContent = 'Not saved yet. Review the map and choose Save, or Clear to cancel. ' + assessment.text;
-          return true;
+          function review(assessment) {
+            if (!current() || _tempHomeCandidate !== candidate) return;
+            tempEditor('homeDeviceSave').textContent = assessment.warning ? 'Save temporary location anyway' : 'Save temporary location';
+            tempEditor('homeCandidateConsent').textContent = 'Check the candidate pin. Saving replaces only Temp Home, never default Home. Clear cancels editing and leaves both unchanged. ' + assessment.text;
+            if (tempEditor('homeDeviceSave').getAttribute('aria-busy') === 'true') return;
+            status.textContent = 'Not saved yet. Review the map and choose Save, or Clear to cancel. ' + assessment.text;
+          }
+          review({ warning: true, text: 'Boundary check pending: distance to ' + scope.label
+            + ' could not be verified. Save anyway only if this is your intended temporary location. Region stays unchanged.' });
+          savedLocationAssessment(point, scope, radius).then(review).catch(function () {
+            review({ warning: true, text: 'Warning: distance to ' + scope.label
+              + ' could not be verified. Region stays unchanged.' });
           });
+          return true;
         }).catch(function (error) {
           if (current()) status.textContent = error.message + ' Saved locations are unchanged.';
           return false;

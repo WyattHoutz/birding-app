@@ -379,6 +379,65 @@ async function savedLocationLayout(scan, mutation, boundaryProbe, progress) {
         A.setActiveReport(originalReport);
       }
     });
+    await record('F1574 Temp review stays usable before a cold boundary receipt', async () => {
+      const previousFetch = window.fetch;
+      let releaseBoundary, requests = 0, released = false;
+      window.fetch = function (url) {
+        if (/geo\.statcan\.gc\.ca/.test(String(url))) {
+          requests++;
+          if (released) return Promise.resolve(new Response('{}',{status:503}));
+          return new Promise(resolve => { releaseBoundary = resolve; });
+        }
+        return previousFetch.apply(this, arguments);
+      };
+      try {
+        localStorage.setItem('ebird_custom_regions',JSON.stringify([
+          ...JSON.parse(originalCustom || '[]'),{slug:'u-temp-pending-review',
+            label:'Alberta',stateCode:'CA-AB',lat:53.54,lng:-113.49}
+        ]));
+        localStorage.removeItem('ebird_temp_home_v1');
+        A.setActiveReport('u-temp-pending-review');
+        const permanent = JSON.stringify(A.getHome());
+        A.openSavedLocationEditor('temp');
+        $('tempHomePlace').value = '53.54, -113.49';
+        $('tempGeocodeBtn').click();
+        const deadline = Date.now()+5000;
+        while ((!$('tempHomeCandidateSummary').textContent.includes('53.54000') || !releaseBoundary)
+            && Date.now()<deadline) await paint();
+        const review = $('tempHomeCandidateReview'), save = $('tempHomeDeviceSave');
+        check(!review.hidden && !save.hidden && releaseBoundary,
+          'F1574 known Temp candidate and Save must not wait for boundary acquisition');
+        check(/Boundary check pending.*could not be verified/.test($('tempHomeCandidateConsent').textContent)
+          && /anyway/.test(save.textContent) && !A.tempHome(),
+        'F1574 pending geography needs explicit unknown-distance consent, never automatic Save');
+        const rect = review.getBoundingClientRect(), button = save.getBoundingClientRect();
+        check(rect.width>0 && rect.left>=-.5 && rect.right<=innerWidth+.5
+          && button.width>=44 && button.height>=44 && button.right<=innerWidth+.5,
+        'F1574 pending review and touch-sized explicit Save must fit the viewport');
+        A.useFoundAnchor({lat:47.9,lng:-122.5,label:'Previous transient search'});
+        save.click();
+        check(await save._tempHomeSave, 'F1574 explicit Save must verify its real receipt before geography settles');
+        check(A.tempHome().lat===53.54 && A.anchorPoint().lat===53.54
+          && A.chaseProfile().home.lng===-113.49 && JSON.stringify(A.getHome())===permanent
+          && ['hdrHome','navHome'].every(id=>$(id).dataset.savedBaseKind==='temp'),
+        'F1574 verified Temp must reach anchors and both indicators without replacing permanent Home');
+        const status = $('tempGeocodeStatus').textContent;
+        const requestsWhilePending = requests;
+        check(requestsWhilePending===1, 'F1574 pending consumers must share the same in-flight boundary');
+        released=true;
+        releaseBoundary(new Response('{}',{status:503}));
+        await paint();
+        check($('tempGeocodeStatus').textContent===status && $('tempHomeCandidateReview').hidden,
+          'F1574 late geography cannot replace saved status');
+        return {candidateWidth:rect.width,saveWidth:button.width,pendingReview:true,verifiedTemp:true,requestsWhilePending};
+      } finally {
+        if (releaseBoundary) releaseBoundary(new Response('{}',{status:503}));
+        window.fetch=previousFetch;
+        if(originalCustom==null)localStorage.removeItem('ebird_custom_regions');
+        else localStorage.setItem('ebird_custom_regions',originalCustom);
+        A.setActiveReport(originalReport);
+      }
+    });
   } finally {
     window.fetch = originalFetch;
     $('regionChooserClose').click();

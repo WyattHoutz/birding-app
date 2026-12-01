@@ -2417,6 +2417,134 @@ test('F1462 actual native configuration preserves unbounded custom-region qualif
   } finally {app.window.close();}
 });
 
+test('F1574 Temp candidate review and verified activation do not wait for boundary acquisition', async () => {
+  let releaseBoundary;
+  const name = 'Public candidate '.repeat(24);
+  const app = await boot({sample:false,nativeCompression:true,
+    boundaryFetch:()=>new Promise(resolve=>{releaseBoundary=resolve;}),
+    fetch:url=>/photon.*api/.test(url)?{features:[{
+      properties:{name,state:'Washington',country:'United States'},
+      geometry:{type:'Point',coordinates:[-122.33,47.61]}
+    }]}:null});
+  const W=app.window,A=W.__app;
+  const permanent=JSON.stringify(A.getHome());
+  const packing=holdScoutCompression(W,json=>json.includes(name));
+  let saving;
+  try {
+    A.openSavedLocationEditor('temp');
+    app.$('tempHomePlace').value='Public candidate';app.$('tempGeocodeBtn').click();
+    await waitFor(()=>app.$('tempHomeCandidateSummary').textContent.includes('Public candidate'),'geocoded Temp candidate');
+    assert.equal(app.$('tempHomeCandidateReview').hidden,false,'known candidate review precedes the boundary');
+    assert.ok(releaseBoundary);
+    assert.equal(app.$('tempHomeDeviceSave').hidden,false);
+    assert.match(app.$('tempHomeCandidateConsent').textContent,/Boundary check pending.*could not be verified/);
+    assert.match(app.$('tempHomeDeviceSave').textContent,/anyway/);
+    assert.equal(A.tempHome(),null,'a geocoded candidate is not an implicit Save');
+    A.useFoundAnchor({lat:47.9,lng:-122.5,label:'Previous transient search'});
+    app.$('tempHomeDeviceSave').click();
+    saving=app.$('tempHomeDeviceSave')._tempHomeSave;
+    await waitFor(packing.ready,'held native Temp receipt');
+    assert.equal(A.tempHome(),null);
+    assert.equal(W.localStorage.getItem(A.TEMP_HOME_KEY),null);
+    assert.equal(app.$('tempHomeDeviceSave').getAttribute('aria-busy'),'true');
+    packing.release();
+    assert.equal(await saving,true);
+    const stored=readPersistedFixture(W,A.TEMP_HOME_KEY);
+    assert.equal(stored.lat,47.61);
+    assert.equal(A.anchorPoint().lng,stored.lng);
+    assert.equal(A.chaseProfile().home.lat,stored.lat);
+    assert.equal(JSON.stringify(A.getHome()),permanent);
+    for (const id of ['hdrHome','navHome']) {
+      assert.equal(app.$(id).dataset.savedBaseKind,'temp');
+      assert.match(app.$(id).getAttribute('aria-label'),/Temp Home \(Active\)/);
+    }
+    const savedStatus=app.$('tempGeocodeStatus').textContent;
+    releaseBoundary({ok:false,status:503,json:async()=>({})});
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.equal(app.$('tempGeocodeStatus').textContent,savedStatus,'late geography cannot replace the verified Save status');
+    assert.equal(app.$('tempHomeCandidateReview').hidden,true);
+    A.showSection('sec-destBtn',{load:false});
+    assert.equal(A.anchorPoint().lat,stored.lat,'Today uses the saved temporary anchor');
+    const outcomes=W.__dbg.buf.filter(row=>row.msg.startsWith('Temp Home save:')).map(row=>row.msg);
+    assert.equal(outcomes.length,1);
+    assert.match(outcomes[0],/saved-verified/);
+    assert.doesNotMatch(outcomes.join('\n'),/Public candidate|47\.61|122\.33/);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {packing.release();if(saving)await saving;W.close();}
+});
+
+test('F1574 current boundary results augment review without completing a held Save', async () => {
+  let releaseBoundary;
+  const app=await boot({sample:false,nativeCompression:true,
+    boundaryFetch:()=>new Promise(resolve=>{releaseBoundary=resolve;}),
+    fetch:url=>/photon.*api/.test(url)?{features:[{
+      properties:{name:'Current boundary candidate '.repeat(16),state:'Washington',country:'United States'},
+      geometry:{type:'Point',coordinates:[-122.33,47.61]}
+    }]}:null});
+  const W=app.window,A=W.__app;
+  const packing=holdScoutCompression(W,json=>json.includes('Current boundary candidate'));
+  let saving;
+  try {
+    A.openSavedLocationEditor('temp');
+    app.$('tempHomePlace').value='Current boundary candidate';app.$('tempGeocodeBtn').click();
+    await waitFor(()=>app.$('tempHomeCandidateSummary').textContent.includes('Current boundary candidate'),'known unsaved Temp');
+    assert.match(app.$('tempHomeCandidateConsent').textContent,/Boundary check pending/);
+    app.$('tempHomeDeviceSave').click();
+    saving=app.$('tempHomeDeviceSave')._tempHomeSave;
+    await waitFor(packing.ready,'held owned Temp Save');
+    releaseBoundary({ok:true,json:async()=>JSON.parse(fs.readFileSync(wwwFixture('region-boundaries-wa.json'),'utf8'))});
+    assert.ok(await A.loadRegionBoundary('US-WA','US-WA'));
+    await new Promise(setImmediate);
+    assert.doesNotMatch(app.$('tempHomeCandidateConsent').textContent,/pending|could not be verified/);
+    assert.equal(app.$('tempHomeDeviceSave').textContent,'Save temporary location');
+    assert.match(app.$('tempGeocodeStatus').textContent,/Saving Temp Home/);
+    assert.equal(app.$('tempHomeDeviceSave').getAttribute('aria-busy'),'true');
+    assert.equal(A.tempHome(),null);
+    assert.equal(W.localStorage.getItem(A.TEMP_HOME_KEY),null);
+    packing.release();
+    assert.equal(await saving,true);
+    assert.equal(A.tempHome().lat,47.61);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {packing.release();if(saving)await saving;W.close();}
+});
+
+test('F1574 late boundary assessment cannot revive cleared or retired Temp candidates', async () => {
+  for (const action of ['clear','scope','radius','profile','navigate']) {
+    let releaseBoundary;
+    const app=await boot({sample:false,nativeCompression:true,
+      boundaryFetch:()=>new Promise(resolve=>{releaseBoundary=resolve;})});
+    const W=app.window,A=W.__app;
+    try {
+      const permanent=JSON.stringify(A.getHome());
+      const permanentBytes=['lat','lng','place'].map(field=>{
+        const key=A.bcReal(A.homeKey(field));
+        return [key,W.localStorage.getItem(key)];
+      });
+      A.openSavedLocationEditor('temp');
+      app.$('tempHomePlace').value='47.61, -122.33';app.$('tempGeocodeBtn').click();
+      await waitFor(()=>app.$('tempHomeCandidateSummary').textContent.includes('47.61000'),'geocoded owned Temp candidate');
+      assert.equal(app.$('tempHomeCandidateReview').hidden,false);
+      const save=app.$('tempHomeDeviceSave');
+      const consent=app.$('tempHomeCandidateConsent').textContent;
+      if(action==='clear')app.$('tempClearHomeBtn').click();
+      else if(action==='scope')A.setCountyView('US-WA-061');
+      else if(action==='radius')W.localStorage.setItem(A.chaseMiKey(),'50');
+      else if(action==='profile')W.localStorage.setItem(A.BC_PROFILE_PTR,'F1574-new-owner');
+      else A.showSection('menuPanel',{load:false});
+      releaseBoundary({ok:false,status:503,json:async()=>({})});
+      await new Promise(resolve=>setTimeout(resolve,30));
+      assert.equal(app.$('tempHomeCandidateConsent').textContent,consent,action+' rejects late assessment');
+      save.click();
+      assert.equal(save._tempHomeSave,undefined,action+' rejects a stale Save');
+      assert.equal(A.tempHome(),null);
+      assert.equal(W.localStorage.getItem(A.TEMP_HOME_KEY),null);
+      if(action!=='profile')assert.equal(JSON.stringify(A.getHome()),permanent);
+      for(const [key,value] of permanentBytes)assert.equal(W.localStorage.getItem(key),value);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {W.close();}
+  }
+});
+
 test('F1533 live geocoder candidates deduplicate, disambiguate and retire stale choices without saving', async () => {
   let phase='many', release;
   const feature=(lat,name)=>({properties:{name,state:'Washington',country:'United States'},
