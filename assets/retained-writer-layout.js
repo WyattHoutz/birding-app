@@ -37,6 +37,9 @@ module.exports = async function retainedWriterLayout(scan, preparePersonalFixtur
       feedTimes:Object.fromEntries(feeds.map(feed=>[feed.file,now])),
       fetchBaseKey:A.chaseFetchBaseKey(profile),geoNotableKm:window.BirdLogic.geoNotableDistKm(profile)};
     A.seedChase(profile.slug,snapshot);
+    const unrelatedKey=A.bcReal('ebird_surge_retained_v1:unrelated-audit-scope');
+    const unrelated='j:{"sentinel":"unrelated-scope"}';
+    localStorage.setItem(unrelatedKey,unrelated);
     const merged=cv.merged.map((row,i)=>({...row,padding:marker+i+' '+('synthetic payload '.repeat(64))}));
     await A.saveSurgeRetainedPart('observed',{state:'ok',merged,events:[],needs:[],patches:[]});
     A.showSection('sec-surgeBtn',{load:false});
@@ -73,7 +76,7 @@ module.exports = async function retainedWriterLayout(scan, preparePersonalFixtur
     release();
     check(await ready(held,'held codec acknowledgment'),'Back cannot drop an admitted durable update');
     window.BirdPersistence.packJson=pack;
-    const key=Object.keys(localStorage).find(key=>key.includes('ebird_surge_retained_v1:'));
+    const key=A.bcReal('ebird_surge_retained_v1:'+A.activeScope().cacheIdentity);
     check(localStorage.getItem(key).startsWith('z:'),'durable storage must remain real gzip');
     const retained=await A.loadSurgeRetainedAsync();
     check(stringify(retained.observed.merged)===stringify(merged),'all retained observations and nested fields must survive');
@@ -110,6 +113,7 @@ module.exports = async function retainedWriterLayout(scan, preparePersonalFixtur
     check(stringify(envelope.parts.observed.value.merged)===stringify(expected)
       && stringify(complete.observed.merged)===stringify(expected),
       'complete actual Bird Gen must preserve every observed bird and all downstream fields');
+    check(localStorage.getItem(unrelatedKey)===unrelated,'unrelated scope bytes must remain unchanged');
     const measured=scan('F1567 complete Bird Gen after retained writer');
     check(measured.over<=.5 && measured.docScrollW<=innerWidth+.5
       && !['items','small','clipped','midword','crushed'].some(key=>(measured[key]||[]).length),
