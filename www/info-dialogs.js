@@ -628,7 +628,7 @@
     ['profile', 'Account profile', '<p>Changes save automatically. Switching profiles reloads the app. Main and Test 2–4 are separate local storage slots, not discovered or configured eBird accounts. Each has its own key, alert code, personal list, Favorites, Home and rank history.</p><p>An eBird data import or signed-in identity fetch labels the slot with the account name. Fetch signed-in identity before refreshing exact Year/Life lists: names alone do not prove ownership. Seen totals include species-level Escapees; leaderboard and header totals exclude them. Hotspot, GBIF and taxonomy caches describe places or birds, so they are shared.</p>'],
     ['setup', 'Bird Chaser setup', '<p>Connect eBird, verify the key, confirm initial Home and region together, prepare the seen list and optionally select Favorite Patches before loading. Reopen setup here; the saved-location bubbles at the top of Settings manage your one permanent Home and optional Temp Home.</p>'],
     ['signout', 'Sign out of eBird', '<p>Rankings and the ABA alert need an eBird login. The owned in-app browser retains the device website session until sign-out. Local profile slots and website sessions are different ownership boundaries.</p>'],
-    ['home', 'Home and Temp Home', '<p>The first two bubbles in Settings show your saved locations and which base is active, even with their editors closed. Home is permanent for this profile; optional Temp Home overrides it until you choose Clear / Use Home.</p><p>Choose Set or Change, enter a city, address or latitude/longitude waypoint and choose Find, or explicitly request the device location. Review the candidate map and choose Save; Cancel preserves the saved point. Opening an editor never saves or requests your location. Home is required for distances and nearby rankings and drives US Conditions forecasts. The app never substitutes the bundled report author’s location.</p>'],
+    ['home', 'Home and Temp Home', '<p>The first two bubbles in Settings show your saved locations and which base is active, even with their editors closed. Home is permanent for this profile; optional Temp Home overrides it until you choose Clear / Use Home. Save Home before setting Temp Home; an existing saved Temp Home is not silently removed.</p><p>Choose Set or Edit for the location you want to change, enter a city, address or latitude/longitude waypoint and choose Find, or explicitly request the device location. Review the candidate map and choose Save; Cancel preserves the saved point. Opening an editor never saves or requests your location. Home is required for distances and nearby rankings and drives US Conditions forecasts. The app never substitutes the bundled report author’s location.</p>'],
     ['tides', 'NOAA tide station ID (optional)', '<p>Used for coastal tides in Conditions. Find a station at <a href="https://tidesandcurrents.noaa.gov/" target="_blank" rel="noopener">NOAA Tides and Currents</a>; leave blank inland.</p>'],
     ['seen', 'Seen list — eBird data', '<p>Download and import are separate actions; the selected file is read only on this device.</p><ol id="csvSteps"><li>Confirm the Account profile that should receive the list.</li><li>Tap Download my eBird data and sign in if asked.</li><li>On eBird’s Download my data page, generate and download your personal spreadsheet.</li><li>Return to Settings, tap Import eBird data… and choose the downloaded ZIP or extracted MyEBirdData.csv.</li></ol>'],
     ['advanced', 'Advanced / Debug', '<h4>Show manual Retry/Cancel controls</h4><p>Automatic recovery is the default. Expose manual controls for debugging stopped requests.</p><h4>Refresh region names</h4><p>All 65 ABA jurisdictions are available offline. Refresh uses your eBird key for US/Canadian reference names, not observations.</p><h4>Taxonomy edition and common names</h4><p>Check the official edition or load naming languages. Existing dated evidence is retained; no automatic split assignments. Common-name language / regional names changes names only, not species identity, membership or ranking.</p><h4>Region code</h4><p>The selected report supplies the region used by Rankings and alerts.</p><h4>ABA rare-bird alert code</h4><p>The fixed eBird alert ID used by ABA Rarities.</p><h4>Debug log</h4><p>Inspect and copy diagnostics or share their sanitized package, including retained setup timings.</p><h4>CCLO diagnosis</h4><p>Arm the next CCLO capture, refresh Bird Gen once, then copy its bounded trace.</p><h4>eBird high-count page diagnosis</h4><p>Captures a small privacy-redacted rendered sample in memory and requests closure of the owned eBird window. Visual disappearance is not confirmed by the request.</p><h4>Diagnostics</h4><p>Test eBird life-list access through the app’s owned request path. Test the Anubis wall opens a real browser window after your tap and checks app access after you finish and close it; browser capability does not guarantee every direct request succeeds.</p>'],
@@ -674,6 +674,23 @@
       group: 'Setup guidance',
       contextLabel: 'Explicit replacement approval; final region confirmation still saves the pair.',
       render: function (context, deps) { return renderSetupConfirmation(Object.assign({}, context, {kind:'replace'}), deps); }
+    },
+    'temp-home-region-clear': {
+      name: 'Confirm returning to Home',
+      group: 'Settings guidance',
+      contextLabel: 'A proposed region change; no saved location is removed before confirmation.',
+      render: function (context, deps) {
+        return {title:'Clear Temp Home and return to Home?',
+          subtitle:'Before changing to ' + (context.region || 'the selected region'),
+          bodyHtml:(context.error
+            ? '<p class="docintro" role="alert">' + escapeWith(deps.escapeHtml,context.error) + '</p><p>The clear operation was not verified. Check your saved locations before retrying.</p>'
+            : '<p class="docintro">Your saved Temp Home will be removed. Home will become the active base for nearby searches. Your permanent Home will not change.</p>'
+              + '<p>Cancel keeps the current region and both saved locations unchanged.</p>')
+            + '<div class="saved-base-confirm-actions"><button type="button" class="secondary" data-temp-home-cancel>'
+            + (context.error ? 'Close' : 'Cancel') + '</button>'
+            + '<button type="button" data-temp-home-confirm' + (context.error ? ' disabled' : '')
+            + '>Clear Temp Home and use Home</button></div>'};
+      }
     },
     'setup-seen-ready': {
       name: 'Review the matching seen list',
@@ -827,6 +844,7 @@
   function renderSample(id, deps) {
     var esc = deps && deps.escapeHtml;
     if (id === 'settings-help') return render(id, {}, deps);
+    if (id === 'temp-home-region-clear') return render(id, {region:'Washington US-WA'}, deps);
     if (id === 'setup-help') return render(id, { step: 'all' }, deps);
     if (['setup-account-connected', 'setup-key-verified', 'setup-home-confirmed'].indexOf(id) >= 0)
       return render(id, {}, deps);

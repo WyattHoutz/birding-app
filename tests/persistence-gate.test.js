@@ -63,6 +63,14 @@ test('persistence gate recognizes only the reviewed storage adapter boundaries',
   ]) assert.ok(analyzeJavaScript(source, 'www/audit-log.js').length, source);
 });
 
+test('F1588 target-region county preference remains scalar without admitting JSON or arbitrary keys', () => {
+  assert.deepEqual(analyzeJavaScript('localStorage.getItem(countyViewKey(slug));'), []);
+  assert.deepEqual(analyzeJavaScript('localStorage.setItem(countyViewKey(slug), "US-WA-033");'), []);
+  assert.equal(analyzeJavaScript('localStorage.setItem(countyViewKey(slug), JSON.stringify({rows:[]}));').length,1);
+  assert.equal(analyzeJavaScript('localStorage.getItem(COUNTY_VIEW_KEY + ":" + slug);').length,1);
+  assert.equal(analyzeJavaScript('localStorage.getItem(arbitraryKey(slug));').length,1);
+});
+
 test('persistence gate catches IndexedDB payloads outside the reviewed JSON and binary backends', () => {
   for (const source of [
     'db.transaction("store").objectStore("rows").put({rows:[]}, "key");',

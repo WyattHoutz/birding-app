@@ -30,6 +30,7 @@ function scalarKey(value) {
   if (/^bcReal\(.+\)$/.test(value)) return scalarKey(value.slice(7, -1));
   return scalarKeys.has(value)
     || /^(?:chaseMiKey|tideKey|countyViewKey|rankScopeKey|recScopeKey)\(\)$/.test(value)
+    || /^countyViewKey\(slug\)$/.test(value)
     || /^homeKey\((?:"(?:lat|lng|place)"|field)(?:,slug)?\)$/.test(value)
     || /^"ebird_home_(?:lat|lng|place)"(?:\+(?:suffix|candidate\.legacySuffix))?$/.test(value)
     || /^"bc_api_verified_v1:"\+bcProfile\(\)$/.test(value)

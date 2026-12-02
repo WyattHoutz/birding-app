@@ -79,7 +79,7 @@ async function savedLocationLayout(scan, mutation, boundaryProbe, progress) {
           $('tempHomeDeviceSave').click();
           await $('tempHomeDeviceSave')._tempHomeSave;
           await paint();
-          check(/Temp Home \(Active\)/.test($('homeSettingsTitle').textContent),
+          check(/Temp Home \(Active\)/.test($('tempHomeSettingsTitle').textContent),
             'Saved Temp must be visibly distinguished from its unsaved candidate');
           check($('tempHomeSavedMap').childElementCount > 0, 'Saved Temp needs its own map/fallback');
         } else {
@@ -116,14 +116,14 @@ async function savedLocationLayout(scan, mutation, boundaryProbe, progress) {
         'Saved Home remains the active base');
       return {missingNoticeWidth:rect.width, warningRetired:true};
     });
-    await record('F1533 one Home card leads Settings with a linked current value', async () => {
+    await record('F1533/F1586 separate Home-first cards expose both saved values', async () => {
       A.openSavedLocationEditor('home');
       $('settingsHomeEditor').open = false;
       $('settingsTempHomeEditor').open = false;
       window.scrollTo(0,0);
       await paint();
       const positions = [];
-      for (const prefix of ['home']) {
+      for (const prefix of ['home','tempHome']) {
         const bubble = $(prefix+'SettingsBubble'), summary = $(prefix+'SavedSummary');
         check(bubble && !bubble.closest('[hidden]') && !summary.closest('details'),
           'Current saved values must remain visible outside the closed editor');
@@ -136,11 +136,68 @@ async function savedLocationLayout(scan, mutation, boundaryProbe, progress) {
         'Each saved-location bubble and current value must fit the page width');
         positions.push({top:rect.top,bottom:rect.bottom,width:rect.width});
       }
-      check(!$('tempHomeSettingsBubble')
-        && positions[0].bottom<=$('settingsCategories').getBoundingClientRect().top+.5,
-      'One Home card must lead Settings before every other category');
+      check(positions[0].bottom<=positions[1].top+.5
+        && positions[1].bottom<=$('settingsCategories').getBoundingClientRect().top+.5,
+      'Distinct Home-first cards must lead Settings before every other category');
       check($('homeSavedSummary').querySelector('a[href]'), 'Saved address needs its Maps handoff');
+      for(const id of ['setHome','setTempHome']) {
+        const action=$(id).getBoundingClientRect();
+        check(action.width>=44 && action.height>=44 && action.left>=-.5 && action.right<=innerWidth+.5,
+          'Each saved base needs a separate touch-sized Set/Edit action');
+      }
+      const saved=homeKeys.map(key=>localStorage.getItem(key));
+      try {
+        for(const key of homeKeys.slice(0,3)) localStorage.removeItem(key);
+        A.openSavedLocationEditor('home');
+        $('settingsHomeEditor').open=false;
+        await paint();
+        check($('setTempHome').disabled && !$('setTempHome').hidden
+          && $('homeSavedSummary').textContent==='Not set'
+          && $('tempHomeSavedSummary').textContent==='Not set'
+          && !$('savedHomeRequired').hidden,
+        'Unset Home must show both values and explain disabled Temp setup');
+      } finally {
+        homeKeys.forEach((key,i)=>saved[i]==null?localStorage.removeItem(key):localStorage.setItem(key,saved[i]));
+        A.openSavedLocationEditor('home');
+        $('settingsHomeEditor').open=false;
+        await paint();
+      }
       return {positions,closedEditorValuesVisible:true};
+    });
+    await record('F1588 owned region confirmation fits and preserves cancellation', async () => {
+      const before=A.activeScope().cacheIdentity, home=JSON.stringify(A.getHome());
+      const previous=localStorage.getItem('ebird_temp_home_v1');
+      localStorage.setItem('ebird_temp_home_v1',JSON.stringify({
+        lat:49.28,lng:-123.12,label:'Synthetic trip base'
+      }));
+      try {
+        const pending=A.selectRegionChoice('county:wa:US-WA-033');
+        const deadline=Date.now()+5000;
+        while ((!$('appSheet') || $('appSheet').dataset.infoId!=='temp-home-region-clear'
+            || $('appSheet').hidden) && Date.now()<deadline) await paint();
+        const sheet=$('appSheet'),cancel=sheet && sheet.querySelector('[data-temp-home-cancel]');
+        check(cancel && !sheet.hidden && A.activeScope().cacheIdentity===before
+          && JSON.stringify(A.getHome())===home && A.tempHome(),
+        'Confirmation must precede every scope or saved-base publication');
+        const actions=[cancel,sheet.querySelector('[data-temp-home-confirm]')];
+        for(const button of actions) {
+          const box=button.getBoundingClientRect();
+          check(box.width>=44 && box.height>=44 && box.left>=-.5 && box.right<=innerWidth+.5,
+            'Both accessible confirmation actions must wrap inside touch-sized controls');
+        }
+        check(document.activeElement===cancel,'Destructive confirmation initially focuses Cancel');
+        const box=sheet.querySelector('.sheet').getBoundingClientRect();
+        check(box.left>=-.5 && box.right<=innerWidth+.5 && box.height<=innerHeight+.5,
+          'Confirmation sheet must fit the viewport with its normal scrolling');
+        const measurement={confirmationWidth:box.width,confirmationHeight:box.height};
+        cancel.click();await pending;
+        check(A.activeScope().cacheIdentity===before && A.tempHome()
+          && JSON.stringify(A.getHome())===home,'Cancel must preserve current scope and both saved locations');
+        return measurement;
+      } finally {
+        if(previous==null)localStorage.removeItem('ebird_temp_home_v1');
+        else localStorage.setItem('ebird_temp_home_v1',previous);
+      }
     });
     await record('F1519 review links visibly reach the requested saved editor', async () => {
       const positions = [];
@@ -174,6 +231,7 @@ async function savedLocationLayout(scan, mutation, boundaryProbe, progress) {
           positions.push({kind,from,top:title.top,bottom:title.bottom,headerBottom:header.bottom});
         }
       }
+      homeKeys.forEach((key,i)=>originalHome[i]==null?localStorage.removeItem(key):localStorage.setItem(key,originalHome[i]));
       return {positions};
     });
     await record('F1522 county report omits the redundant scope warning', async () => {

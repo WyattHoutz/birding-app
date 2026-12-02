@@ -2358,7 +2358,7 @@ test('F1536 main header combines year-region chooser and routes Home to the acti
       if (kind === 'home') {
         assert.equal(editor.open,false);
         assert.equal(app.$('setTempHome').hidden,false);
-        await waitFor(()=>app.document.activeElement===app.$('setTempHome'),'direct Temp choice focus');
+        await waitFor(()=>app.document.activeElement===app.$('setHome'),'Home-first overview action focus');
       } else {
         assert.equal(editor.open,true);
         await waitFor(()=>app.document.activeElement===editor.querySelector('input'),'active Home editor focus');
@@ -2401,7 +2401,7 @@ test('F1535 Clear cancels pending and reviewed Home and Temp edits without chang
       clear.click();
       assert.equal(input.value,'');
       assert.equal(editor.open,false,kind+' Clear closes the unsaved editor');
-      assert.equal(app.document.activeElement,kind==='temp'?app.$('setTempHome'):editor.querySelector('summary'));
+      assert.equal(app.document.activeElement,app.$(kind==='temp'?'setTempHome':'setHome'));
       release({features:[feature]});
       await new Promise(resolve=>setTimeout(resolve,30));
       assert.equal(app.$(prefix+'CandidateReview').hidden,true,kind+' late lookup cannot restore approval');
@@ -2431,14 +2431,14 @@ test('F1535 Clear leaves an unset required Home editor empty and usable', async 
     app.$('clearHomeBtn').click();
     assert.equal(A.getHome(),null);
     assert.equal(app.$('homePlace').value,'');
-    assert.equal(app.$('settingsHomeEditor').open,true);
+    assert.equal(app.$('settingsHomeEditor').open,false);
     assert.equal(app.$('homeCandidateReview').hidden,true);
-    assert.equal(app.document.activeElement,app.$('homePlace'));
+    assert.equal(app.document.activeElement,app.$('setHome'));
     assert.equal(app.$('geocodeBtn').disabled,false);
   }finally{app.window.close();}
 });
 
-test('F1533 one active card exposes ordered Maps links and protects default Home until explicit restoration', async () => {
+test('F1533/F1586 separate cards expose saved Maps links and independent Home editing', async () => {
   const app = await boot({storage:{ebird_temp_home_v1:JSON.stringify({
     lat:19.7,lng:-155.1,label:'Island trip'
   })}});
@@ -2446,18 +2446,17 @@ test('F1533 one active card exposes ordered Maps links and protects default Home
   try {
     A.openSavedLocationEditor('temp');
     app.$('tempClearHomeBtn').click();
-    assert.match(app.$('homeSettingsTitle').textContent,/Temp Home \(Active\)/);
-    const links = [...app.$('homeSettingsBubble').querySelectorAll('.saved-location-value a')];
+    assert.match(app.$('tempHomeSettingsTitle').textContent,/Temp Home \(Active\)/);
+    const links = [...app.$('settingsSavedLocations').querySelectorAll('.saved-location-value a')];
     assert.equal(links.length,2);
-    assert.match(links[0].textContent,/Island trip/);
-    assert.match(links[0].href,/19\.7/);
-    assert.equal(app.$('tempHomeSavedSummary').querySelector('[role="img"]').textContent,'☑');
-    assert.equal(app.$('homeSavedSummary').querySelector('[role="img"]').textContent,'☒');
-    assert.match(app.$('homeSavedSummary').querySelector('[role="img"]').getAttribute('aria-label'),/not active/);
+    assert.match(links[1].textContent,/Island trip/);
+    assert.match(links[1].href,/19\.7/);
+    assert.equal(app.$('homeSettingsTitle').textContent,'Home');
     const original = JSON.stringify([A.getHome(),A.tempHome()]);
     A.openSavedLocationEditor('home');
-    assert.equal(app.$('settingsHomeEditor').hidden,true);
-    assert.equal(app.$('settingsTempHomeEditor').open,true,'default edit action must reach the active override editor');
+    assert.equal(app.$('settingsHomeEditor').hidden,false);
+    assert.equal(app.$('settingsHomeEditor').open,true,'explicit Home action must edit Home even with active Temp');
+    A.openSavedLocationEditor('temp');
     app.$('tempClearHomeBtn').click();
     assert.equal(app.$('tempHomePlace').value,'');
     assert.equal(JSON.stringify([A.getHome(),A.tempHome()]),original,'Clear is draft-only');
@@ -2469,10 +2468,10 @@ test('F1533 one active card exposes ordered Maps links and protects default Home
     app.$('tempHomeRestore').click();
     await app.$('tempHomeRestore')._tempHomeSave;
     assert.equal(A.tempHome(),null);
-    assert.match(app.$('homeSettingsTitle').textContent,/🏠 Home \(Active\)/);
-    assert.equal(app.$('homeSavedSummary').querySelector('a').href,links[1].href);
+    assert.match(app.$('homeSettingsTitle').textContent,/Home \(Active\)/);
+    assert.equal(app.$('homeSavedSummary').querySelector('a').href,links[0].href);
     A.openSavedLocationEditor('home');
-    assert.equal(app.$('homeSavedSummary').hidden,true,'editing hides duplicate read-only Home');
+    assert.equal(app.$('homeSavedSummary').hidden,false,'saved value stays visible independently of draft');
     app.$('clearHomeBtn').click();
     assert.ok(A.getHome(),'clearing Home draft must not erase saved Home');
     assert.equal(app.$('settingsHomeEditor').open,false,'Clear also cancels editing');
@@ -2750,21 +2749,25 @@ test('F1533 candidate distance uses exact selected boundary and Save rejects cha
   } finally {W.close();}
 });
 
-test('F1533 unset Home is not active and unknown boundary requires explicit save anyway', async () => {
+test('F1533/F1586 unset Home enables Temp only after explicit permanent save', async () => {
   const app=await boot({home:false,report:'lower48'});
   const A=app.window.__app;
   try {
     A.openSavedLocationEditor('home');
-    assert.equal(app.$('homeSettingsTitle').textContent,'🏠 Home');
+    assert.equal(app.$('homeSettingsTitle').textContent,'Home');
     assert.equal(app.$('savedHomeRequired').hidden,false);
-    assert.equal(app.$('homeSavedSummary').hidden,true);
+    assert.equal(app.$('homeSavedSummary').hidden,false);
+    assert.equal(app.$('homeSavedSummary').textContent,'Not set');
+    assert.equal(app.$('setTempHome').disabled,true);
     app.$('homePlace').value='47.75, -122.16'; app.$('geocodeBtn').click();
     await waitFor(()=>!app.$('homeCandidateReview').hidden,'unknown boundary review');
     assert.equal(app.$('homeOutsideSave').hidden,false);
     assert.match(app.$('homeCandidateConsent').textContent,/could not be verified/);
     assert.equal(A.getHome(),null);
+    assert.equal(app.$('setTempHome').disabled,true,'unsaved review cannot enable Temp');
     app.$('homeOutsideSave').click();
     assert.equal(A.getHome().lat,47.75);
+    assert.equal(app.$('setTempHome').disabled,false,'acknowledged Home enables Temp without reopening Settings');
     assert.equal(A.activeScope().effectiveRegion,'lower48');
   } finally {app.window.close();}
 });
@@ -2903,14 +2906,13 @@ test('F1519 deferred editor navigation belongs to the latest visible Settings re
   } finally {W.requestAnimationFrame=raf;W.close();}
 });
 
-test('F1520 F1533 Settings leads with one active Home card before account actions', async () => {
+test('F1520 F1533/F1586 Settings leads with distinct Home and Temp cards before account actions', async () => {
   const app = await boot();
   const A = app.window.__app, W = app.window, D = app.document;
   try {
     app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
-    const home = app.$('homeSettingsBubble'), temp = home;
-    assert.ok(home,'saved locations share one visible Settings card');
-    assert.equal(app.$('tempHomeSettingsBubble'),null);
+    const home = app.$('homeSettingsBubble'), temp = app.$('tempHomeSettingsBubble');
+    assert.ok(home && temp && home!==temp,'saved locations have distinct visible Settings cards');
     for (const [prefix,bubble] of [['home',home],['tempHome',temp]]) {
       const editor = app.$(prefix === 'home' ? 'settingsHomeEditor' : 'settingsTempHomeEditor');
       editor.open = false;
@@ -2920,10 +2922,11 @@ test('F1520 F1533 Settings leads with one active Home card before account action
         'current saved values must remain visible with the editor closed');
       assert.ok(bubble.compareDocumentPosition(app.$('settingsCategories')) & W.Node.DOCUMENT_POSITION_FOLLOWING,
         'saved locations must precede all other Settings options');
-      assert.match(editor.querySelector('summary').textContent,prefix==='home'?/Change Home/:/Override with temporary home/);
+      assert.match(editor.querySelector('summary').textContent,prefix==='home'?/Editing Home/:/Editing Temp Home/);
     }
     assert.match(app.$('homeSettingsTitle').textContent,/Home \(Active\)/);
-    assert.equal(app.$('tempHomeSavedSummary').hidden,true);
+    assert.equal(app.$('tempHomeSavedSummary').hidden,false);
+    assert.equal(app.$('tempHomeSavedSummary').textContent,'Not set');
     for (const id of ['ebirdSignOut','setupOpenBtn']) {
       assert.ok(temp.compareDocumentPosition(app.$(id)) & W.Node.DOCUMENT_POSITION_FOLLOWING,
         'setup and Logout belong below saved locations');
@@ -3040,7 +3043,7 @@ test('F1515 actual Temp editor requires explicit save, survives restart, and nev
     await app.$('tempHomeDeviceSave')._tempHomeSave;
     assert.equal(A.tempHome().lat,19.7);
     assert.equal(JSON.stringify(A.getHome()),original);
-    assert.match(app.$('homeSettingsTitle').textContent,/Temp Home \(Active\)/);
+    assert.match(app.$('tempHomeSettingsTitle').textContent,/Temp Home \(Active\)/);
     const context = A.surgeRetainedContext(), config = JSON.stringify(A.birdGenNotificationConfiguration());
     A.useFoundAnchor({lat:44,lng:-100},'One-off planner');
     assert.equal(A.anchorPoint().lat,44);
@@ -3104,8 +3107,9 @@ test('F1544 actual BC fetching keeps filtering independent and reconciles Home a
       release(); release = null;
       assert.equal((await pending).choice, choice);
       assert.equal(JSON.stringify(A.getHome()), originalHome);
-      assert.equal(!!A.tempHome(), choice === 'temp');
-      assert.equal(app.$('savedBaseRegionNotice').hidden, true, 'known usable geometry retires the unknown caption');
+      assert.equal(!!A.tempHome(), true,'passive boundary completion cannot remove saved Temp without consent');
+      assert.equal(app.$('savedBaseRegionNotice').hidden, choice === 'temp',
+        'usable Temp retires uncertainty; reachable Home offers explicit Temp review rather than clearing it');
       assert.equal(A.patchEvidenceRows([{ ...inside, lat: 47.6, lng: -122.3 }]).length, 0,
         'once loaded, the same polygon rejects coordinates outside the selected region');
       const key = W.BirdRegionBoundaries.cacheKey('CA-BC'), raw = W.localStorage.getItem(A.bcReal(key));
@@ -3149,7 +3153,7 @@ test('F1544 actual boundary completion cannot cache or restore after profile, re
       if (change === 'region') {
         A.setActiveReport('wa');
         assert.equal((await A.reconcileSavedBase()).choice, 'home');
-        assert.equal(A.tempHome(), null, 'the new region may legitimately restore reachable Home');
+        assert.ok(A.tempHome(), 'a passive new-region assessment cannot remove Temp without consent');
       }
       else {
         if (change === 'erase') A.scrubPersonalData();
@@ -3245,7 +3249,7 @@ test('F1542 unknown boundaries show a passive named Temp Home, not a repair requ
   } finally { app.window.close(); }
 });
 
-test('F1543 returning Home survives a period change but rejects changed geographic owners', async () => {
+test('F1543/F1588 passive Home assessment survives a period change but rejects changed geographic owners', async () => {
   for (const change of ['period', 'region', 'profile', 'home', 'temp', 'radius']) {
     const app = await boot({ sample: false, storage: {
       ebird_custom_regions: JSON.stringify([{ slug: 'u-bc', label: 'British Columbia',
@@ -3277,10 +3281,10 @@ test('F1543 returning Home survives a period change but rejects changed geograph
       if (change === 'period') {
         assert.ok(decision, 'a period-only refresh still owns the geographic decision');
         assert.equal(decision.choice, 'home');
-        assert.equal(A.tempHome(), null, 'period-only refresh cannot strand Temp Home');
+        assert.ok(A.tempHome(), 'period-only refresh cannot authorize clearing saved Temp');
         for (const id of ['hdrHome','navHome']) {
-          assert.equal(app.$(id).dataset.savedBaseKind,'home');
-          assert.match(app.$(id).getAttribute('aria-label'),/Home \(Active\)/);
+          assert.equal(app.$(id).dataset.savedBaseKind,'temp');
+          assert.match(app.$(id).getAttribute('aria-label'),/Temp Home \(Active\)/);
         }
         assert.equal(JSON.stringify(A.getHome()), originalHome);
       } else {
@@ -3312,7 +3316,7 @@ test('F1530 aggregate Top 100 preserves both saved bases without an irrelevant T
     A.setActiveReport('wa');
     A.setCountyView('US-WA-033');
     assert.equal((await A.reconcileSavedBase()).choice,'home');
-    assert.equal(A.tempHome(),null,'proved county reachability retains Home-first restoration');
+    assert.ok(A.tempHome(),'proved county reachability alone cannot authorize removing Temp');
     await A.selectRegionChoice('region:US-OR');
     await A.reconcileSavedBase();
     assert.equal(app.$('savedBaseRegionNotice').hidden,false,
@@ -3327,13 +3331,14 @@ test('F1530 aggregate Top 100 preserves both saved bases without an irrelevant T
   } finally {missing.window.close();}
 });
 
-test('F1515 region switching restores reachable Home but unsupported aggregate geometry preserves Temp quietly', async () => {
+test('F1515/F1588 passive region switching preserves Temp until explicit restoration', async () => {
   const app = await boot({storage:{ebird_temp_home_v1:JSON.stringify({lat:19.7,lng:-155.1,label:'Sample Temp'})}});
   const A = app.window.__app;
   try {
     A.setCountyView('US-WA-033');
     await A.reconcileSavedBase();
-    assert.equal(A.tempHome(),null,'proved reachable permanent Home clears Temp');
+    assert.ok(A.tempHome(),'proved reachable Home alone cannot clear Temp');
+    assert.equal(await A.clearTempHome(),true,'explicit restore remains available');
     A.openSavedLocationEditor('temp');
     app.$('tempHomePlace').value='19.7, -155.1';
     app.$('tempGeocodeBtn').click();
@@ -3451,7 +3456,9 @@ test('F1515 real county polygons reuse one Temp across borders at the configured
     store.setItem(A.chaseMiKey(),'40');
     assert.equal((await A.reconcileSavedBase()).choice,'temp');
     A.setActiveReport('hi');
-    assert.equal((await A.reconcileSavedBase()).choice,'home','returning to the permanent Home state restores Home');
+    assert.equal((await A.reconcileSavedBase()).choice,'home','the permanent Home is geographically reachable');
+    assert.equal(store.getItem('ebird_temp_home_v1'),saved,'passive geographic assessment still requires explicit clearing');
+    assert.equal(await A.clearTempHome(),true);
     assert.equal(A.tempHome(),null);
     assert.equal(A.getHome().lat,19.7);
   } finally {app.window.close();}
@@ -18262,23 +18269,25 @@ test('F1580 selecting BC from Full feed does not consume the next Menu automatic
   } finally {app.window.close();}
 });
 
-test('F1582 saved Home offers direct Temp setup before Home inputs without changing either saved point', async () => {
+test('F1582/F1586 saved Home retains direct Temp setup in its own Home-first section', async () => {
   for (const home of [true,false]) {
     const app=await boot({home});
     try {
       const A=app.window.__app, before=JSON.stringify(A.getHome());
       app.$('hdrHome').click();
       const button=app.$('setTempHome'), bubble=app.$('homeSettingsBubble');
-      assert.equal(button.hidden,!home);
+      assert.equal(button.hidden,false);
+      assert.equal(button.disabled,!home);
       if (!home) {
         assert.equal(app.$('settingsHomeEditor').open,true,'first-time setup still leads with permanent Home');
         continue;
       }
       assert.equal(button.closest('details'),null,'Temp setup cannot require opening a disclosure');
       assert.equal(app.$('settingsHomeEditor').open,false,'the Home shortcut must offer Temp before editing permanent Home');
-      assert.equal(bubble.querySelector('button:not([hidden])'),button,'Temp setup is the first visible action');
-      assert.ok(button.compareDocumentPosition(app.$('settingsHomeEditor'))
-        &app.window.Node.DOCUMENT_POSITION_FOLLOWING,'Temp action precedes permanent Home inputs');
+      assert.equal(bubble.querySelector('button:not([hidden])'),app.$('setHome'),'Home retains its own first action');
+      assert.equal(button.closest('section').id,'tempHomeSettingsBubble');
+      assert.ok(app.$('homeSettingsBubble').compareDocumentPosition(app.$('tempHomeSettingsBubble'))
+        &app.window.Node.DOCUMENT_POSITION_FOLLOWING,'permanent Home section precedes Temp');
       button.click();
       assert.equal(app.$('settingsTempHomeEditor').open,true);
       assert.equal(app.$('settingsTempHomeEditor').hidden,false);
@@ -18291,6 +18300,283 @@ test('F1582 saved Home offers direct Temp setup before Home inputs without chang
       assert.equal(button.hidden,false,'the direct action remains available after cancelling a draft');
       assert.equal(app.document.activeElement,button,'cancel returns focus to the visible direct action');
     } finally {app.window.close();}
+  }
+});
+
+test('F1586 separate saved values and Home-first admission preserve orphan Temp and safe Clear', async () => {
+  for(const home of [false,true]) for(const temporary of [false,true]) {
+    const stored={lat:47.61,lng:-122.33,label:'Synthetic trip base'};
+    const app=await boot({home,storage:temporary?{ebird_temp_home_v1:JSON.stringify(stored)}:{}});
+    try {
+      const A=app.window.__app,before=A.tempHome() && JSON.stringify(A.tempHome());
+      A.showSection('settingsPanel',{load:false});
+      const homeSection=app.$('homeSettingsBubble'),tempSection=app.$('tempHomeSettingsBubble');
+      assert.ok(homeSection && tempSection && homeSection!==tempSection);
+      assert.equal(app.$('homeSavedSummary').hidden,false);
+      assert.equal(app.$('tempHomeSavedSummary').hidden,false);
+      assert.equal(app.$('homeSavedSummary').textContent==='Not set',!home);
+      assert.equal(app.$('tempHomeSavedSummary').textContent==='Not set',!temporary);
+      if(temporary) assert.match(app.$('tempHomeSavedSummary').textContent,/Synthetic trip base/);
+      assert.match(app.$('savedLocationActive').textContent,
+        temporary?/use Temp Home/:home?/use Home/:/No active base/);
+      assert.equal(app.$('setTempHome').disabled,!home);
+      A.openSavedLocationEditor('home');
+      assert.equal(app.$('settingsHomeEditor').open,true,'Home remains independently editable while Temp is active');
+      assert.equal(app.$('settingsHomeEditor').closest('section'),homeSection);
+      assert.equal(app.$('tempHomeSavedSummary').hidden,false);
+      app.$('clearHomeBtn').click();
+      assert.equal(A.tempHome() && JSON.stringify(A.tempHome()),before);
+      assert.equal(app.document.activeElement,app.$('setHome'));
+      if(!home) {
+        assert.match(app.$('savedHomeRequired').textContent,/Set Home first/);
+        A.openSavedLocationEditor('temp');
+        assert.equal(app.$('settingsTempHomeEditor').open,false);
+        assert.equal(app.$('settingsHomeEditor').open,true,'blocked shortcuts guide to permanent Home');
+        app.$('settingsTempHomeEditor').open=true;
+        await new Promise(resolve=>setTimeout(resolve,10));
+        assert.equal(app.$('settingsTempHomeEditor').open,false,'native disclosure cannot bypass prerequisite');
+        app.$('tempHomePlace').value='47.8, -122.2';
+        app.$('tempGeocodeBtn').click();app.$('tempHomeCurrentLocation').click();
+        assert.equal(app.$('tempHomeCandidateReview').hidden,true);
+        assert.equal(await A.saveTempHome({lat:47.8,lng:-122.2,label:'Rejected replacement'}),false);
+        assert.equal(A.tempHome() && JSON.stringify(A.tempHome()),before,'orphan Temp must not be deleted or replaced');
+      }
+      if(temporary) {
+        app.$('tempHomeRestore').click();await app.$('tempHomeRestore')._tempHomeSave;
+        assert.equal(A.tempHome(),null);
+        assert.equal(!!A.getHome(),home,'Clear never edits Home or invents one');
+        assert.equal(app.$('tempHomeSavedSummary').textContent,'Not set');
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1586 Home and Temp save and cancel target independent acknowledged values', async () => {
+  const app=await boot({storage:{ebird_temp_home_v1:JSON.stringify({
+    lat:47.61,lng:-122.33,label:'Original trip base'
+  })}});
+  try {
+    const A=app.window.__app,tempBefore=JSON.stringify(A.tempHome());
+    A.openSavedLocationEditor('home');
+    app.$('homePlace').value='47.8, -122.2';
+    app.$('geocodeBtn').click();
+    await waitFor(()=>!app.$('homeCandidateReview').hidden,'independent Home candidate');
+    app.click(app.$('homeOutsideSave').hidden?app.$('homeDeviceSave'):app.$('homeOutsideSave'));
+    assert.equal(A.getHome().lat,47.8);
+    assert.equal(JSON.stringify(A.tempHome()),tempBefore);
+    assert.equal(A.activeSavedBase().lat,47.61,'editing permanent Home cannot replace active Temp');
+    assert.equal(app.$('setTempHome').disabled,false);
+    const homeBefore=JSON.stringify(A.getHome());
+    A.openSavedLocationEditor('temp');
+    app.$('tempHomePlace').value='47.9, -122.1';app.$('tempGeocodeBtn').click();
+    await waitFor(()=>!app.$('tempHomeCandidateReview').hidden,'independent Temp candidate');
+    app.$('tempHomeDeviceSave').click();
+    await app.$('tempHomeDeviceSave')._tempHomeSave;
+    assert.equal(A.tempHome().lat,47.9);
+    assert.equal(JSON.stringify(A.getHome()),homeBefore);
+    assert.match(app.$('tempHomeSettingsTitle').textContent,/Temp Home \(Active\)/);
+    assert.equal(app.$('homeSavedSummary').hidden,false);
+    assert.equal(app.$('tempHomeSavedSummary').hidden,false);
+    app.$('tempHomeRestore').click();await app.$('tempHomeRestore')._tempHomeSave;
+    assert.equal(JSON.stringify(A.getHome()),homeBefore);
+    assert.equal(A.activeSavedBase().lat,47.8);
+    assert.match(app.$('homeSettingsTitle').textContent,/Home \(Active\)/);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+function f1588Options(options={}) {
+  return {report:'u-f1588-bc',...options,storage:{
+    ebird_custom_regions:JSON.stringify([{slug:'u-f1588-bc',label:'British Columbia',
+      stateCode:'CA-BC',lat:49.28,lng:-123.12}]),
+    ebird_temp_home_v1:JSON.stringify({lat:49.28,lng:-123.12,label:'Synthetic trip base'}),
+    ...options.storage
+  }};
+}
+
+test('F1588 actual region chooser confirms before clearing Temp or publishing any destination context', async () => {
+  for(const action of ['cancel','escape','back','backdrop','confirm']) {
+    const app=await boot(f1588Options());
+    try {
+      const A=app.window.__app;
+      A.showSection('sec-surgeBtn',{load:false});
+      app.$('surgeResults').textContent='Synthetic retained feed';
+      if(action==='cancel') A.openSetupSheet();
+      A.openRegionChooser();
+      const before=JSON.stringify({scope:A.activeScope(),home:A.getHome(),temp:A.tempHome(),
+        config:A.birdGenNotificationConfiguration(),feed:app.$('surgeResults').innerHTML});
+      let pending;
+      if(action==='confirm') {
+        const choice=app.$('regionChooser').querySelector('[data-region-choice="wa"]');
+        assert.ok(choice,'the actual chooser exposes the proposed destination');
+        app.click(choice);
+      } else pending=A.selectRegionChoice('wa');
+      await waitFor(()=>A.getReportSlug()==='wa' || app.$('appSheet')?.dataset.infoId==='temp-home-region-clear'
+        && !app.$('appSheet').hidden,'owned pre-transition confirmation or prohibited early publication');
+      assert.equal(A.getReportSlug(),'u-f1588-bc','consent is required before publishing the destination');
+      const sheet=app.$('appSheet'),cancel=sheet.querySelector('[data-temp-home-cancel]');
+      assert.equal(app.document.activeElement,cancel,'destructive confirmation defaults to Cancel');
+      if(action==='cancel') {
+        assert.equal(app.$('setupSheet').inert,true,'covered Setup must not remain an active background modal');
+        assert.equal(app.$('setupSheet').hasAttribute('aria-modal'),false);
+      }
+      assert.equal(JSON.stringify({scope:A.activeScope(),home:A.getHome(),temp:A.tempHome(),
+        config:A.birdGenNotificationConfiguration(),feed:app.$('surgeResults').innerHTML}),before,
+        'no intermediate region, feed, base or notification context may be published before consent');
+      assert.match(sheet.textContent,/Temp Home will be removed/);
+      assert.match(sheet.textContent,/permanent Home will not change/);
+      if(action==='confirm') {
+        const home=JSON.stringify(A.getHome());
+        app.click(sheet.querySelector('[data-temp-home-confirm]'));
+        await waitFor(()=>A.getReportSlug()==='wa' && !A.tempHome(),'confirmed acknowledged transition');
+        assert.equal(JSON.stringify(A.getHome()),home);
+        assert.match(app.$('homeSettingsTitle').textContent,/Home \(Active\)/);
+      } else {
+        if(action==='cancel') app.click(cancel);
+        if(action==='escape') app.document.dispatchEvent(new app.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        if(action==='back') A.navBack();
+        if(action==='backdrop') app.click(sheet.querySelector('[data-sheet-close]'));
+        assert.equal(await pending,false);
+        if(action==='cancel') {
+          assert.equal(app.$('setupSheet').inert,false);
+          assert.equal(app.$('setupSheet').getAttribute('aria-modal'),'true');
+        }
+        assert.equal(JSON.stringify({scope:A.activeScope(),home:A.getHome(),temp:A.tempHome(),
+          config:A.birdGenNotificationConfiguration(),feed:app.$('surgeResults').innerHTML}),before);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1588 passive and direct geographic clearing cannot bypass consent; unchanged and unknown scopes preserve Temp', async () => {
+  const app=await boot(f1588Options({boundaryFetch:unavailableFixtureBoundary}));
+  try {
+    const A=app.window.__app,temp=JSON.stringify(A.tempHome());
+    assert.equal(await A.clearTempHome('geographic-home'),false,'geographic clear requires private owned admission');
+    await A.selectRegionChoice('u-f1588-bc');
+    assert.equal(JSON.stringify(A.tempHome()),temp);
+    const changing=A.selectRegionChoice('wa');
+    await waitFor(()=>A.getReportSlug()==='wa' || app.$('appSheet') && !app.$('appSheet').hidden,
+      'unknown boundary transition or prohibited guessed confirmation');
+    assert.equal(A.getReportSlug(),'wa','unknown geometry may change scope but cannot authorize removal');
+    await changing;
+    assert.equal(JSON.stringify(A.tempHome()),temp);
+    await A.reconcileSavedBase();
+    assert.equal(JSON.stringify(A.tempHome()),temp);
+    assert.ok(!app.$('appSheet') || app.$('appSheet').hidden);
+  } finally {app.window.close();}
+  const known=await boot(f1588Options());
+  try {
+    const A=known.window.__app,temp=JSON.stringify(A.tempHome());
+    A.setActiveReport('wa');
+    assert.equal((await A.reconcileSavedBase()).choice,'home');
+    assert.equal(JSON.stringify(A.tempHome()),temp,'even a late proved Home decision cannot remove Temp passively');
+  } finally {known.window.close();}
+});
+
+test('F1588 stale confirmation retires for newer selection, base, profile, navigation and replacement dialogs', async () => {
+  for(const change of ['newer','base','home','profile','navigation','dialog']) {
+    const app=await boot(f1588Options());
+    try {
+      const A=app.window.__app,pending=A.selectRegionChoice('wa');
+      await waitFor(()=>app.$('appSheet')?.dataset.infoId==='temp-home-region-clear','pending confirmation');
+      const old=app.$('appSheet').querySelector('[data-temp-home-confirm]');
+      if(change==='newer') await A.selectRegionChoice('hi');
+      if(change==='base') await A.saveTempHome({lat:49.4,lng:-123.3,label:'Newer trip base'});
+      if(change==='home') app.window.localStorage.setItem(A.homeKey('lat'),'47.9');
+      if(change==='profile') A.bcSetProfile('2');
+      if(change==='navigation') A.showSection('sec-spLookupBtn',{load:false});
+      if(change==='dialog') A.showInfoSheet('settings-help',{});
+      const after=JSON.stringify({scope:A.activeScope(),home:A.getHome(),temp:A.tempHome()});
+      app.click(old);
+      assert.equal(await pending,false);
+      assert.equal(JSON.stringify({scope:A.activeScope(),home:A.getHome(),temp:A.tempHome()}),after);
+      if(change==='dialog') assert.equal(app.$('appSheet').dataset.infoId,'settings-help');
+      if(change==='profile') {
+        A.bcSetProfile('');
+        assert.equal(A.tempHome().label,'Synthetic trip base','stale original-owner confirmation cannot remove its saved Temp');
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1588 adjacent-region boundary distance and usable Temp controls do not use region-code equality', async () => {
+  const boundary={type:'FeatureCollection',features:[{type:'Feature',
+    properties:{PRUID:'59',PRENAME:'British Columbia'},geometry:{type:'Polygon',
+      coordinates:[[[-124,49],[-122,49],[-122,50],[-124,50],[-124,49]]]}}]};
+  for(const mode of ['adjacent','reuse','no-temp']) {
+    const app=await boot(f1588Options({report:mode==='reuse'?'hi':'wa',
+      storage:mode==='adjacent'?{'ebird_home_lat:shared-v1':'48.99','ebird_home_lng:shared-v1':'-123'}:
+        mode==='no-temp'?{ebird_temp_home_v1:'null'}:{},
+      fetch:url=>/geo\.statcan\.gc\.ca/.test(url)?boundary:[]}));
+    try {
+      const A=app.window.__app,temp=JSON.stringify(A.tempHome());
+      const pending=A.selectRegionChoice('region:CA-BC');
+      await waitFor(()=>A.activeScope().effectiveRegion==='CA-BC'
+        || app.$('appSheet') && !app.$('appSheet').hidden,'adjacent boundary decision');
+      if(mode==='adjacent') {
+        assert.equal(A.activeScope().parentRegion,'US-WA','a Home just outside BC still requires consent before its Temp is cleared');
+        assert.equal(app.$('appSheet').dataset.infoId,'temp-home-region-clear');
+        app.click(app.$('appSheet').querySelector('[data-temp-home-cancel]'));
+        assert.equal(await pending,null);
+        assert.equal(JSON.stringify(A.tempHome()),temp);
+      } else {
+        assert.equal(A.activeScope().effectiveRegion,'CA-BC');
+        await pending;
+        assert.equal(JSON.stringify(A.tempHome()),temp);
+        assert.ok(!app.$('appSheet') || app.$('appSheet').hidden,'reuse/no Temp cannot add a clearing prompt');
+      }
+    } finally {app.window.close();}
+  }
+});
+
+test('F1588 a delayed boundary cannot revive a superseded region selection', async () => {
+  let release;
+  const app=await boot(f1588Options({boundaryFetch:()=>new Promise(resolve=>{release=resolve;})}));
+  try {
+    const A=app.window.__app,pending=A.selectRegionChoice('wa'),temp=JSON.stringify(A.tempHome());
+    await waitFor(()=>release,'destination boundary request');
+    assert.equal(A.getReportSlug(),'u-f1588-bc');
+    await A.selectRegionChoice('u-f1588-bc');
+    release({ok:true,json:async()=>JSON.parse(fs.readFileSync(wwwFixture('region-boundaries-wa.json'),'utf8'))});
+    assert.equal(await pending,false);
+    assert.equal(A.getReportSlug(),'u-f1588-bc');
+    assert.equal(JSON.stringify(A.tempHome()),temp);
+    assert.ok(!app.$('appSheet') || app.$('appSheet').hidden);
+  } finally {app.window.close();}
+});
+
+test('F1588 county geography confirms and failed durable clearing never reports a successful switch', async () => {
+  for(const failure of [false,true]) {
+    const app=await boot(f1588Options());
+    const W=app.window,A=W.__app,proto=W.Storage.prototype,remove=proto.removeItem;
+    try {
+      const home=JSON.stringify(A.getHome()),temp=JSON.stringify(A.tempHome());
+      const pending=A.selectRegionChoice('county:wa:US-WA-033');
+      await waitFor(()=>app.$('appSheet')?.dataset.infoId==='temp-home-region-clear','county preflight');
+      assert.equal(A.activeScope().effectiveRegion,'CA-BC');
+      if(failure) proto.removeItem=function(key) {
+        if(String(key).includes(A.TEMP_HOME_KEY)) throw new Error('Synthetic remove failure');
+        return remove.call(this,key);
+      };
+      app.click(app.$('appSheet').querySelector('[data-temp-home-confirm]'));
+      const selected=await pending;
+      assert.equal(JSON.stringify(A.getHome()),home);
+      if(failure) {
+        assert.equal(selected,false);
+        assert.equal(A.activeScope().effectiveRegion,'CA-BC');
+        assert.equal(JSON.stringify(A.tempHome()),temp);
+        assert.match(app.$('appSheet').textContent,/could not be cleared and verified/);
+        assert.equal(app.$('appSheet').querySelector('[data-temp-home-confirm]').disabled,true);
+      } else {
+        assert.equal(A.activeScope().effectiveRegion,'US-WA-033');
+        assert.equal(A.tempHome(),null);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {proto.removeItem=remove;W.close();}
   }
 });
 
@@ -18435,6 +18721,53 @@ test('F1578 incremental Bird Gen source updates retain lower cards and already l
   } finally {app.window.close();}
 });
 
+test('F1585 lower loading trace separates source reconciliation photo admission and frame delivery without private payloads', async () => {
+  for(const enabled of [false,true]) {
+    const app=await boot({sample:false});
+    const A=app.window.__app,W=app.window;
+    let copied='';
+    Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+      writeText(value){copied=value;return Promise.resolve();}
+    }});
+    try {
+      A.showSection('sec-surgeBtn',{load:false});
+      if(enabled)app.$('dbgTimingsToggle').click();
+      const stamp=formatObsStamp(new Date(Date.now()-60000));
+      const rows=Array.from({length:112},(_,i)=>({code:'tracebird'+i,species:'Synthetic trace bird '+i,
+        latest:stamp,earliest:stamp,birders:Array.from({length:5},(_,n)=>({
+          name:'Private contributor sentinel '+n,rank:n+1})),
+        recent:[{locId:'LTRACE'+i,locName:'Public park sentinel',lat:47.76,lng:-122.16,
+          obsDt:stamp,subId:'STRACE'+i}]}));
+      for(const state of ['loading','partial','failed','ok']) {
+        A.renderSurge([],rows,[],[],[],{leaderboard:'ok',observations:state,
+          hotspots:state,suppressNotifications:true});
+        assert.equal(app.$('surgeFeed').children.length,112);
+      }
+      await new Promise(resolve=>W.requestAnimationFrame(resolve));
+      app.$('openDebugBtn').click();
+      app.$('dbgCopy').click();
+      const context=copied;
+      assert.match(context,/Bird Gen loading snapshot: /,'actual open feed diagnostics: '+context);
+      const snapshot=JSON.parse(context.split('Bird Gen loading snapshot: ')[1].split('\n')[0]);
+      assert.equal(snapshot.cards,112);
+      assert.equal(snapshot.admittedImages,112);
+      assert.equal(snapshot.loadedImages,0,'admission is not load/decode/paint proof');
+      assert.equal(snapshot.decode,'unobserved');
+      assert.equal(snapshot.physicalPaint,'unobserved');
+      assert.doesNotMatch(JSON.stringify(snapshot),/sentinel|TRACE|47\.76|122\.16/);
+      const raw=copied.split('PHASE TIMINGS JSON\n')[1];
+      if(!enabled) {assert.equal(raw,undefined);continue;}
+      const samples=JSON.parse(raw).samples;
+      for(const phase of ['feed.reconcile','feed.recent','feed.photo-admission','feed.next-frame']) {
+        assert.ok(samples.some(sample=>sample.phase===phase && sample.outcome==='ok'),phase);
+      }
+      assert.ok(samples.length<=64);
+      assert.doesNotMatch(JSON.stringify(samples),/sentinel|TRACE|47\.76|122\.16/);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {W.close();}
+  }
+});
+
 test('F1443 Cascade keeps local preference but uses the most recent outside report instead of the closest', async () => {
   const app = await boot({sample:false});
   try {
@@ -18554,6 +18887,284 @@ test('F1444 FOY prefers recent local public sightings, then newest outside, with
     const fallback = app.$('recentBirdGenRows').querySelector('[data-recent-view="full"] [data-alert-kind="foy"]');
     assert.equal(fallback.innerHTML,full,'full-view fallback must retain the selected recent destination');
   } finally {app.window.close();}
+});
+
+function cascadeJumpFixture(app) {
+  const A=app.window.__app,stamp=formatObsStamp(new Date(Date.now()-3600000));
+  const taxa=[{code:'rusbla',name:'Rusty Blackbird'},{code:'rewbla',name:'Red-winged Blackbird'}];
+  const groups={},index={};
+  taxa.forEach((bird,i)=>{
+    groups[bird.name]={latest:stamp.slice(0,10),birders:[
+      {name:'Synthetic contributor '+i,rank:i+1,date:stamp.slice(0,10),profileId:'F1589'+i}
+    ]};
+    index[bird.name.toLowerCase()]=bird.code;
+  });
+  function feed(point={lat:47.76,lng:-122.16}) {
+    A.renderSurge([],taxa.map(bird=>({code:bird.code,species:bird.name,latest:stamp,earliest:stamp,
+      birders:Array.from({length:5},(_,i)=>({name:'Synthetic contributor '+i,rank:i+1})),
+      recent:[{locId:'LF1589',locName:'Synthetic public marsh',lat:point.lat,lng:point.lng,
+        subnational1Code:A.activeScope().parentRegion,
+        obsDt:stamp,subId:'S1589',howMany:1}]})),[],[],[],
+      {leaderboard:'ok',observations:'ok',suppressNotifications:true});
+    A.updateRecentBirdGen();
+  }
+  function paint(value=groups) {A.renderLastNew(value,{},'US-WA',index);}
+  function button(view,part,code='rusbla') {
+    const root=app.$(view==='full'?'surgeFeed':'recentBirdGenRows');
+    const selector=part==='image'?'.surgetickthumb':part==='tag'?'.surge-leading-tag':'.surgekindtile';
+    return root.querySelector(`[data-cascade-code="${code}"]${selector}`);
+  }
+  const card=code=>app.$('lastNewResults').querySelector(`[data-last-new-code="${code}"]`);
+  return {A,taxa,groups,index,feed,paint,button,card};
+}
+
+test('F1589 Full and Recent tag image and trophy independently open the exact expanded Ticks card once', async () => {
+  const app=await boot({sample:false});
+  try {
+    const {A,feed,paint,button,card}=cascadeJumpFixture(app),W=app.window;
+    await seedSeen(app,[]);
+    paint();feed();
+    let focuses=0;
+    app.$('lastNewResults').addEventListener('focusin',()=>focuses++);
+    const boards=()=>app.state.fetches.filter(url=>/top100/.test(url)).length;
+    const before=boards();
+    for(const view of ['full','recent']) for(const part of ['tag','image','trophy'])
+      for(const activation of ['click','Enter',' ']) {
+        if(view==='full') A.showSection('sec-surgeBtn',{load:false});
+        else A.showMenu();
+        const target=button(view,part);
+        assert.ok(target,view+' '+part+' must remain an independent button');
+        assert.equal(target.tagName,'BUTTON');
+        assert.match(target.getAttribute('aria-label'),/Leaderboard Ticks.*Who added it/);
+        const previous=focuses;
+        if(activation==='click') target.click();
+        else target.dispatchEvent(new W.KeyboardEvent('keydown',{key:activation,bubbles:true,cancelable:true}));
+        assert.ok(card('rusbla')?.querySelector('details.tickwho').open,
+          'warm activation must reveal the real expanded species synchronously');
+        await waitFor(()=>app.document.activeElement===card('rusbla'),'matching card focus');
+        assert.equal(app.$('sec-lastNewBtn').hidden,false);
+        assert.ok(card('rusbla').querySelector('details.tickwho').open);
+        assert.equal(card('rewbla').querySelector('details.tickwho').open,false);
+        assert.equal(focuses,previous+1,'one activation must focus the destination exactly once');
+        assert.equal(app.$('sec-spLookupBtn').hidden,true,'focus must not invoke Stakeout');
+        app.$('navBack').click();
+        assert.equal(view==='full'?app.$('sec-surgeBtn').hidden:app.$('menuPanel').hidden,false);
+      }
+    assert.equal(boards(),before,'warm jumps must not reload the board');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1589 owned pending jump waits through partial repaints, supersedes birds and retires on navigation', async () => {
+  const app=await boot({sample:false});
+  try {
+    const {A,groups,feed,paint,button,card}=cascadeJumpFixture(app),W=app.window;
+    await seedSeen(app,[]);
+    feed();A.showSection('sec-surgeBtn',{load:false});
+    button('full','tag').click();
+    assert.match(app.$('lastNewJumpStatus').textContent,/Waiting/);
+    paint({'Red-winged Blackbird':groups['Red-winged Blackbird']});
+    assert.equal(card('rusbla'),null);
+    assert.equal(card('rewbla').querySelector('.tickwho').open,false);
+    paint();
+    assert.ok(card('rusbla').querySelector('.tickwho').open,'the pending target must survive partial results');
+    await waitFor(()=>app.document.activeElement===card('rusbla'),'delayed target');
+    paint();
+    assert.ok(card('rusbla').querySelector('.tickwho').open,'progressive replacement retains expansion');
+    button('full','image','rewbla').click();
+    await waitFor(()=>app.document.activeElement===card('rewbla'),'newer target');
+    assert.ok(card('rewbla').querySelector('.tickwho').open);
+    A.showSection('sec-surgeBtn',{load:false});
+    app.$('navBack').focus();
+    const focus=app.document.activeElement;
+    paint();
+    await new Promise(resolve=>W.requestAnimationFrame(resolve));
+    assert.equal(app.$('sec-surgeBtn').hidden,false);
+    assert.equal(app.document.activeElement,focus,'a retired jump must not focus late results');
+    assert.equal(app.$('lastNewJumpStatus').hidden,true);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1589 cold and cached source loads complete the actual pending destination without species enrichment', async () => {
+  for(const mode of ['cold','cached']) {
+    let release,hold=mode==='cold';
+    const date=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+    const rows=[{name:'Synthetic source birder',rank:1,species:100,checklists:200,
+      profileId:'F1589source',recent:'Rusty Blackbird ('+date+')'}];
+    const source=dualRankFixture('spp',rows,'US-WA',String(new Date().getFullYear()));
+    const app=await boot({sample:false,fetch(url) {
+      if(/top100/.test(url)) return hold?new Promise(resolve=>{release=()=>resolve(source);}):source;
+      if(/data\/obs\/US-WA\/recent\?/.test(url)) return [{comName:'Rusty Blackbird',speciesCode:'rusbla'}];
+      return [];
+    }});
+    let cachedLoad;
+    try {
+      const {A,taxa,feed,button,card}=cascadeJumpFixture(app);
+      await seedSeen(app,[],null,taxa);
+      if(mode==='cached') await A.loadLastNew();
+      const before=app.state.fetches.filter(url=>/top100/.test(url)).length;
+      feed();A.showSection('sec-surgeBtn',{load:false});
+      if(mode==='cached') cachedLoad=A.loadLastNew();
+      button('full','trophy').click();
+      if(mode==='cold') {
+        await waitFor(()=>release,'actual held leaderboard');
+        assert.equal(card('rusbla'),null);
+        assert.match(app.$('lastNewJumpStatus').textContent,/Waiting/);
+        hold=false;release();
+      }
+      if(cachedLoad) await cachedLoad;
+      await waitFor(()=>card('rusbla')?.querySelector('.tickwho').open
+        && app.document.activeElement===card('rusbla'),'actual loaded expanded card');
+      assert.match(card('rusbla').textContent,/Synthetic source birder/);
+      assert.equal(app.$('sec-spLookupBtn').hidden,true);
+      if(mode==='cached') assert.equal(app.state.fetches.filter(url=>/top100/.test(url)).length,before);
+      assert.equal(app.state.fetches.filter(url=>/data\/obs\/.*\/recent\/rusbla/.test(url)).length,0);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {if(release)release();app.window.close();}
+  }
+});
+
+test('F1589 filtered targets are temporarily revealed without rewriting display preferences or unrelated birds', async () => {
+  const app=await boot({sample:false});
+  try {
+    const {A,taxa,groups,feed,paint,button,card}=cascadeJumpFixture(app);
+    await seedSeen(app,['rusbla'],null,taxa);
+    groups['Rusty Blackbird'].latest=recentObsStamp(20).slice(0,10);
+    paint();
+    app.$('lastNewRecent').click();
+    await clickLastNewControl(app,app.$('lastNewSeen'));
+    assert.equal(card('rusbla'),null);
+    const key=A.bcReal('bc_lastnew_display_v1'),before=app.window.localStorage.getItem(key);
+    feed();A.showSection('sec-surgeBtn',{load:false});button('full','tag').click();
+    assert.ok(card('rusbla'),'a present filtered target must be temporarily revealed');
+    await waitFor(()=>app.document.activeElement===card('rusbla'),'temporarily revealed bird');
+    assert.ok(card('rusbla').querySelector('.tickwho').open);
+    assert.equal(app.$('lastNewRecent').getAttribute('aria-pressed'),'true');
+    assert.equal(app.$('lastNewSeen').getAttribute('aria-pressed'),'true');
+    assert.equal(app.window.localStorage.getItem(key),before,'navigation must not persist display changes');
+    A.lastNewPatch('Rusty Blackbird',groups['Rusty Blackbird'],{code:'rusbla'},'US-WA','rusbla');
+    assert.ok(card('rusbla').querySelector('.tickwho').open);
+    paint();
+    assert.ok(card('rusbla').querySelector('.tickwho').open);
+    assert.equal(app.window.localStorage.getItem(key),before);
+    app.$('lastNewRecent').click();
+    assert.equal(card('rusbla'),null,'an explicit display action ends the temporary override');
+  } finally {app.window.close();}
+});
+
+test('F1589 CA-BC source uses existing exact taxonomy identities without adding a regional naming request', async () => {
+  const date=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+  const source=dualRankFixture('spp',[{name:'Synthetic provincial contributor',rank:1,
+    species:100,checklists:200,recent:'Rusty Blackbird ('+date+')'}],
+    'CA-BC',String(new Date().getFullYear()));
+  const app=await boot({sample:false,boundaryFetch:unavailableFixtureBoundary,
+    storage:{ebird_home_lat:'49.27',ebird_home_lng:'-123.1'},fetch:url=>/top100/.test(url)?source:[]});
+  try {
+    const {A,taxa,feed,button,card}=cascadeJumpFixture(app);
+    await A.selectResolvedRegion({status:'ok',code:'CA-BC',label:'Synthetic province',lat:49.27,lng:-123.1});
+    await seedSeen(app,[],null,taxa);
+    await A.loadLastNew();
+    assert.ok(card('rusbla'),'a verified non-US source must retain its exact existing taxonomy identity');
+    feed({lat:49.27,lng:-123.1});
+    A.showSection('sec-surgeBtn',{load:false});
+    assert.ok(button('full','tag'),'the actual provincial Cascade must be qualified');
+    button('full','tag').click();
+    await waitFor(()=>app.document.activeElement===card('rusbla'),'provincial exact-code destination');
+    assert.ok(card('rusbla').querySelector('.tickwho').open);
+    assert.match(card('rusbla').textContent,/Synthetic provincial contributor/);
+    assert.equal(A.activeScope().parentRegion,'CA-BC');
+    assert.equal(app.state.fetches.filter(url=>/data\/obs\/CA-BC\/recent\?/.test(url)).length,0);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1589 exact identity and owner retirement never substitute a similarly named bird', async () => {
+  for(const change of ['missing-code','missing-target','region','period','profile','identity']) {
+    const app=await boot({sample:false});
+    try {
+      const {A,groups,feed,paint,button,card}=cascadeJumpFixture(app),W=app.window;
+      await seedSeen(app,[]);
+      feed();paint({'Red-winged Blackbird':groups['Red-winged Blackbird']});
+      A.showSection('sec-surgeBtn',{load:false});
+      const jump=button('full','tag');
+      if(change==='missing-code') jump.setAttribute('data-cascade-code','');
+      jump.click();
+      if(change==='missing-code') assert.match(app.$('lastNewJumpStatus').textContent,/could not be identified/);
+      else if(change==='missing-target') assert.match(app.$('lastNewJumpStatus').textContent,/not present/);
+      else {
+        if(change==='region') A.setActiveReport('ca');
+        if(change==='period') await A.setPersonalPeriod('all');
+        if(change==='profile') W.localStorage.setItem(A.BC_PROFILE_PTR,'F1589-other');
+        if(change==='identity') W.localStorage.setItem(A.IDENTITY_REV_KEY,String(A.identityRevision()+1));
+        paint();
+      }
+      await new Promise(resolve=>W.requestAnimationFrame(resolve));
+      assert.equal(app.$('lastNewResults').querySelector('[data-cascade-destination]'),null);
+      assert.equal(card('rewbla').querySelector('.tickwho').open,false);
+      if(card('rusbla')) assert.equal(card('rusbla').querySelector('.tickwho').open,false);
+      assert.equal(app.$('sec-spLookupBtn').hidden,true);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1589 Back retains Full and Recent reading positions, category selection and independent bird/place links', async () => {
+  const app=await boot({sample:false});
+  try {
+    const {A,feed,paint,button,card}=cascadeJumpFixture(app),W=app.window;
+    await seedSeen(app,[]);paint();feed();
+    let scroll=0;
+    Object.defineProperty(W,'scrollY',{configurable:true,get:()=>scroll});
+    W.scrollTo=(_x,y)=>{scroll=y;};
+    const frames=()=>new Promise(resolve=>W.requestAnimationFrame(()=>W.requestAnimationFrame(resolve)));
+    for(const view of ['full','recent']) {
+      if(view==='full') A.showSection('sec-surgeBtn',{load:false});else A.showMenu();
+      await frames();
+      let chip;
+      if(view==='full') {
+        chip=app.$('surgeResults').querySelector('[data-count-kind="cascade"]');
+        chip.click();
+        assert.equal(chip.getAttribute('aria-pressed'),'true');
+        assert.equal(app.$('sec-lastNewBtn').hidden,true,'category chip must filter, not deep-link');
+      }
+      scroll=view==='full'?1170:640;
+      const reading=scroll;
+      button(view,'image').click();
+      await waitFor(()=>app.document.activeElement===card('rusbla'),'Back test destination');
+      app.$('navBack').click();await frames();
+      assert.equal(scroll,reading,'Back must restore the exact originating reading position');
+      if(chip) assert.equal(chip.getAttribute('aria-pressed'),'true');
+      const root=app.$(view==='full'?'surgeFeed':'recentBirdGenRows');
+      root.querySelector('.splink[data-sp="rusbla"]').click();
+      assert.equal(app.$('sec-spLookupBtn').hidden,false,'bird-name action remains Stakeout');
+      assert.equal(app.$('sec-lastNewBtn').hidden,true);
+    }
+    A.showSection('sec-surgeBtn',{load:false});
+    app.$('surgeFeed').querySelector('.hslink').click();
+    assert.equal(app.$('sec-stakeHsBtn').hidden,false,'place action remains independent Stakeout');
+    assert.equal(app.$('sec-lastNewBtn').hidden,true);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1589 unresolved source identity and unavailable cold loading report honestly without manufacturing a card', async () => {
+  for(const unavailable of [false,true]) {
+    const app=await boot({sample:false,...(unavailable?{key:null}:{})});
+    try {
+      const {A,groups,feed,button}=cascadeJumpFixture(app);
+      await seedSeen(app,[]);
+      feed();
+      if(!unavailable) A.renderLastNew({'Rusty Blackbird':groups['Rusty Blackbird']},{},'US-WA',{});
+      A.showSection('sec-surgeBtn',{load:false});
+      const requests=app.state.fetches.length;
+      button('full','tag').click();
+      assert.match(app.$('lastNewJumpStatus').textContent,unavailable?/unavailable/:/could not be identified/);
+      assert.equal(app.$('lastNewResults').querySelector('[data-cascade-destination]'),null);
+      assert.equal(app.state.fetches.length,requests);
+      assert.equal(app.$('sec-spLookupBtn').hidden,true);
+    } finally {app.window.close();}
+  }
 });
 
 test('F1442 F1526 F1539 bird icon shows unchanged leaderboard count then checkmark in full, Recent and fallback views', async () => {
@@ -29290,8 +29901,8 @@ test('F912/F1441/F1467 Celebrity uses the dancing icon and neutral recently word
 });
 
 for (const location of [
-  {label:'local public hotspot',locName:'Example Public Park',locId:'LMEGA1570',lat:47.76,lng:-122.16},
-  {label:'outside public hotspot',locName:'Distant Public Marsh',locId:'LFAR1570',lat:48.31,lng:-122.84,outside:true},
+  {label:'local public hotspot',locName:'Example Public Park',locId:'LMEGA1570',lat:47.76,lng:-122.16,locationPrivate:false},
+  {label:'outside public hotspot',locName:'Distant Public Marsh',locId:'LFAR1570',lat:48.31,lng:-122.84,outside:true,locationPrivate:false},
   {label:'private site without hotspot identity',locName:'Private site',locId:'',lat:47.76,lng:-122.16,locationPrivate:true},
   {label:'unavailable location',locName:'',locId:'',lat:47.76,lng:-122.16}
 ]) {
@@ -29310,7 +29921,8 @@ for (const location of [
       const full=app.$('surgeFeed').querySelector('[data-alert-kind="mega"]');
       assert.ok(full,'qualified Mega must remain in the feed');
       const expected='Mega rarity Whooper Swan'
-        +(location.locName?' recently seen at '+location.locName:'');
+        +(location.locName?' recently seen at '+location.locName:'')
+        +(location.locationPrivate ? ' Open Maps':'');
       function verify(row) {
         const title=row.querySelector('.surgealerttitle'), bird=title.querySelector('.splink');
         assert.equal(title.textContent,expected);
@@ -29354,6 +29966,78 @@ for (const location of [
     } finally {app.window.close();}
   });
 }
+
+test('F1584 private Mega keeps source-coordinate Maps separate and never invents hotspot or privacy identity', async () => {
+  for(const item of [
+    {locationPrivate:true,lat:47.76,lng:-122.16,maps:true},
+    {locationPrivate:true,lat:null,lng:-122.16},
+    {locationPrivate:true,lat:91,lng:-122.16},
+    {locationPrivate:true,lat:'',lng:-122.16},
+    {locationPrivate:true,lat:true,lng:-122.16},
+    {locationPrivate:true,lat:[47.76],lng:-122.16},
+    {locationPrivate:true,lat:'47.76',lng:'-122.16',maps:true},
+    {locationPrivate:true,lat:47.76,lng:-122.16,coordinatesWithheld:true},
+    {locationPrivate:false,location_private:true,lat:47.76,lng:-122.16,maps:true,private:true},
+    {locationPrivate:false,lat:47.76,lng:-122.16,public:true},
+    {locationPrivate:null,lat:47.76,lng:-122.16}
+  ]) {
+    const source={...item,speciesCode:'whoswa',comName:'Whooper Swan',locId:'LPRIVACY1584',
+      locName:'Synthetic location',subId:'SPRIVACY1584',howMany:1,subnational1Code:'US-WA',
+      obsDt:formatObsStamp(new Date(Date.now()-60000))};
+    const app=await boot({sample:false,boundaryFetch:unavailableFixtureBoundary,storage:{ebird_mega_snapshot_v1:JSON.stringify({
+      at:Date.now(),region:'US-WA',sid:'SN10489',membershipVersion:2,
+      rows:Array.from({length:4},(_,i)=>({...source,subId:source.subId+i}))
+    })}});
+    try {
+      const A=app.window.__app;
+      const launched=[];
+      await seedSeen(app,[],null,[source]);
+      assert.equal(await A.saveMegaSnapshot(Array.from({length:4},(_,i)=>({
+        ...source,subId:source.subId+i})),true),true);
+      A.showSection('sec-surgeBtn',{load:false});
+      A.renderSurge([],[],[],[],[],{mega:'ok',suppressNotifications:true});
+      const feed=app.$('surgeFeed');
+      assert.ok(feed,JSON.stringify(item)+' '+app.$('sec-surgeBtn').textContent.slice(-1200));
+      const full=feed.querySelector('[data-alert-kind="mega"]');
+      const definition=A.recentBirdGenViews.mega;
+      A.updateRecentBirdGen();
+      delete A.recentBirdGenViews.mega;
+      A.updateRecentBirdGen();
+      const recentHost=app.$('recentBirdGenRows');
+      assert.ok(recentHost,'Recent feed should exist '+JSON.stringify(item)+' '+app.state.errors);
+      const fallback=recentHost.querySelector('[data-recent-kind="mega"]');
+      A.recentBirdGenViews.mega=definition;
+      app.window.Capacitor={Plugins:{AppLauncher:{openUrl({url}) {
+        launched.push(url);return Promise.resolve({completed:true});
+      }}}};
+      for(const row of [full,fallback]) {
+        assert.ok(row);
+        const title=row.querySelector('.surgealerttitle');
+        assert.ok(title,JSON.stringify(item)+' '+row.outerHTML.slice(0,2000));
+        const map=title.querySelector('.maplink');
+        assert.equal(!!title.querySelector('em.surge-private-place'),item.locationPrivate===true || !!item.private);
+        assert.equal(!!title.querySelector('.hslink'),!!item.public);
+        assert.equal(!!map,!!item.maps,'only valid same-source coordinates authorize private Maps');
+        assert.equal(title.querySelector('.splink').dataset.sp,'whoswa');
+        if(map) {
+          assert.equal(map.dataset.q,'47.76,-122.16');
+          assert.equal(map.href,A.mapPointUrl('47.76,-122.16'));
+          for(const keyboard of [false,true]) {
+            A.showSection('sec-surgeBtn',{load:false});
+            const count=launched.length;
+            if(keyboard)map.dispatchEvent(new app.window.KeyboardEvent('keydown',{
+              key:'Enter',bubbles:true,cancelable:true}));
+            else app.click(map);
+            await waitFor(()=>launched.length>count,'actual Maps routing');
+            assert.equal(launched.at(-1),A.googleMapsAppPointUrl('47.76,-122.16'));
+            assert.equal(app.$('sec-surgeBtn').hidden,false,'Maps cannot activate parent Stakeout navigation');
+          }
+        }
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
 
 test('F1441/F1513 another site cannot replace the hotspot that earned Celebrity', async () => {
   const app = await boot({sample:false});
@@ -36769,7 +37453,7 @@ test('a rate-limited foreground call is retried, not fatal', async () => {
 });
 
 // Drive the real retry scheduler without sleeping through its cooldowns.
-async function withForegroundTestClock(t, app, run) {
+async function withForegroundTestClock(t, app, run, stepMs = 1000) {
   const realNow = app.window.Date.now;
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   app.window.Date.now = () => Date.now();
@@ -36778,8 +37462,8 @@ async function withForegroundTestClock(t, app, run) {
     result = value; done = true;
   }, error => { failure = error; done = true; });
   try {
-    for (let seconds = 0; seconds < 180 && !done; seconds++) {
-      t.mock.timers.tick(1000);
+    for (let elapsed = 0; elapsed < 180000 && !done; elapsed += stepMs) {
+      t.mock.timers.tick(stepMs);
       await new Promise(setImmediate);
     }
     assert.ok(done, 'foreground work must settle within the controlled retry budget');
@@ -38514,7 +39198,8 @@ test('F780 F1515 F1533 Clear draft preserves shared and archived Home and permit
   assert.equal(app.window.localStorage.getItem('ebird_home_place:hi'), 'Other Home');
   for (const field of ['homePlace', 'homeLat', 'homeLng']) assert.equal(app.$(field).value, '');
   assert.match(app.$('geocodeStatus').textContent, /Unsaved address cleared.*Saved Home is unchanged/);
-  assert.equal(app.document.activeElement, app.$('homePlace'));
+  assert.equal(app.document.activeElement, app.$('setHome'));
+  app.$('setHome').click();
   app.$('homePlace').value = '42.31, -84.02';
   app.click(app.$('geocodeBtn'));
   await waitFor(() => !app.$('homeOutsideSave').hidden, 'distant coordinate review');
@@ -42392,8 +43077,84 @@ test('F534 every report heading keeps its reload action on the same row', () => 
   assert.match(HTML, /\.refreshbtn\s*\{[^}]*flex:\s*0 0 auto;/s);
 });
 
+test('F1587 actual navigation isolates endpoint 500 while retaining provider-wide protection', async t => {
+  for (const kind of ['healthy','endpoint-500','provider-500','retry-after-500','overload-503','limit-429']) {
+    const attempts = [];
+    const app = await boot({sample:false,fetch(url) {
+      if (!/probe\//.test(url)) return [];
+      attempts.push({url,at:Date.now()});
+      if (/healthy/.test(url)) return [];
+      return {__status:kind==='overload-503' ? 503 : kind==='limit-429' ? 429 : 500,
+        __headers:kind==='retry-after-500' ? {'Retry-After':'30'} : {}};
+    }});
+    const A=app.window.__app;
+    try {
+      await withForegroundTestClock(t,app,async () => {
+        A.fgSchedReset(Date.now());
+        const failures=[];
+        if(kind!=='healthy') {
+          failures.push(A.ebird('probe/nearest/failing',false,false,false,A.navWork('failed endpoint'))
+            .then(()=>null,error=>error));
+          if(kind==='provider-500') failures.push(
+            A.ebird('probe/observations/failing',false,false,false,A.navWork('another endpoint'))
+              .then(()=>null,error=>error));
+          await waitFor(()=>attempts.length >= (kind==='provider-500' ? 2 : 1),'initial controlled failures');
+          await new Promise(setImmediate);
+        }
+        const state=A.fgState();
+        A.showSection('settingsPanel');
+        const started=Date.now();
+        await A.ebird('probe/healthy/'+kind,false,false,false,A.navWork('interactive after navigation'));
+        const elapsed=Date.now()-started;
+        const errors=await Promise.all(failures);
+        console.log('F1587 actual scheduler',JSON.stringify({kind,interactiveMs:elapsed,
+          gap:state.gap,requests:attempts.length,retries:attempts.filter(row=>/failing/.test(row.url)).length
+            -(kind==='healthy'?0:kind==='provider-500'?2:1)}));
+        if(kind==='healthy' || kind==='endpoint-500') {
+          assert.equal(state.gap,A.FG_MIN_GAP_MS,'an isolated endpoint error cannot multiply the shared gap');
+          assert.ok(elapsed<3000,'unrelated navigation cannot inherit an isolated 500 cooldown');
+        } else {
+          assert.ok(state.gap>=1000,'observed provider overload must still slow the whole lane');
+          assert.ok(elapsed>=19000,'navigation must not erase provider-wide cooldown');
+        }
+        assert.ok(errors.every(error=>error && error.queueCancelled),'retired retries cannot publish');
+        assert.equal(attempts.filter(row=>/failing/.test(row.url)).length,failures.length,
+          'retired local and global retries cannot start another provider request');
+        assert.equal(A.FG_WINDOW_MAX,22);
+        assert.equal(A.FG_REFILL_PER_S,.37);
+        assert.deepEqual(app.state.errors,[]);
+      },50);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1587 repeated endpoint 500 retains bounded backoff and unchanged successful request budgets', async t => {
+  const attempts=[];
+  const app=await boot({sample:false,fetch(url) {
+    if(!/probe\/nearest/.test(url)) return [];
+    attempts.push(Date.now());
+    return {__status:500};
+  }});
+  const A=app.window.__app;
+  try {
+    await withForegroundTestClock(t,app,async () => {
+      A.fgSchedReset(Date.now());
+      await assert.rejects(A.ebird('probe/nearest/repeated'),/HTTP 500/);
+      assert.equal(attempts.length,5,'four retries remain the complete request budget');
+      for(let i=1;i<attempts.length;i++) assert.ok(
+        attempts[i]-attempts[i-1]>=Math.pow(2,i-1)*1000,
+        'every retry must retain its bounded request-local exponential wait');
+      assert.equal(A.fgState().gap,A.FG_MIN_GAP_MS,
+        'repeated failure of one endpoint alone is not independent provider-wide evidence');
+      assert.equal(A.fgWindowState().length,5,'every failed attempt still spends the shared rate budget');
+      console.log('F1587 repeated endpoint',JSON.stringify({attempts:attempts.length,
+        elapsedMs:attempts.at(-1)-attempts[0],gap:A.fgState().gap}));
+    },50);
+  } finally {app.window.close();}
+});
+
 test('F737 clean recovery keeps ceilings and distinguishes true 429 from server retry', async () => {
-  for (const status of [429, 500]) {
+  for (const status of [429, 503]) {
     const app = await boot({ sample: false, fetch: (url) => /probe\/retry-kind/.test(url)
       ? { __status: status, __headers: { 'Retry-After': '0.05' } } : [] });
     const A = app.window.__app;
@@ -42405,7 +43166,7 @@ test('F737 clean recovery keeps ceilings and distinguishes true 429 from server 
     A.fgProgressSync();
     const label = app.$('loadBarText').textContent;
     assert.match(label, status === 429 ? /eBird asked us to wait/ : /server error/);
-    if (status === 500) assert.doesNotMatch(label, /rate.limit|asked us to wait/i);
+    if (status === 503) assert.doesNotMatch(label, /rate.limit|asked us to wait/i);
     const hold = A.fgState().nextAt;
     assert.ok(hold - Date.now() > 19000, 'classification must not shorten the existing cooldown');
     assert.equal(A.fgState().tokens, 0);

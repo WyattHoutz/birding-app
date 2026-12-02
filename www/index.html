@@ -1359,6 +1359,8 @@
     .home-review { border: 2px solid var(--muted); border-radius: 12px; padding: 12px; margin: 12px 0; font-size: calc(14px * var(--s)); }
     #homeSettingsBubble > details > summary { min-height: 44px; padding: 6px 0; }
     .home-review button { min-height: 44px; min-width: 44px; }
+    .saved-base-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .saved-base-confirm-actions > button { flex: 1 1 200px; min-height: 44px; min-width: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
     .home-review[data-notice-kind="passive"] { border: 0; border-radius: 0; padding: 0;
       margin: 6px 0; font-size: calc(12px * var(--s)); line-height: 1.35; color: var(--muted); }
     #homeCandidateMap .mapcanvas, .saved-location-map .mapcanvas,
@@ -2696,6 +2698,17 @@
     .recent-birdgen-list > li:not(.recent-birdgen-full) .surgetickcount {
       font-size: calc(11px * var(--s)); }
     .surge-leading-tag { margin-right: 5px; vertical-align: 1px; }
+    button[data-cascade-jump] { padding: 0; min-width: 44px; min-height: 44px;
+      box-shadow: none; cursor: pointer; }
+    button.thumb[data-cascade-jump] { border: 0; }
+    [data-cascade-jump]:focus-visible, [data-cascade-destination]:focus-visible {
+      outline: 3px solid var(--safe-blue); outline-offset: 2px; }
+    .recent-birdgen-list [data-recent-kind="cascade"] .surgekindwrap {
+      width: max(44px, calc(42px * var(--s))); min-width: 0; flex-basis: auto; }
+    .recent-birdgen-list [data-recent-kind="cascade"] .surgekindtile {
+      width: 100%; height: max(44px, calc(42px * var(--s))); }
+    html[data-display="high-visibility"] .recent-birdgen-list > li[data-recent-kind="cascade"] > .name > .surgekindwrap {
+      grid-column: 1; grid-row: 2; justify-self: center; }
     .surge-essential { display: block; font-weight: 600; }
     .surge-twitch-reports { display: block; }
     .surgeage { width: calc(72px * var(--s)); color: var(--ink); text-align: center;
@@ -6045,7 +6058,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.19.0';
+      var APP_VERSION = '2.20.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -10129,6 +10142,7 @@
       var _fgStarts = [];
       var _fgActive = 0, _fgNextAt = 0, _fgWaiters = [], _fgBgWaiters = [];
       var _fgGap = FG_MIN_GAP_MS, _fgTokens = FG_BUCKET, _fgTokenAt = Date.now();
+      var _fgServerErrors = Object.create(null);
       var _progressHolds = {}, _progressHoldId = 0;
       var _navGeneration = 0, _workCancelGeneration = 0;
       var _fgActiveJob = null, _fgActiveAbort = null;
@@ -11002,6 +11016,19 @@
         if (isFinite(s) && s > 0) return Math.min(30000, s * 1000);
         return Math.min(FG_COOLDOWN_MS, Math.pow(2, attempt) * 1000);
       }
+      function fgEndpoint(path) { return String(path).split('/').slice(0, 2).join('/'); }
+      function fgRetryGlobal(r, path) {
+        if (r.status !== 500) return true;
+        var now = Date.now(), endpoint = fgEndpoint(path), header = null;
+        try { header = r.headers && r.headers.get('Retry-After'); } catch (e) {}
+        Object.keys(_fgServerErrors).forEach(function (key) {
+          if (now - _fgServerErrors[key] > FG_COOLDOWN_MS) delete _fgServerErrors[key];
+        });
+        _fgServerErrors[endpoint] = now;
+        // One broken endpoint is not a rate-limit refusal. Independent failing
+        // endpoint families, or an explicit server hold, still protect the provider.
+        return parseFloat(header) > 0 || Object.keys(_fgServerErrors).length > 1;
+      }
       function fgAttempt(path, attempt, bg, stat, work) {
         if (stat) stat.attempt = attempt;
         return fgSlot(bg, work).then(function (job) {
@@ -11061,21 +11088,14 @@
               var back = retryAfterMs(r, attempt);
               dbg('warn', 'eBird ' + r.status + ' — retry ' + (attempt + 1) + '/' + FG_MAX_RETRY
                 + ' in ' + Math.round(back / 100) / 10 + 's · ' + path);
-              // A refusal is evidence about the LANE, not about this one call.
-              // Slow every call down (multiplicative), empty the bucket so the
-              // next one has to wait for a drip, and hold the whole queue for a
-              // real cooldown. That device log is what this is answering: with
-              // per-request backoff only, each success immediately released the
-              // next call into a limiter that had just refused, and one 429
-              // turned into ~25 over 100 s.
-              _fgOk = 0;
-              _fgGap = Math.min(FG_GAP_MAX, Math.max(_fgGap * 2, 1000));
-              _fgTokens = 0; _fgTokenAt = Date.now();
-              _fgNextAt = Math.max(_fgNextAt, Date.now() + Math.max(back, FG_COOLDOWN_MS));
-              _etaRetryHold = { at: Date.now(), until: Date.now() + Math.max(back, FG_COOLDOWN_MS) };
-              // eBird really did refuse. This is the ONLY thing entitled to
-              // tell the user they are being rate-limited.
-              _fgHoldWhy = r.status === 429 ? 'limit' : 'retry';
+              if (fgRetryGlobal(r, path)) {
+                _fgOk = 0;
+                _fgGap = Math.min(FG_GAP_MAX, Math.max(_fgGap * 2, 1000));
+                _fgTokens = 0; _fgTokenAt = Date.now();
+                _fgNextAt = Math.max(_fgNextAt, Date.now() + Math.max(back, FG_COOLDOWN_MS));
+                _etaRetryHold = { at: Date.now(), until: Date.now() + Math.max(back, FG_COOLDOWN_MS) };
+                _fgHoldWhy = r.status === 429 ? 'limit' : 'retry';
+              }
               if (r.status === 429) noteEbirdLimit();
               return rlSleep(back).then(function () {
                 if (fgDead()) return new Promise(function () {});
@@ -11087,6 +11107,7 @@
               ? 'eBird is rate-limiting this key (HTTP 429). Give it a minute and try again.'
               : 'eBird returned HTTP ' + r.status + '.');
           }
+          delete _fgServerErrors[fgEndpoint(path)];
           return r.json();
         });
       }
@@ -12801,9 +12822,15 @@
         return !!(snapshot && snapshot.membershipVersion === 2);
       }
       var MEGA_HOTSPOT_MATCH_MI = 0.1;
+      function megaLocationPrivate(r) {
+        return r.locationPrivate === true || r.location_private === true || r.isPrivate === true
+          ? true : r.locationPrivate === false || r.location_private === false || r.isPrivate === false
+            ? false : null;
+      }
       function megaCachedHotspotId(r, region) {
         if (!r) return '';
-        if (r.locId || r.locationPrivate) return r.locId || '';
+        if (megaLocationPrivate(r) === true) return '';
+        if (r.locId) return r.locId;
         if (!isFinite(+r.lat) || !isFinite(+r.lng)) return '';
         var coords = hotspotCoordSet(region), best = null;
         Object.keys(coords || {}).forEach(function (locId) {
@@ -12841,7 +12868,8 @@
                 locId: megaCachedHotspotId(r, region),
                 subId: r.subId || '', lat: r.lat, lng: r.lng,
                 userDisplayName: r.userDisplayName || '',
-                locationPrivate: r.locationPrivate,
+                locationPrivate: megaLocationPrivate(r),
+                coordinatesWithheld: r.coordinatesWithheld === true || r.obsSensitive === true || r.sensitive === true,
               });
             }),
           };
@@ -13079,12 +13107,17 @@
             });
             var r = newest;
             var na = null;
-            if (r && r.lat != null && r.lng != null) {
+            if (r && [r.lat,r.lng].every(function(value) {
+              return (typeof value === 'number' || typeof value === 'string')
+                && String(value).trim() !== '' && Number.isFinite(Number(value));
+            }) && Math.abs(Number(r.lat)) <= 90 && Math.abs(Number(r.lng)) <= 180) {
               na = BL.nearestAnchor(anchors, r.lat, r.lng);
             }
             var m = {
               code: c, name: r.comName, obsDt: r.obsDt, locName: r.locName,
               locId: r.locId, subId: r.subId, lat: r.lat, lng: r.lng,
+              locationPrivate: megaLocationPrivate(r),
+              coordinatesWithheld: r.coordinatesWithheld === true || r.obsSensitive === true || r.sensitive === true,
               reports: currentEvidence.length, count: r.howMany, mi: na ? na.dist : null,
               anchor: na ? na.name : null,
               spotReports: spot ? spot.n : 0,
@@ -21021,7 +21054,7 @@
       var _scopeGeneration = 0;
       var _headerStandingPending = '';
       var _headerStandingUnavailable = '';
-      function countyViewKey() { return COUNTY_VIEW_KEY + ':' + getReportSlug(); }
+      function countyViewKey(slug) { return COUNTY_VIEW_KEY + ':' + (slug == null ? getReportSlug() : slug); }
       function getCountyView() {
         var want = '';
         try { want = localStorage.getItem(countyViewKey()) || ''; } catch (e) { return ''; }
@@ -21082,6 +21115,7 @@
           && scope.cacheIdentity === activeScope().cacheIdentity;
       }
       function beginScopeTransition() {
+        retireLastNewJump();
         _scopeGeneration++;
         ++_recentChecklistGeneration;
         ++_recentChecklistFilterGeneration;
@@ -23087,6 +23121,7 @@
         var base = activeSavedBase();
         return JSON.stringify([savedBaseKind(), base && base.lat, base && base.lng]);
       }
+      function savedLocationsIdentity() { return JSON.stringify([getHome(), tempHome()]); }
       function savedBaseAnchors() { return BL.anchorsFor(null, { home: activeSavedBase() }); }
       function savedBaseChanged() {
         refreshSavedBaseShortcuts();
@@ -23104,10 +23139,13 @@
         updateBirdGenNotifications(false);
       }
       async function saveTempHome(point, accept) {
+        if (!getHome()) return false;
         var candidate = homeLocationCandidate(point);
         var owner = gbifOwner(), scope = activeScope(), generation = ++_tempHomeGeneration;
+        var permanent = JSON.stringify(getHome());
         function owned() {
-          return owner === gbifOwner() && generation === _tempHomeGeneration && scopeCurrent(scope);
+          return !!getHome() && permanent === JSON.stringify(getHome())
+            && owner === gbifOwner() && generation === _tempHomeGeneration && scopeCurrent(scope);
         }
         function current() { return owned() && (!accept || accept()); }
         function result(saved, outcome) {
@@ -23131,8 +23169,11 @@
         _tempHomeQueue = saving;
         return saving;
       }
-      function clearTempHome(reason) {
+      var _savedBaseGeographicClear = null;
+      function clearTempHome(reason, admission) {
         reason = reason === 'geographic-home' ? reason : 'explicit-restore';
+        if (reason === 'geographic-home' && (!admission
+            || admission !== _savedBaseGeographicClear || !admission.current(false))) return Promise.resolve(false);
         function result(cleared) {
           dbg('info', 'Temp Home reset: reason ' + reason + '; outcome '
             + (cleared ? 'verified-absent' : 'absence-unverified'));
@@ -23144,7 +23185,8 @@
         catch (e) { return Promise.resolve(result(false)); }
         return readTempHome(observed, null, false).then(function () {
           if (observed.raw != null || owner !== gbifOwner()
-              || generation !== _tempHomeGeneration || !scopeCurrent(scope)) return result(false);
+              || generation !== _tempHomeGeneration || !scopeCurrent(scope)
+              || reason === 'geographic-home' && !admission.current(true)) return result(false);
           savedBaseChanged();
           return result(true);
         }).catch(function () { return result(false); });
@@ -23164,34 +23206,117 @@
               || scope.parentRegion !== current.parentRegion || scope.effectiveRegion !== current.effectiveRegion
               || identity !== JSON.stringify([getHome(), tempHome()]) || radius !== chaseMaxMi()) return null;
           var decision = BL.savedBaseDecision(getHome(), tempHome(), boundary, radius);
-          if (restoreHome !== false && decision.choice === 'home' && tempHome()) {
-            return clearTempHome('geographic-home').then(function (cleared) {
-              if (!cleared) return null;
-              loadSettings();
-              return decision;
-            });
-          }
           if (notice) {
             var missing = decision.home === 'missing-home' && decision.temp === 'missing-home';
             var passive = !missing && decision.choice === 'unknown';
             notice.dataset.noticeKind = passive ? 'passive' : 'action';
-            notice.hidden = decision.choice === 'home' || decision.choice === 'temp'
+            notice.hidden = decision.choice === 'home' && !tempHome() || decision.choice === 'temp'
               || !missing && !boundary && ['aba', 'lower48'].indexOf(scope.effectiveRegion) >= 0;
             notice.querySelector('span').textContent = missing
               ? (!localStorage.getItem('ebird_home_migrated_v1') && legacyHomeChoices().length > 1
                 ? 'Choose your shared Home from the saved legacy locations. Saved locations are unchanged.'
-                : 'Home is not set. Review Home to save a permanent location, or explicitly save a Temp Home for this region.')
+                : 'Home is not set. Review Home to save a permanent location before setting Temp Home.')
               : decision.choice === 'unknown'
                 ? (tempHome() ? 'Temp Home (Active): ' + tempHome().label
                   : 'Home (Active): ' + (localStorage.getItem(homeKey('place')) || 'saved location'))
                   + '. Boundary distance unknown; saved locations unchanged.'
-                : 'Neither saved base reaches this region within ' + radius + ' mi. Set a Temp Home; the old point stays saved until you confirm a replacement.';
+                : decision.choice === 'home' && tempHome()
+                  ? 'Temp Home remains active. Home can reach this region; review Temp Home to clear it and use Home.'
+                  : 'Neither saved base reaches this region within ' + radius + ' mi. Set a Temp Home; the old point stays saved until you confirm a replacement.';
             var review = notice.querySelector('button');
             review.hidden = passive;
             review.dataset.savedBaseEditor = missing ? 'home' : 'temp';
             review.textContent = missing ? 'Review Home' : 'Review Temp Home';
           }
           return decision;
+        });
+      }
+
+      var _savedBaseTransitionGeneration = 0;
+      function confirmSavedBaseTransition(region, current) {
+        return new Promise(function (resolve) {
+          var confirmed = false;
+          var covered = ['regionChooser', 'setupSheet'].map(function (id) { return $(id); })
+            .filter(function (node) { return node && !node.hidden; })
+            .map(function (node) { return {node:node, inert:!!node.inert,
+              ariaHidden:node.getAttribute('aria-hidden'), ariaModal:node.getAttribute('aria-modal')}; });
+          showInfoSheet('temp-home-region-clear', {region:region}, function () {
+            covered.forEach(function (item) {
+              item.node.inert = item.inert;
+              [['aria-hidden',item.ariaHidden],['aria-modal',item.ariaModal]].forEach(function (attribute) {
+                if (attribute[1] == null) item.node.removeAttribute(attribute[0]);
+                else item.node.setAttribute(attribute[0],attribute[1]);
+              });
+            });
+            resolve(confirmed && current(false));
+          });
+          covered.forEach(function (item) {
+            item.node.inert = true; item.node.setAttribute('aria-hidden','true');
+            item.node.removeAttribute('aria-modal');
+          });
+          var sheet = sheetEl(), cancel = sheet.querySelector('[data-temp-home-cancel]');
+          cancel.addEventListener('click', function () { if (cancel.isConnected) hideSheet(); });
+          var forward = sheet.querySelector('[data-temp-home-confirm]');
+          forward.addEventListener('click', function () {
+            if (!forward.isConnected) return;
+            confirmed = current(false);
+            hideSheet();
+          });
+          cancel.focus({preventScroll:true});
+        });
+      }
+      function changeRegionSelection(slug, county, accept) {
+        var generation = ++_savedBaseTransitionGeneration, existing = $('appSheet');
+        if (existing && !existing.hidden) {
+          if (existing.dataset.infoId !== 'temp-home-region-clear') return false;
+          hideSheet();
+        }
+        slug = String(slug || '').trim().toLowerCase();
+        var report = allReportsList().find(function (row) { return row.slug === slug; });
+        if (slug && !report) return false;
+        county = county == null ? localStorage.getItem(countyViewKey(slug)) || '' : String(county);
+        var scope = activeScope(), owner = gbifOwner(), identity = _identityGeneration;
+        var navigation = _navGeneration, radius = chaseMaxMi(), bases = savedLocationsIdentity();
+        var permanent = JSON.stringify(getHome());
+        function current(cleared) {
+          return !!window.document && !_appUnloading && generation === _savedBaseTransitionGeneration
+            && owner === gbifOwner() && identity === _identityGeneration && scopeCurrent(scope)
+            && navigation === _navGeneration && radius === chaseMaxMi()
+            && (cleared ? !tempHome() && permanent === JSON.stringify(getHome()) : bases === savedLocationsIdentity())
+            && (!accept || accept());
+        }
+        function apply(cleared) {
+          if (!current(cleared)) return false;
+          setActiveReport(slug);
+          setCountyView(county);
+          return true;
+        }
+        if (slug === getReportSlug() && county === getCountyView()) return current(false);
+        if (!report || !getHome() || !tempHome()) return apply(false);
+        return loadRegionBoundary(report.stateCode, county || report.stateCode).then(async function (boundary) {
+          if (!current(false)) return false;
+          var decision = BL.savedBaseDecision(getHome(), tempHome(), boundary, radius);
+          if (decision.choice !== 'home') return apply(false);
+          if (!await confirmSavedBaseTransition(report.label + (county ? ' ' + county : ''), current)
+              || !current(false)) return false;
+          var admission = {current:current};
+          _savedBaseGeographicClear = admission;
+          var cleared;
+          try { cleared = await clearTempHome('geographic-home', admission); }
+          finally { if (_savedBaseGeographicClear === admission) _savedBaseGeographicClear = null; }
+          if (!cleared) {
+            if (generation === _savedBaseTransitionGeneration && owner === gbifOwner()
+                && scopeCurrent(scope)) {
+              showInfoSheet('temp-home-region-clear', {region:report.label,
+                error:'Temp Home could not be cleared and verified. The region was not changed.'});
+              sheetEl().querySelector('[data-temp-home-cancel]').addEventListener('click', function () { hideSheet(); });
+            }
+            return false;
+          }
+          return apply(true);
+        }).catch(function (error) {
+          dbg('warn','Region change not applied: ' + netErr(error));
+          return false;
         });
       }
 
@@ -32327,7 +32452,7 @@
         document.body.appendChild(el);
         el.addEventListener('keydown', function (event) {
           if (['bird-gen-feed', 'settings-help', 'setup-help', 'setup-account-connected', 'setup-key-verified', 'setup-home-confirmed',
-            'setup-home-replace', 'setup-seen-ready', 'setup-seen-skip']
+            'setup-home-replace', 'setup-seen-ready', 'setup-seen-skip', 'temp-home-region-clear']
               .indexOf(el.dataset.infoId) < 0 || event.key !== 'Tab') return;
           var controls = [].slice.call(el.querySelectorAll('button, a[href], summary'))
             .filter(function (control) {
@@ -32345,6 +32470,7 @@
       }
       function showSheet(title, sub, bodyHtml, onClose) {
         var el = sheetEl();
+        if (!el.hidden && el.dataset.infoId === 'temp-home-region-clear') hideSheet();
         el.querySelector('.sheettitle').textContent = title || '';
         el.querySelector('.sheetsub').textContent = sub || '';
         delete el.dataset.eventFeedSection;
@@ -34654,7 +34780,7 @@
       function finishRegionSelection(result, accept) {
         var owner = gbifOwner();
         return selectResolvedRegion(result, accept).then(async function (selected) {
-          if (owner !== gbifOwner() || getReportSlug() !== selected.slug) return selected;
+          if (!selected || owner !== gbifOwner() || getReportSlug() !== selected.slug) return selected;
           await clearRegionSetup();
           if (owner !== gbifOwner() || getReportSlug() !== selected.slug) return selected;
           _regionDiscoveryStarted = false;
@@ -35194,7 +35320,8 @@
         return selectResolvedRegion(draft.region, function () {
           return profile === bcProfile() && identity === identityRevision() && unchanged()
             && setupStep() === 'region' && !$('setupSheet').hidden;
-        }).then(async function () {
+        }).then(async function (selected) {
+          if (!selected) return;
           if (profile !== bcProfile() || identity !== identityRevision()
               || !token()
               || setupStep() !== 'region' || $('setupSheet').hidden) return;
@@ -41259,6 +41386,130 @@
 
       var _lastNewGeneration = 0;
       var _lastNewCoverage = '';
+      var _lastNewLoading = null, _lastNewJump = null;
+      function lastNewJumpCurrent() {
+        return !!(_lastNewJump && window.document && !_appUnloading
+          && _lastNewJump.owner === lastNewOwnership()
+          && _lastNewJump.identity === _identityGeneration
+          && _lastNewJump.nav === _navGeneration
+          && visibleSectionId() === 'sec-lastNewBtn');
+      }
+      function lastNewJumpNotice(text) {
+        var notice = $('lastNewJumpStatus');
+        if (!notice) {
+          notice = document.createElement('p');
+          notice.id = 'lastNewJumpStatus';
+          notice.className = 'hint';
+          notice.setAttribute('role', 'status');
+          $('lastNewResults').before(notice);
+        }
+        notice.textContent = text;
+        notice.hidden = !text;
+      }
+      function retireLastNewJump() {
+        _lastNewJump = null;
+        var notice = $('lastNewJumpStatus');
+        if (notice) { notice.textContent = ''; notice.hidden = true; }
+      }
+      function lastNewJumpMatches(code) {
+        return lastNewJumpCurrent() && !!_lastNewJump.code
+          && String(code || '').toLowerCase() === _lastNewJump.code;
+      }
+      function retainLastNewJumpFocus(out) {
+        if (lastNewJumpCurrent() && out.contains(document.activeElement)
+            && document.activeElement.hasAttribute('data-cascade-destination')) {
+          _lastNewJump.focused = false;
+          _lastNewJump.restoreFocus = true;
+        }
+      }
+      function revealLastNewJump(complete, failed) {
+        if (!lastNewJumpCurrent()) return;
+        var jump = _lastNewJump, target = null;
+        if (!jump.code) {
+          lastNewJumpNotice('This Cascade bird could not be identified for Leaderboard Ticks.');
+          return;
+        }
+        [].some.call($('lastNewResults').children, function (card) {
+          if (!lastNewJumpMatches(card.getAttribute('data-last-new-code'))) return false;
+          target = card; return true;
+        });
+        if (!target) {
+          var unresolved = _lastNewState && Object.keys(_lastNewState.groups).some(function (sp) {
+            return sp.toLowerCase() === jump.name.toLowerCase()
+              && !((_lastNewState.byName[sp] || {}).code || _lastNewState.codeIdx[sp.toLowerCase()]);
+          });
+          lastNewJumpNotice(complete
+            ? (failed ? 'Leaderboard Ticks is unavailable; this Cascade bird could not be located.'
+              : unresolved ? 'This Cascade bird could not be identified in the applicable Leaderboard Ticks source.'
+              : 'This Cascade bird is not present in the applicable Leaderboard Ticks source.')
+            : 'Waiting for ' + jump.name + ' in Leaderboard Ticks…');
+          return;
+        }
+        var roster = target.querySelector('details.tickwho');
+        if (!roster) return;
+        roster.open = true;
+        target.setAttribute('data-cascade-destination', jump.code);
+        target.setAttribute('role', 'group');
+        target.setAttribute('aria-label', jump.name + ': Leaderboard Ticks, Who added it expanded');
+        target.tabIndex = -1;
+        lastNewJumpNotice('Showing ' + jump.name + '. Display filters are unchanged; this bird is temporarily revealed.');
+        if (jump.focused) return;
+        var frame = jump.frame = (jump.frame || 0) + 1;
+        requestAnimationFrame(function () {
+          if (!lastNewJumpCurrent() || _lastNewJump !== jump
+              || frame !== jump.frame || !target.isConnected) return;
+          target.focus({ preventScroll: true });
+          if (!jump.restoreFocus) {
+            var nav = $('navbar'), top = nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0;
+            window.scrollTo(0, Math.max(0, window.scrollY + target.getBoundingClientRect().top - top - 8));
+          }
+          jump.restoreFocus = false;
+          jump.focused = true;
+        });
+      }
+      function openCascadeTicks(button) {
+        if (button.getAttribute('data-cascade-owner') !== lastNewOwnership()) return false;
+        var origin = lastNewJumpCurrent() ? _lastNewJump.origin
+          : { section: visibleSectionId(), scrollY: window.scrollY };
+        var code = String(button.getAttribute('data-cascade-code') || '').toLowerCase();
+        var name = button.getAttribute('data-cascade-name') || 'this bird';
+        showSection('sec-lastNewBtn', { load: false });
+        _lastNewJump = { code: code, name: name, origin: origin, owner: lastNewOwnership(),
+          identity: _identityGeneration, nav: _navGeneration, focused: false };
+        if (!code) { revealLastNewJump(true); return false; }
+        if (_lastNewState && _lastNewState.owner === lastNewOwnership()) {
+          renderLastNew(_lastNewState.groups, _lastNewState.byName,
+            _lastNewState.region, _lastNewState.codeIdx);
+          revealLastNewJump(!(_lastNewLoading && _lastNewLoading.owner === lastNewOwnership()),
+            _lastNewState.failed);
+        } else {
+          $('lastNewResults').innerHTML = '';
+          revealLastNewJump(false);
+          if (!_lastNewLoading || _lastNewLoading.owner !== lastNewOwnership()) {
+            if (!getKey()) {
+              revealLastNewJump(true, true);
+              return false;
+            }
+            _autoLoaded['sec-lastNewBtn'] = true;
+            loadLastNew();
+          }
+        }
+        return true;
+      }
+      document.addEventListener('click', function (event) {
+        var button = event.target.closest && event.target.closest('button[data-cascade-jump]');
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openCascadeTicks(button);
+      });
+      document.addEventListener('keydown', function (event) {
+        var button = event.target.closest && event.target.closest('button[data-cascade-jump]');
+        if (!button || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) button.click();
+      });
       function rankTickGroups(pair) {
         var groups = {}, seen = {}, ambiguous = 0;
         ['spp', 'cl'].forEach(function (metric) {
@@ -41317,10 +41568,13 @@
         var rr = rankPrimaryRegion();
         var region = getRegion(), name = getDisplayName();
         var generation = ++_lastNewGeneration, owner = lastNewOwnership();
+        var loading = _lastNewLoading = { generation: generation, owner: owner };
+        var failed = false;
         function current() {
-          return generation === _lastNewGeneration && owner === lastNewOwnership();
+          return !!window.document && !_appUnloading
+            && generation === _lastNewGeneration && owner === lastNewOwnership();
         }
-        btn.disabled = true; out.innerHTML = '';
+        btn.disabled = true; out.innerHTML = ''; _lastNewState = null;
         st.textContent = 'Reading the leaderboard…';
 
         // One geography: this report's own region. Unioning Lower 48 (as this did)
@@ -41339,6 +41593,8 @@
               + ' source rows. Names alone are not counted as independent corroboration.' : '');
           var species = Object.keys(groups);
           if (!species.length) {
+            failed = !!Object.keys(pair.failures).length;
+            renderLastNew(groups, {}, region, {});
             st.textContent = Object.keys(pair.failures).length ? pair.coverage
               : 'No verified leaderboard entry carried a newest-species note.';
             return;
@@ -41357,8 +41613,15 @@
           });
         }).catch(function (e) {
           if (!current()) return;
+          failed = true;
           st.textContent = e && e.message ? e.message : 'Could not load the leaderboard.';
-        }).finally(function () { if (current()) btn.disabled = false; });
+        }).finally(function () {
+          if (_lastNewLoading === loading) _lastNewLoading = null;
+          if (current()) {
+            if (_lastNewState) _lastNewState.failed = failed;
+            btn.disabled = false; revealLastNewJump(true, failed);
+          }
+        });
       }
 
       async function reconcileLastNewOwnerTicks(groups, codeIdx, accept) {
@@ -41456,14 +41719,24 @@
       // prevent. Memoised per region and day, so hoisting it costs no call.
       var _lastNewCodes = {};
       function lastNewCodeIndex(region) {
-        if (!/^US-[A-Z]{2}/.test(region)) return Promise.resolve({});
-        var key = region + ':' + todayStr();
+        var known = {}, edition = taxonomyEdition();
+        if (_taxonomyModel && _taxonomyModel.edition === edition) {
+          Object.keys(_taxonomyModel.byCode).forEach(function (code) {
+            var row = _taxonomyModel.byCode[code];
+            if (_taxonomyUnresolved[code] || !row.name) return;
+            var name = row.name.toLowerCase();
+            if (!(name in known)) known[name] = code;
+            else if (known[name] !== code) known[name] = '';
+          });
+        }
+        if (!/^US-[A-Z]{2}/.test(region)) return Promise.resolve(known);
+        var key = region + ':' + todayStr() + ':' + edition;
         if (_lastNewCodes[key]) return _lastNewCodes[key];
         progressStage('Naming the birds the leaderboard participants just added', 0, 1, 2);
         _lastNewCodes[key] = ebird('data/obs/' + encodeURIComponent(region) + '/recent?back=30&detail=full&includeProvisional=true&maxResults=10000')
           .catch(function () { return []; })
           .then(function (obs) {
-            var code = {};
+            var code = known;
             (obs || []).forEach(function (o) {
               if (o.comName && o.speciesCode) code[String(o.comName).toLowerCase()] = o.speciesCode;
             });
@@ -41652,13 +41925,16 @@
       }
       function renderLastNew(groups, byName, region, codeIdx) {
         var out = $('lastNewResults');
+        if (_lastNewJump && !lastNewJumpCurrent()) retireLastNewJump();
+        retainLastNewJumpFocus(out);
         var opened = Object.create(null);
         [].forEach.call(out.children, function (card) {
           if (card.querySelector('details.tickwho[open]')) opened[card.getAttribute('data-sp')] = true;
         });
         var keys = lastNewOrder(groups, byName);
         codeIdx = codeIdx || {};
-        _lastNewState = { groups: groups, byName: byName, region: region, codeIdx: codeIdx };
+        _lastNewState = { groups: groups, byName: byName, region: region, codeIdx: codeIdx,
+          owner: lastNewOwnership() };
         var chost = $('lastNewControlsHost');
         if (chost) {
           chost.innerHTML = lastNewControls();
@@ -41677,6 +41953,7 @@
           chost.onclick = function (event) {
             var button = event.target.closest('[data-ticksort], [data-filter="year"], [data-tickrecent]');
             if (!button || button.disabled || owner !== gbifOwner() || report !== getReportSlug()) return;
+            retireLastNewJump();
             var intent = chost._lastNewIntent = (chost._lastNewIntent || 0) + 1;
             if (button.hasAttribute('data-tickrecent')) {
               _lastNewRecentOnly = !_lastNewRecentOnly;
@@ -41701,8 +41978,10 @@
         keys.forEach(function (sp) {
           var info = (byName || {})[sp] || null;
           var code = (info && info.code) || codeIdx[sp.toLowerCase()] || '';
-          if (_lastNewRecentOnly && !rankTickIsFresh(groups[sp].latest)) { hidden++; return; }
-          if (!lastNewPasses(sp, info, code)) { hidden++; return; }
+          if (!lastNewJumpMatches(code)) {
+            if (_lastNewRecentOnly && !rankTickIsFresh(groups[sp].latest)) { hidden++; return; }
+            if (!lastNewPasses(sp, info, code)) { hidden++; return; }
+          }
           shown.push(sp);
         });
         var html = '', order = [];
@@ -41736,6 +42015,7 @@
         hydratePhotos(out);
         decorateLastNewRows(out);
         setSectionNote(out.closest('section'), esc(_lastNewCoverage));
+        revealLastNewJump(false);
       }
 
       // Replace ONE row once its own checklist feed lands. Rebuilding the whole
@@ -41753,7 +42033,8 @@
         // checklists are what carry the coordinates. If the answer that just
         // arrived puts it out of range, the row goes, rather than sitting in a
         // filtered list contradicting the chip above it.
-        if (!lastNewPasses(sp, info, (info && info.code) || code || '')) {
+        if (!lastNewJumpMatches((info && info.code) || code || '')
+            && !lastNewPasses(sp, info, (info && info.code) || code || '')) {
           el.parentNode.removeChild(el);
           return;
         }
@@ -41766,9 +42047,11 @@
           if (contributors) contributors.open = true;
         }
         fresh.setAttribute('data-sp', sp);
+        retainLastNewJumpFocus(el);
         el.parentNode.replaceChild(fresh, el);
         hydratePhotos(fresh.parentNode === out ? fresh : out);
         decorateLastNewRows(out);
+        revealLastNewJump(false);
       }
       function decorateLastNewRows(out) {
         [].forEach.call(out.querySelectorAll('[data-last-new-code]'), function (row) {
@@ -41783,6 +42066,7 @@
         if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
         var row = target.closest('[data-last-new-code]');
         if (!row) return;
+        if (event.type === 'keydown' && target === row && row.hasAttribute('data-cascade-destination')) return;
         event.preventDefault();
         openStakeSpecies(row.getAttribute('data-last-new-code'),
           row.getAttribute('data-last-new-name'));
@@ -51352,14 +51636,17 @@
         return { main: days + 'd ago', tail: '' };
       }
 
-      function surgeKindRight(kind, t, ageLabel) {
+      function surgeKindRight(kind, t, ageLabel, cascadeAttrs, cascadeLabel) {
         var k = SURGE_KINDS[kind], age = ageLabel
           ? { main: ageLabel, tail: '' } : surgeAgeParts(t);
         return '<span class="surgekindwrap">'
-          + '<button type="button" class="surgekindtile surgekind-' + kind + '" data-surge-details'
-          + ' aria-label="' + (kind === 'foy' ? 'Open FOY Ticks' : 'Show '
+          + '<button type="button" class="surgekindtile surgekind-' + kind + '"'
+          + (kind === 'cascade' ? cascadeAttrs : ' data-surge-details')
+          + ' aria-label="' + (kind === 'cascade' ? esc(cascadeLabel)
+            : kind === 'foy' ? 'Open FOY Ticks' : 'Show '
             + esc(k.word) + ' alert evidence and report details') + '" title="'
-          + (kind === 'foy' ? 'Open FOY Ticks' : 'Alert details') + '">'
+          + (kind === 'cascade' ? 'Open Leaderboard Ticks'
+            : kind === 'foy' ? 'Open FOY Ticks' : 'Alert details') + '">'
           + (kind === 'hotspot' ? menuGlyph('hotBtn') : k.glyph) + '</button>'
           + '<span class="surgeage">' + esc(age.main)
           + (age.tail ? '<small> ' + esc(age.tail) + '</small>' : '') + '</span>'
@@ -51436,16 +51723,23 @@
 
       function surgeAlertCard(a, order) {
         var place = surgeHeadlinePlace(a);
+        var cascadeAttrs = a.kind === 'cascade'
+          ? ' data-cascade-jump data-cascade-code="' + esc(a.code || '')
+            + '" data-cascade-name="' + esc(a.speciesNameKey || '')
+            + '" data-cascade-owner="' + esc(lastNewOwnership()) + '"' : '';
+        var cascadeLabel = 'Open ' + (a.speciesNameKey || 'this bird')
+          + ' in Leaderboard Ticks with Who added it expanded';
         var icon = a.icon;
         if (a.kind === 'cascade' && a.tickCount > 0) {
-          icon = '<span class="thumb surgetickthumb">' + icon
+          icon = '<button type="button" class="thumb surgetickthumb"' + cascadeAttrs
+            + ' aria-label="' + esc(cascadeLabel) + '">' + icon
             + '<span class="surgetickcount" role="img" aria-label="'
             + esc(a.tickCount + ' leaderboard tick' + (a.tickCount === 1 ? '' : 's'))
             + '">' + esc(a.tickCount)
             + '<svg class="surgetickcheck" viewBox="-2 -2 28 28" aria-hidden="true" focusable="false">'
             + '<title>\u2714</title><path d="M4 11 9 16 20 3 23 6 9 22 1 14Z"'
             + ' fill="#fff" stroke="#000" stroke-width="4" stroke-linejoin="round" paint-order="stroke fill"/>'
-            + '</svg></span></span>';
+            + '</svg></span></button>';
         }
         var birdHeadline = ['migration', 'hotspot', 'patch', 'ppte', 'sensitive'].indexOf(a.kind) < 0;
         var headline = (a.namePrefix || '') + (birdHeadline
@@ -51489,6 +51783,10 @@
             ? '<button type="button" class="surge-leading-tag"'
               + ' data-surge-details aria-label="Show SENSITIVE monthly regional evidence">'
               + '<span class="surgebadge surgebadge-sensitive">SENSITIVE</span></button>'
+            : a.kind === 'cascade'
+            ? '<button type="button" class="surge-leading-tag"' + cascadeAttrs
+              + ' aria-label="' + esc(cascadeLabel) + '">'
+              + surgeCategoryTag(a.kind, reason.text) + '</button>'
             : surgeCategoryTag(a.kind, reason.text).replace('class="surgebadge ',
               'class="surge-leading-tag surgebadge ')) + ' <span class="surgealerttitle">' + headline
             + (place ? (a.kind === 'mega' ? ' recently seen at '
@@ -51498,7 +51796,7 @@
               + esc(a.sub || '') + '</span>' : '')
             + (warnings.length ? '<span class="surge-essential">'
               + esc(warnings.join(' · ')) + '</span>' : ''),
-          right: surgeKindRight(a.kind, ageTime, ageLabel),
+          right: surgeKindRight(a.kind, ageTime, ageLabel, cascadeAttrs, cascadeLabel),
           below: '<template data-surge-evidence>' + evidence + '</template>',
           data: data
         });
@@ -52060,6 +52358,20 @@
       function surgePlaceLink(name, locId, keyboard) {
         name = name || locId || '';
         return locId ? stakeHotspotLink(locId, name, keyboard) : esc(name);
+      }
+      function surgeMegaPlace(m) {
+        if (!m.locName) return '';
+        if (m.locationPrivate !== true) return surgePlaceLink(m.locName,
+          m.locationPrivate === false ? m.locId : '', true);
+        var usable = !m.coordinatesWithheld && [m.lat,m.lng].every(function(value) {
+          return (typeof value === 'number' || typeof value === 'string')
+            && String(value).trim() !== '' && Number.isFinite(Number(value));
+        }) && Math.abs(Number(m.lat)) <= 90 && Math.abs(Number(m.lng)) <= 180;
+        var query = usable ? m.lat + ',' + m.lng : '';
+        return '<em class="surge-private-place">' + esc(m.locName) + '</em>'
+          + (query ? ' <a class="maplink stakeoutSourceMap stakeoutSourceAction" role="link" tabindex="0"'
+            + ' href="' + esc(mapPointUrl(query)) + '" data-q="' + esc(query)
+            + '" aria-label="Open Maps for this private location">Open Maps</a>' : '');
       }
 
       function surgeMegaNewsLabel(tag, m) {
@@ -54398,7 +54710,7 @@
           }
           rows.push({
             kind: 'mega',
-            locationId: m.locId || '',
+            locationId: m.locationPrivate === false ? m.locId || '' : '',
             locationScoped: true,
             locationLocal: local,
             speciesKey: m.code,
@@ -54414,8 +54726,7 @@
             sub: m.reports === 1 ? '1 report' : m.reports + ' recent reports',
             distance: surgeDistanceText(m.mi),
             why: why || 'ABA Code 3+ rarity meeting today’s alert rules',
-            where: m.locName
-              ? surgePlaceLink(m.locName, m.locId, true) : '',
+            where: surgeMegaPlace(m),
             when: m.obsDt,
             time: surgeTimeValue(m.obsDt),
             checklistId: m.subId || '',
@@ -54799,7 +55110,7 @@
               : '<div class="status">No bird alerts are available from the sources that loaded.</div>')
             : '')
           ;
-        var reading = paintSurgeHtml(box, html);
+        var reading = phaseTimed('feed.reconcile',paintSurgeHtml)(box, html);
         wireSurgeControls();
         if (reading && reading.row.isConnected && !reading.row.hidden) {
           window.scrollBy(0, reading.row.getBoundingClientRect().top - reading.top);
@@ -54808,8 +55119,16 @@
             && Object.keys(sourceStates).every(function (key) {
               return /^(ok|notApplicable|unavailable)$/.test(sourceStates[key]);
             })) syncBirdGenNotificationRows(rows);
-        updateRecentBirdGen();
-        if (!(sourceState && sourceState.deferPhotos)) hydratePhotos(box);
+        phaseTimed('feed.recent',updateRecentBirdGen)();
+        if (!(sourceState && sourceState.deferPhotos)) phaseTimed('feed.photo-admission',hydratePhotos)(box);
+        if (_phaseCapture.enabled && !box.closest('section').hidden) {
+          var frameSpan=phaseTimingStart('feed.next-frame'), frameOwner=recentBirdGenKey();
+          (window.requestAnimationFrame || function(fn){setTimeout(fn,0);})(function () {
+            if (!frameSpan || !window.document || _appUnloading || frameOwner!==recentBirdGenKey()
+                || frameSpan.navigation!==_navGeneration) return;
+            phaseTimingFinish(frameSpan,'ok',{rows:rows.length});
+          });
+        }
         return rows.length;
       }
 
@@ -60151,7 +60470,7 @@
         mass: { headline: 'bird' },
         need: { headline: 'bird' },
         crowd: { headline: 'bird' },
-        cascade: { headline: 'bird' },
+        cascade: { headline: 'bird', linkedActions: true },
         favorite: { headline: 'bird-place' },
         hotspot: { headline: 'place' },
         patch: { headline: 'place', yieldNote: true },
@@ -60190,6 +60509,7 @@
           title.replaceChildren(place);
         }
         [].forEach.call(row.querySelectorAll('.surgekindwrap,template,.sub,.surgebirdtag'), function (node) {
+          if (kind === 'cascade' && node.classList.contains('surgekindwrap')) return;
           node.remove();
         });
         if (definition.omitLocation) {
@@ -60211,7 +60531,7 @@
         if (split) age.innerHTML = esc(split[1]) + ' <small>ago</small>';
         age.classList.add('recent-birdgen-time');
         var head = row.querySelector(':scope > .name');
-        head.appendChild(age);
+        if (kind !== 'cascade') head.appendChild(age);
         if (definition.linkedActions) {
           head.setAttribute('role', 'group');
           head.removeAttribute('tabindex');
@@ -60833,6 +61153,7 @@
 
       function showSection(id) {
         var options = arguments[1] || {};
+        if (_lastNewJump && (id !== 'sec-lastNewBtn' || !lastNewJumpCurrent())) retireLastNewJump();
         if ($(id) && $(id)._enabled === false) {
           showMenu();
           return false;
@@ -60840,7 +61161,7 @@
         promoteSetupPrefetchSection(id);
         if (id !== 'settingsPanel' && !$('settingsPanel').hidden) cancelHomeLookup();
         if (id === 'settingsPanel' && _birdGenNotifyInitialised) updateBirdGenNotifications(false);
-        if (id === 'sec-surgeBtn') resetSurgeCategory();
+        if (id === 'sec-surgeBtn' && !options.preserveSurgeCategory) resetSurgeCategory();
         // F261. THE PAGE IS LAID OUT AGAINST A STALE VIEWPORT, AND NOTHING
         // EVER RE-MEASURES.
         //
@@ -61045,6 +61366,7 @@
         });
       }
       function showMenu() {
+        retireLastNewJump();
         if (!$('settingsPanel').hidden) cancelHomeLookup();
         var from = visibleSectionId();
         if (!menuVisible()) {
@@ -61447,23 +61769,35 @@
         locations.setAttribute('aria-label', 'Home and Temp Home');
         var required = document.createElement('p');
         required.id = 'savedHomeRequired'; required.className = 'saved-location-warning';
-        required.setAttribute('role', 'alert'); required.textContent = '\u26a0 Home location required';
+        required.setAttribute('role', 'alert'); required.textContent = 'Set Home first. Temp Home becomes available after Home is saved.';
         var bubble = document.createElement('section');
         bubble.id = 'homeSettingsBubble'; bubble.className = 'home-review';
         bubble.setAttribute('aria-labelledby', 'homeSettingsTitle');
-        bubble.innerHTML = '<h3 id="homeSettingsTitle"></h3>'
+        bubble.innerHTML = '<h3 id="homeSettingsTitle">Home</h3>'
+          + '<p class="hint">Your permanent base. Still saved while Temp Home is active.</p>'
+          + '<button id="setHome" type="button" data-saved-base-editor="home">Set Home</button>';
+        var tempBubble = document.createElement('section');
+        tempBubble.id = 'tempHomeSettingsBubble'; tempBubble.className = 'home-review';
+        tempBubble.setAttribute('aria-labelledby', 'tempHomeSettingsTitle');
+        tempBubble.innerHTML = '<h3 id="tempHomeSettingsTitle">Temp Home</h3>'
+          + '<p id="tempHomeGuidance" class="hint">Overrides Home until you clear it. Your saved Home does not change.</p>'
           + '<button id="setTempHome" type="button" data-saved-base-editor="temp">Set Temp Home</button>'
-          + '<div id="savedLocationWarnings"></div>'
-          + '<button id="tempHomeRestore" type="button" class="secondary">Restore default home</button>';
+          + '<button id="tempHomeRestore" type="button" class="secondary">Clear Temp Home / use Home</button>';
+        var active = document.createElement('p');
+        active.id = 'savedLocationActive'; active.setAttribute('role', 'status');
+        var warnings = document.createElement('div'); warnings.id = 'savedLocationWarnings';
         var homeMap = $('homeSavedMap'), tempMap = $('tempHomeSavedMap');
         homeMap.remove(); tempMap.remove();
-        bubble.querySelector('h3').after($('tempHomeSavedSummary'), $('homeSavedSummary'));
-        bubble.append(home, temp, homeMap, tempMap);
-        locations.append(required, bubble);
+        bubble.querySelector('h3').after($('homeSavedSummary'));
+        tempBubble.querySelector('h3').after($('tempHomeSavedSummary'));
+        bubble.append(home, homeMap);
+        tempBubble.append(temp, tempMap);
+        locations.append(active, required, bubble, tempBubble, warnings);
         [home, temp].forEach(function (editor) {
           editor.addEventListener('toggle', function () {
-            if (editor.open && editor === home && tempHome()) {
+            if (editor.open && editor === temp && !getHome()) {
               editor.open = false;
+              renderSavedLocations();
               return;
             }
             if (editor.open) {
@@ -61475,7 +61809,7 @@
               if (!editor._editing) $(editor === home ? 'geocodeStatus' : 'tempGeocodeStatus').textContent = '';
               editor._editing = true;
             } else {
-              if (editor._editing) {
+              if (editor._editing && !(editor === home ? temp : home).open) {
                 if (editor === home) cancelHomeLookup();
                 else cancelTempHomeLookup();
               }
@@ -61975,8 +62309,9 @@
         }
         var built = bundledRegionForCode(result.code);
         if (built) {
-          setActiveReport(built.slug);
-          setCountyView('');
+          var builtChange = changeRegionSelection(built.slug, '', current);
+          if (builtChange && typeof builtChange.then === 'function') builtChange = await builtChange;
+          if (!builtChange) return null;
           return Promise.resolve({ slug: built.slug, created: false });
         }
         var existing = getCustomRegions().filter(function (region) {
@@ -61984,8 +62319,9 @@
             === String(result.code || '').toUpperCase();
         })[0];
         if (existing) {
-          setActiveReport(existing.slug);
-          setCountyView('');
+          var existingChange = changeRegionSelection(existing.slug, '', current);
+          if (existingChange && typeof existingChange.then === 'function') existingChange = await existingChange;
+          if (!existingChange) return null;
           return Promise.resolve({ slug: existing.slug, created: false });
         }
         var tz = typeof result.tzStdOffset === 'number' && isFinite(result.tzStdOffset)
@@ -62017,8 +62353,7 @@
         if (!saved || !current()) {
           return Promise.reject(new Error('The new region could not be saved. Free device storage and retry.'));
         }
-        setActiveReport(chosen.slug);
-        setCountyView('');
+        if (!await changeRegionSelection(chosen.slug, '', current)) return null;
         return { slug: chosen.slug, created: chosen === rec };
       }
       // --- region switcher ---------------------------------------------------
@@ -62085,6 +62420,7 @@
       async function selectRegionChoice(value) {
         var previous = activeRegionChoice(), owner = gbifOwner(), intent = ++_recentRegionSelectionIntent;
         function selected() {
+          if (!window.document || owner !== gbifOwner() || intent !== _recentRegionSelectionIntent) return Promise.resolve(false);
           var choice = activeRegionChoice();
           var saving = previous && previous !== choice ? rememberRecentRegion(previous) : Promise.resolve(true);
           var host = $('menuScopeHost');
@@ -62105,19 +62441,24 @@
             });
             return Promise.resolve(false);
           }
+          var countyChange = changeRegionSelection(county.parentValue, county.countyCode, function () {
+            return owner === gbifOwner() && intent === _recentRegionSelectionIntent;
+          });
+          if (countyChange && typeof countyChange.then === 'function') countyChange = await countyChange;
+          if (!countyChange) return false;
           var countyCleared = clearRegionSetup();
-          setActiveReport(county.parentValue);
-          setCountyView(county.countyCode);
           applyCountyView();
-          return selected().then(async function () { await countyCleared; return true; });
+          return selected().then(async function (result) { await countyCleared; return result !== false; });
         }
         if (String(value).indexOf('region:') !== 0) {
+          var hadCounty = getCountyView();
+          var regionChange = changeRegionSelection(value, '', function () {
+            return owner === gbifOwner() && intent === _recentRegionSelectionIntent;
+          });
+          if (regionChange && typeof regionChange.then === 'function') regionChange = await regionChange;
+          if (!regionChange) return false;
           var regionCleared = clearRegionSetup();
-          setActiveReport(value);
-          if (getCountyView()) {
-            setCountyView('');
-            applyCountyView();
-          }
+          if (hadCounty) applyCountyView();
           return selected().then(async function (result) { await regionCleared; return result; });
         }
         var code = value.slice(7), region = window.AbaRegions.find(code);
@@ -62175,7 +62516,8 @@
           return Promise.resolve(false);
         }
         if (recommendation.source === 'device-location' && recommendation.resolved) {
-          return finishRegionSelection(recommendation.resolved).then(function () {
+          return finishRegionSelection(recommendation.resolved).then(function (chosen) {
+            if (!chosen) return false;
             closeRegionChooser();
             renderSetupSheet();
             return true;
@@ -62183,11 +62525,15 @@
         }
         var choice = regionChoiceForCode(recommendation.parentCode || recommendation.code);
         if (!choice) return Promise.resolve(false);
-        return selectRegionChoice(choice).then(function () {
-          if (recommendation.countyCode) {
-            setCountyView(recommendation.countyCode);
-            applyCountyView();
-          }
+        if (recommendation.countyCode) {
+          var county = regionChoiceRows().find(function (row) {
+            return row.countyCode === recommendation.countyCode && row.parentValue === choice;
+          });
+          if (!county) return Promise.resolve(false);
+          choice = county.value;
+        }
+        return selectRegionChoice(choice).then(function (chosen) {
+          if (chosen === false || chosen === null) return false;
           renderSetupSheet();
           return true;
         });
@@ -63087,8 +63433,13 @@
         var sel = $('menuCounty');
         if (!sel || sel.dataset.bound) return;
         fillCountyPicker(sel);
-        sel.addEventListener('change', function () {
-          setCountyView(this.value);
+        sel.addEventListener('change', async function () {
+          var selected = this.value;
+          this.value = getCountyView();
+          var change = changeRegionSelection(getReportSlug(), selected);
+          if (change && typeof change.then === 'function') change = await change;
+          if (!window.document) return;
+          if (!change) { fillCountyPicker(this); return; }
           applyCountyView();
           // F200: "after selected it can disappear."
           scopeClose();
@@ -63903,6 +64254,32 @@
           if (_all) {
             add('photo slots under the open section (including offscreen/collapsed): ' + _all + ' · ' + _orphan
               + ' never queued' + (_orphan ? '  <-- a section forgot hydratePhotos()' : ''));
+          }
+          var fullFeed=visible && visible.querySelector('#surgeFeed');
+          if(fullFeed) {
+            var admitted=0,loaded=0,failedPhotos=0,inViewport=0,firstTop=null,lastBottom=null;
+            var top=$('navbar').getBoundingClientRect().bottom;
+            [].forEach.call(fullFeed.querySelectorAll('.thumb[data-bird]'),function(slot) {
+              var image=slot.querySelector('img');
+              if(!image)return;
+              admitted++;
+              if(image.complete) { if(image.naturalWidth)loaded++; else failedPhotos++; }
+            });
+            [].forEach.call(fullFeed.children,function(row) {
+              var rect=row.getBoundingClientRect();
+              if(row.hidden || !rect.height || rect.bottom<=top || rect.top>=innerHeight)return;
+              inViewport++;
+              if(firstTop==null)firstTop=Math.round(rect.top);
+              lastBottom=Math.round(rect.bottom);
+            });
+            add('Bird Gen loading snapshot: '+JSON.stringify({
+              cards:fullFeed.children.length,visibleRows:inViewport,firstTop:firstTop,lastBottom:lastBottom,
+              scrollY:Math.round(window.scrollY),viewportHeight:innerHeight,
+              feedHeight:Math.round(fullFeed.getBoundingClientRect().height),
+              bodyHeight:document.documentElement.scrollHeight,
+              admittedImages:admitted,loadedImages:loaded,failedImages:failedPhotos,
+              decode:'unobserved',physicalPaint:'unobserved'
+            }));
           }
         } catch (e) {}
         // WHAT IS IN THE CACHE, AND WHETHER IT IS WORKING. Owner: *"id like
@@ -64795,7 +65172,7 @@
         if (!b) return;
         ev.preventDefault();
         var slug = b.getAttribute('data-slug');
-        if (slug) setActiveReport(slug);
+        if (slug) changeRegionSelection(slug);
       });
       // "if the region doesnt exist, it could prompt the user, that the location
       //  is out of the current region, do you want to create a new region? it
@@ -64840,7 +65217,7 @@
         var owner = gbifOwner(), report = getReportSlug();
         function current() { return owner === gbifOwner() && report === getReportSlug(); }
         var slug = CUSTOM_PREFIX + label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        if (getCustomRegions().some(function (r) { return r.slug === slug; })) { setActiveReport(slug); return; }
+        if (getCustomRegions().some(function (r) { return r.slug === slug; })) { changeRegionSelection(slug); return; }
         b.disabled = true;
         var saving = updateCustomRegions(function (list) {
           if (!list.some(function (r) { return r.slug === slug; })) {
@@ -64851,7 +65228,7 @@
         }, current);
         b._customRegionSave = saving;
         return saving.then(function (saved) {
-          if (saved && current()) setActiveReport(slug);
+          if (saved && current()) return changeRegionSelection(slug, undefined, current);
           else if (current()) b.textContent = 'Region not saved. Retry.';
         }).finally(function () { b.disabled = false; });
       });
@@ -65053,6 +65430,23 @@
       // while that view is still current. Otherwise Back keeps its ordinary
       // meaning and returns to Contents.
       function navBack() {
+        var pendingBase = $('appSheet');
+        if (pendingBase && !pendingBase.hidden && pendingBase.dataset.infoId === 'temp-home-region-clear') {
+          hideSheet();
+          return;
+        }
+        if (lastNewJumpCurrent()) {
+          var tickOrigin = _lastNewJump.origin;
+          retireLastNewJump();
+          navHistoryPop();
+          if (tickOrigin.section === '(menu)') {
+            showMenu();
+            restoreSectionScroll(tickOrigin.scrollY);
+          } else showSection(tickOrigin.section, {
+            record: false, load: false, scrollY: tickOrigin.scrollY, preserveSurgeCategory: true
+          });
+          return;
+        }
         if (_stakeOrigin && visibleSectionId() === 'sec-spLookupBtn') {
           var origin = _stakeOrigin;
           var view = _megaViews[origin.viewKey];
@@ -65572,7 +65966,6 @@
         });
       }
       function lookupSettingsHome(q) {
-        if (tempHome()) return Promise.resolve(false);
         var typed = ($('apiKey').value || '').trim(), wrong = typed ? keyLooksWrong(typed) : '';
         if (wrong) {
           setKeyStatus('Not saved: that key ' + wrong + '. Fix it, or tap Get a key.', 'bad');
@@ -65580,12 +65973,12 @@
         }
         var generation = ++_homeLookupGeneration, report = getReportSlug();
         var profile = bcProfile(), scope = activeScope(), identity = _identityGeneration;
-        var radius = chaseMaxMi(), base = savedBaseIdentity();
+        var radius = chaseMaxMi(), base = savedLocationsIdentity();
         var st = $('geocodeStatus'), btn = $('geocodeBtn');
         function current() {
           return generation === _homeLookupGeneration && report === getReportSlug()
             && profile === bcProfile() && scopeCurrent(scope) && identity === _identityGeneration
-            && radius === chaseMaxMi() && base === savedBaseIdentity() && !$('settingsPanel').hidden;
+            && radius === chaseMaxMi() && base === savedLocationsIdentity() && !$('settingsPanel').hidden;
         }
         btn.disabled = true; st.textContent = 'Looking up \u201c' + q + '\u201d\u2026';
         _homeOutsideCandidate = null;
@@ -65615,8 +66008,8 @@
         if (!candidate || candidate.generation !== _homeLookupGeneration
             || candidate.report !== getReportSlug() || candidate.profile !== bcProfile()
             || !scopeCurrent(candidate.scope) || candidate.identity !== _identityGeneration
-            || candidate.radius !== chaseMaxMi() || candidate.base !== savedBaseIdentity()
-            || tempHome() || $('settingsPanel').hidden) return;
+            || candidate.radius !== chaseMaxMi() || candidate.base !== savedLocationsIdentity()
+            || $('settingsPanel').hidden) return;
         var res = candidate.result;
         $('homeLat').value = res.lat.toFixed(5);
         $('homeLng').value = res.lng.toFixed(5);
@@ -65626,6 +66019,7 @@
         $('settingsHomeEditor').open = false;
         renderSavedLocations();
         invalidateSettingsEvidence('home-save');
+        $('setHome').focus({ preventScroll: true });
         $('geocodeStatus').textContent = outside
           ? 'Saved Home with the reviewed warning: ' + res.label + '.'
           : 'Saved. Approved shared Home for this profile: ' + res.label + '.';
@@ -65637,16 +66031,15 @@
         confirmSettingsHomeCandidate(_homeDeviceCandidate, false);
       });
       $('homeCurrentLocation').addEventListener('click', function () {
-        if (tempHome()) return;
         cancelHomeLookup();
         var generation = _homeLookupGeneration, profile = bcProfile();
         var scope = activeScope(), identity = _identityGeneration;
-        var radius = chaseMaxMi(), base = savedBaseIdentity();
+        var radius = chaseMaxMi(), base = savedLocationsIdentity();
         var button = this, status = $('geocodeStatus');
         function current() {
           return generation === _homeLookupGeneration && profile === bcProfile()
             && scopeCurrent(scope) && identity === _identityGeneration
-            && radius === chaseMaxMi() && base === savedBaseIdentity() && !$('settingsPanel').hidden;
+            && radius === chaseMaxMi() && base === savedLocationsIdentity() && !$('settingsPanel').hidden;
         }
         if (!getReportSlug()) {
           status.textContent = 'Choose a report region before saving Home, or use Home-first setup.';
@@ -65683,7 +66076,7 @@
         var editor = $('settingsHomeEditor');
         editor.open = false;
         renderSavedLocations();
-        (editor.open ? $('homePlace') : editor.querySelector('summary')).focus({ preventScroll: true });
+        $('setHome').focus({ preventScroll: true });
       });
       $('geocodeBtn').addEventListener('click', function () {
         var q = ($('homePlace').value || '').trim(), st = $('geocodeStatus'), saved = getHome();
@@ -65742,7 +66135,8 @@
         }
       }
       function openSavedLocationEditor(kind, options) {
-        if (kind !== 'temp' && tempHome()) kind = 'temp';
+        if (kind === 'active') kind = savedBaseKind();
+        if (kind === 'temp' && !getHome()) kind = 'home';
         var chooseTemp = options && options.chooseTemp && getHome() && !tempHome();
         var generation = ++_savedLocationEditorGeneration;
         cancelHomeLookup();
@@ -65765,7 +66159,7 @@
               || profile !== bcProfile() || !scopeCurrent(scope)
               || $('settingsPanel').hidden || $('settingsSavedLocations').hidden
               || (chooseTemp ? $('setTempHome').hidden : !editor.open)) return;
-          var title = chooseTemp ? $('setTempHome') : editor.querySelector('input');
+          var title = chooseTemp ? $('setHome') : editor.querySelector('input');
           var nav = $('navbar').getBoundingClientRect();
           title.focus({ preventScroll: true });
           try { window.scrollTo(0, Math.max(0, window.scrollY
@@ -65792,13 +66186,19 @@
         var temporary = tempHome(), permanent = getHome();
         var homeEditor = $('settingsHomeEditor'), tempHomeEditor = $('settingsTempHomeEditor');
         if (!homeEditor || !$('homeSettingsTitle')) return;
-        if (!permanent && !temporary) homeEditor.open = true;
-        homeEditor.hidden = !!temporary;
-        $('setTempHome').hidden = !permanent;
-        $('setTempHome').textContent = temporary ? 'Change Temp Home' : 'Set Temp Home';
-        tempHomeEditor.hidden = !!permanent && !tempHomeEditor.open;
-        $('homeSettingsTitle').textContent = temporary ? '\ud83e\uddf3 Temp Home (Active)'
-          : permanent ? '\ud83c\udfe0 Home (Active)' : '\ud83c\udfe0 Home';
+        if (!permanent && tempHomeEditor.open) tempHomeEditor.open = false;
+        homeEditor.hidden = !homeEditor.open;
+        tempHomeEditor.hidden = !tempHomeEditor.open;
+        $('setHome').textContent = permanent ? 'Edit Home' : 'Set Home';
+        $('setHome').hidden = homeEditor.open;
+        $('setTempHome').hidden = tempHomeEditor.open;
+        $('setTempHome').disabled = !permanent;
+        $('setTempHome').setAttribute('aria-describedby', !permanent ? 'savedHomeRequired' : 'tempHomeGuidance');
+        $('setTempHome').textContent = temporary ? 'Edit Temp Home' : 'Set Temp Home';
+        $('homeSettingsTitle').textContent = permanent && !temporary ? 'Home (Active)' : 'Home';
+        $('tempHomeSettingsTitle').textContent = temporary ? 'Temp Home (Active)' : 'Temp Home';
+        $('savedLocationActive').textContent = temporary ? 'Nearby searches use Temp Home.'
+          : permanent ? 'Nearby searches use Home.' : 'No active base. Set Home to get started.';
         $('savedHomeRequired').hidden = !!permanent;
         $('tempHomeRestore').hidden = !temporary;
         [['home', getHome()], ['tempHome', tempHome()]].forEach(function (pair) {
@@ -65808,23 +66208,18 @@
           var place = prefix === 'home' ? localStorage.getItem(homeKey('place')) : point && point.label;
           summary.className = 'saved-location-value';
           summary.replaceChildren();
-          summary.hidden = !point || prefix === 'home' && homeEditor.open && !temporary;
+          summary.hidden = false;
           if (point) {
-            if (temporary) {
-              var mark = document.createElement('span');
-              mark.className = 'saved-location-state'; mark.setAttribute('role', 'img');
-              mark.setAttribute('aria-label', prefix === 'tempHome' ? 'Active temporary home' : 'Default home, not active');
-              mark.textContent = prefix === 'tempHome' ? '\u2611' : '\u2612'; summary.appendChild(mark);
-            }
             var link = document.createElement('a');
             link.className = 'maplink'; link.dataset.q = point.lat + ',' + point.lng;
-            link.href = mapPointUrl(link.dataset.q); link.textContent = (place || 'Coordinates') + ' \u2197';
-            link.setAttribute('aria-label', (place || 'Coordinates') + ' - open in Maps');
+            var value = place || point.lat + ', ' + point.lng;
+            link.href = mapPointUrl(link.dataset.q); link.textContent = value + ' \u2197';
+            link.setAttribute('aria-label', label + ': ' + value + ' - open in Maps');
             summary.appendChild(link);
-          }
+          } else summary.textContent = 'Not set';
           var editor = $(prefix === 'home' ? 'settingsHomeEditor' : 'settingsTempHomeEditor');
-          editor.querySelector('summary').textContent = prefix === 'home' ? 'Change Home'
-            : temporary ? 'Update temp home' : 'Override with temporary home';
+          editor.querySelector('summary').textContent = prefix === 'home' ? 'Editing Home'
+            : 'Editing Temp Home';
           var map = $(prefix + 'SavedMap');
           clearMap(map);
           map.hidden = prefix === 'home' ? !!temporary || homeEditor.open : !temporary || tempHomeEditor.open;
@@ -65847,8 +66242,9 @@
             notice.textContent = (index === 0 ? 'Temp Home: ' : 'Default Home: ') + result.text;
             warnings.appendChild(notice);
           });
-          $('tempHomeRestore').textContent = results[1] && results[1].warning
-            ? 'Restore default home (check region)' : 'Restore default home';
+          $('tempHomeRestore').textContent = !permanent ? 'Clear Temp Home'
+            : results[1] && results[1].warning
+              ? 'Clear Temp Home / use Home (check region)' : 'Clear Temp Home / use Home';
         }).catch(function (error) { dbg('warn', 'Saved location review: ' + netErr(error)); });
         var migration = $('savedHomeMigration');
         if (!migration) return;
@@ -65892,11 +66288,17 @@
       }
       function lookupTempHome(device) {
         cancelTempHomeLookup();
+        if (!getHome()) {
+          tempEditor('geocodeStatus').textContent = 'Set Home first. Saved Temp Home is unchanged.';
+          return Promise.resolve(false);
+        }
         var generation = _tempHomeLookupGeneration, profile = bcProfile(), scope = activeScope();
+        var permanent = JSON.stringify(getHome());
         var editor = $('settingsTempHomeEditor');
         var identity = _identityGeneration, base = savedBaseIdentity(), radius = chaseMaxMi();
         function contextCurrent() {
-          return !!window.document && editor.isConnected && editor === $('settingsTempHomeEditor')
+          return !!window.document && !!getHome() && permanent === JSON.stringify(getHome())
+            && editor.isConnected && editor === $('settingsTempHomeEditor')
             && generation === _tempHomeLookupGeneration && profile === bcProfile()
             && scopeCurrent(scope) && identity === _identityGeneration
             && radius === chaseMaxMi() && !$('settingsPanel').hidden;
@@ -65975,7 +66377,7 @@
         var editor = $('settingsTempHomeEditor');
         editor.open = false;
         renderSavedLocations();
-        (editor.hidden ? $('setTempHome') : editor.querySelector('summary')).focus({ preventScroll: true });
+        $('setTempHome').focus({ preventScroll: true });
       });
       $('tempHomeRestore').addEventListener('click', function () {
         cancelHomeLookup();
@@ -65990,6 +66392,7 @@
               || editorGeneration !== _savedLocationEditorGeneration) return false;
           $('settingsTempHomeEditor').open = false;
           renderSavedLocations();
+          $(getHome() ? 'setTempHome' : 'setHome').focus({ preventScroll: true });
           return true;
         });
       });
@@ -66145,6 +66548,7 @@
         fgSchedReset: function (t) {
           _fgStarts.length = 0; _fgNextAt = 0;
           _fgTokens = FG_BUCKET; _fgTokenAt = t; _fgGap = FG_MIN_GAP_MS;
+          _fgServerErrors = Object.create(null);
         },
         fgWindowState: function () { return _fgStarts.slice(); },
         fgWindowReset: function () { _fgStarts.length = 0; },
