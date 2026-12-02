@@ -2,7 +2,7 @@
 
 module.exports = async function birdGenRenderLayout(scan) {
   var A = window.__app, now = Date.now(), states = {leaderboard:'ok',
-    observations:'loading',hotspots:'loading',suppressNotifications:true};
+    observations:'loading',hotspots:'loading',foy:'ok',foyRows:[],suppressNotifications:true};
   var codes = ['amerob','annhum','norfli','mallar','grycat','amecro',
     'houspa','sonspa','bkcchi','rewbla','daejun','rubkin'];
   var rows = codes.map(function (code, i) {
@@ -65,7 +65,10 @@ module.exports = async function birdGenRenderLayout(scan) {
     await frames();
     feed = document.getElementById('surgeFeed');
     var lowerCards = Array.from(feed.children);
-    require(lowerCards.length === 112, 'large loading control cannot silently truncate cards');
+    require(lowerCards.length === 112, 'large loading control cannot silently truncate cards: '
+      + JSON.stringify(lowerCards.reduce(function(counts,row) {
+        var kind=row.dataset.alertKind;counts[kind]=(counts[kind]||0)+1;return counts;
+      },{})));
     lower = lowerCards[80];
     lower.scrollIntoView({block:'center'});
     await frames();

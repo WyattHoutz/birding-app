@@ -46,8 +46,8 @@ module.exports = async function candidateAlertsLayout(scan,preparePersonalFixtur
   record('F1573 native main brand refresh actions',
     {headerHeight:header.getBoundingClientRect().height,mutationsKilled:1});
   const locations=[
-    {locName:'Representative Public Wildlife Observation Area',locId:'L1570',lat:47.76,lng:-122.16},
-    {locName:'Distant Public Wildlife Observation Area',locId:'L1571',lat:48.31,lng:-122.84},
+    {locName:'Representative Public Wildlife Observation Area',locId:'L1570',locationPrivate:false,lat:47.76,lng:-122.16},
+    {locName:'Distant Public Wildlife Observation Area',locId:'L1571',locationPrivate:false,lat:48.31,lng:-122.84},
     {locName:'Private site',locId:'',locationPrivate:true,lat:47.76,lng:-122.16}
   ];
   for(const location of locations) {
@@ -59,10 +59,16 @@ module.exports = async function candidateAlertsLayout(scan,preparePersonalFixtur
     const card=$('surgeFeed').querySelector('[data-alert-kind="mega"][data-species-code="whoswa"]');
     check(card,'actual qualified Mega did not render');
     const headline=card.querySelector('.surgealerttitle');
-    check(headline.textContent==='Mega rarity Whooper Swan recently seen at '+location.locName,
+    const text=headline.cloneNode(true);
+    text.querySelectorAll('.maplink').forEach(link=>link.remove());
+    check(text.textContent.trim()==='Mega rarity Whooper Swan recently seen at '+location.locName,
       'Mega headline must retain the exact requested connector: '+headline.textContent);
     check(headline.querySelector('.splink').tabIndex===0,'Mega bird action is not keyboard reachable');
     check(!!headline.querySelector('.hslink')===!!location.locId,'Mega invented or lost a hotspot identity');
+    check(!!headline.querySelector('.surge-private-place')===!!location.locationPrivate,
+      'Mega must emphasize only explicit private identity');
+    check(!!headline.querySelector('.maplink')===!!location.locationPrivate,
+      'this private source has usable coordinates and needs its separate Maps action');
     record('F1570 actual Mega '+(location.locationPrivate?'private':location.locId),
       {headline:headline.textContent,hotspot:!!location.locId});
   }
