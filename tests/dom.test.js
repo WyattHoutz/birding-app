@@ -1097,12 +1097,14 @@ test('F1567 actual Bird Gen held storage provider and concurrent personal contro
       app.$('navBack').click();
       const backMs=W.performance.now()-started;
       assert.equal(app.$('sec-surgeBtn').hidden,true,'actual Back must not wait for '+prerequisite);
+      A.showSection('sec-rankBtn',{load:false});
       const retired=app.$('surgeResults').innerHTML;
       release(prerequisite==='personal'
         ? ownedPersonalListFixture({region:'US-WA-033',codes:[]}) : []);
       await pending;
       if(personal) await personal;
       assert.equal(app.$('sec-surgeBtn').hidden,true,'late completion cannot navigate back');
+      assert.equal(app.$('sec-rankBtn').hidden,false,'late completion cannot replace the subsequent view');
       assert.equal(app.$('surgeResults').innerHTML,retired,'late publication must remain retired');
       console.log('F1567 Bird Gen held control',JSON.stringify({prerequisite,status,backMs}));
       assert.deepEqual(app.state.errors,[]);
@@ -1978,12 +1980,22 @@ test('F1545 Full feed and refresh preserve retained cards through the feedback p
     assert.equal(app.$('surgeFeed'),retained,
       'opening must not reconstruct retained cards before feedback can paint');
     assert.equal(app.$('surgeStatus').hidden,false);
+    const openingFeedback = app.$('surgeStatus').textContent;
+    assert.match(openingFeedback,/^Preparing Bird Gen/);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(app.$('surgeStatus').textContent,openingFeedback,
+      'microtasks alone cannot start the retained projection before a paint opportunity');
+    assert.ok(frames.length,'the actual opening handoff must schedule a paint opportunity');
     frames.shift()();
     assert.equal(app.$('surgeFeed'),retained,
       'the first frame must expose the shell and feedback before projection');
+    assert.equal(app.$('surgeStatus').textContent,openingFeedback);
     while (frames.length) frames.shift()();
     await new Promise(resolve=>setTimeout(resolve,40));
-    assert.notEqual(app.$('surgeFeed'),retained,'the owned handoff must actually start after feedback');
+    assert.notEqual(app.$('surgeStatus').textContent,openingFeedback,
+      'the owned handoff must publish actual progress after opening feedback');
+    assert.equal(app.$('surgeFeed'),retained,'unchanged retained evidence keeps its live feed after handoff');
     A.cancelStalledWork();
     const refreshed = app.$('surgeFeed');
     app.$('surgeBtn').click();
@@ -2343,8 +2355,14 @@ test('F1536 main header combines year-region chooser and routes Home to the acti
       app.click(home);
       const editor = app.$(kind === 'temp' ? 'settingsTempHomeEditor' : 'settingsHomeEditor');
       assert.equal(app.$('settingsPanel').hidden,false);
-      assert.equal(editor.open,true);
-      await waitFor(()=>app.document.activeElement===editor.querySelector('input'),'active Home editor focus');
+      if (kind === 'home') {
+        assert.equal(editor.open,false);
+        assert.equal(app.$('setTempHome').hidden,false);
+        await waitFor(()=>app.document.activeElement===app.$('setTempHome'),'direct Temp choice focus');
+      } else {
+        assert.equal(editor.open,true);
+        await waitFor(()=>app.document.activeElement===editor.querySelector('input'),'active Home editor focus');
+      }
       assert.equal(JSON.stringify([A.getHome(),A.tempHome()]),saved);
       assert.equal(A.activeScope().cacheIdentity,owner);
       assert.equal(A.personalPeriod(),'all');
@@ -7702,7 +7720,7 @@ test('F1292 a complete actual prefetch makes zero provider requests through Cont
     if (/alert\.birdcast\.org\/api\//.test(url)) return forecast;
     if (/dashboard\.birdcast\.org\/region\//.test(url)) return dashboard;
     if (/dashboard\.birdcast\.org\/api\//.test(url)) return { dataRows: [] };
-    if (/\/bird-list\?.*rank=hc/.test(url)) return f821Page([]);
+    if (/\/bird-list\?.*rank=hc/.test(url)) return f1576MonthlyPage('Sep 2026');
     if (/\/bird-list\?/.test(url)) return foySourceFixture(1);
     if (/alert\/summary/.test(url)) return otherStateMegaAlertHtml();
     if (/alert\/rba\//.test(url)) return rba;
@@ -13150,6 +13168,8 @@ test('F1571 Top Patch names the highest qualified contributions in full and Rece
       {code:'rareb',name:'Beta Rarity'},{code:'rarea',name:'Alpha Rarity'},
       {code:'watchrare',name:'Watch Rarity'},{code:'normal',name:'Ordinary Bird'}
     ];
+    A.showSection('sec-surgeBtn',{load:false});
+    A.cancelStalledWork();
     await seedSeen(app,['rareseen'],null,taxa);
     app.window.localStorage.setItem(A.WATCH_KEY,JSON.stringify([{code:'watchrare',name:'Watch Rarity'}]));
     const birds=taxa.map(bird=>({code:bird.code,comName:bird.name,
@@ -26591,6 +26611,7 @@ test('F886 F1259 diagnostic context retains scoped coverage/counts without expor
   }});
   try {
     const A = app.window.__app;
+    A.showSection('sec-rankBtn',{load:false});
     await seedSeen(app,['snogoo','amecro'],['Snow Goose','American Crow']);
     const before = app.state.fetches.length;
     const context = () => A.dbgContext();
@@ -47819,7 +47840,8 @@ test('F954 every alert keeps its original extra after matching-style observation
       const birdPlace = !['ppte','hotspot','patch','migration','sensitive'].includes(kind);
       assert.equal(host.querySelector('.surgealerttitle').textContent,
         'Example bird'+(birdPlace
-          ? (kind === 'need' ? ' recently at ' : ' at ') + 'Example public marsh' : ''),kind);
+          ? (kind === 'mega' ? ' recently seen at ' : kind === 'need' ? ' recently at ' : ' at ')
+            + 'Example public marsh' : ''),kind);
       const birdName=host.querySelector('.surgebirdname');
       assert.equal(!!birdName,birdPlace,kind+' only species headlines get bird-name styling');
       if (birdName) {
@@ -89592,6 +89614,7 @@ test('F994 Today Find ranks bounded top hotspots from the chosen place and resto
   const hotspots = Array.from({ length: 14 }, (_, i) => ({
     locId: 'LFIND' + i, locName: 'Public Find patch ' + i,
     lat: 48 + i * 0.008, lng: -122.2, numSpeciesAllTime: 200 - i,
+    subnational1Code: 'US-WA',
   }));
   const rows = hotspots.flatMap((hotspot, i) => (i === 10
     ? ['testa', 'testb', 'testc'] : ['testa']).map((code) => ({
@@ -89614,6 +89637,8 @@ test('F994 Today Find ranks bounded top hotspots from the chosen place and resto
   } });
   const A = app.window.__app;
   try {
+    A.showSection('settingsPanel',{load:false});
+    A.cancelStalledWork();
     await seedSeen(app, ['amerob'], ['American Robin'],
       ['testa', 'testb', 'testc'].map(code => ({ code, name: 'Find Bird ' + code })));
     const home = JSON.stringify(A.getHome());
@@ -89632,7 +89657,15 @@ test('F994 Today Find ranks bounded top hotspots from the chosen place and resto
     app.click(app.$('destBtn').closest('section').querySelector('[data-anchor="find"]'));
     app.$('anchorFind').value = 'Everett, wa';
     app.click(app.$('anchorFindGo'));
-    await waitFor(() => app.$('destResults').querySelectorAll('.hscard').length > 0, 'ranked Find results');
+    try {
+      await waitFor(() => app.$('destResults').querySelectorAll('.hscard').length > 0, 'ranked Find results');
+    } catch (error) {
+      error.message += ': '+app.$('destStatus').textContent+'; '
+        +app.document.querySelector('.scoutinline')?.textContent+'; '
+        +app.$('destResults').innerHTML+'; '
+        +JSON.stringify(app.window.__dbg.buf.slice(-12).map(row=>row.msg));
+      throw error;
+    }
     const cards = [...app.$('destResults').querySelectorAll('.hscard')];
     assert.equal(cards.length, app.window.BirdLogic.CONST.TOP_DEST);
     assert.match(cards[0].textContent, /Public Find patch 10/,
@@ -92647,7 +92680,8 @@ test('F1123/F1292 Menu and section retries wait for the full owner and recover f
     if (/data\/obs\/LF1292STALL\//.test(url)) return failedFavorite ? { __status: 400 } : [];
     if (/bird-list\?.*rank=hc/.test(url)) {
       massReads++;
-      return hold ? new Promise(resolve => { releaseMass = () => resolve(f821Page([])); }) : f821Page([]);
+      return hold ? new Promise(resolve => { releaseMass = () => resolve(f1576MonthlyPage('Sep 2026')); })
+        : f1576MonthlyPage('Sep 2026');
     }
     if (/bird-list\?/.test(url)) return foySourceFixture(1);
     if (/^https:\/\/alert\.birdcast\.org\/\?/.test(url)) return '<script>window.__NUXT__=(function(a,b){'

@@ -4533,7 +4533,8 @@ const BOOTSTRAP = `
       var megaFacts = megaEvidence && megaEvidence.querySelector('.surgefacts');
       if (!megaFacts || megaFacts.textContent.replace(/\\s+/g, ' ').trim()
           !== 'NABO x1 - 9/1 5:50p - S388997009'
-          || !/Nazca Booby · most recent(?: in chase area)? at Smith Island/.test(mega.querySelector('.surgealerttitle').textContent)) {
+          || mega.querySelector('.surgealerttitle').textContent
+            !== 'Mega rarity Nazca Booby recently seen at Smith Island') {
         throw new Error('Bird Gen MEGA fact line drifted from the approved markup: '
           + (megaFacts ? megaFacts.textContent.replace(/\\s+/g, ' ').trim() : 'missing')
           + ' HTML=' + (megaFacts ? megaFacts.innerHTML : 'missing'));

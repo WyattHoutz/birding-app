@@ -4,6 +4,13 @@ async function hotfixLayout(scan) {
   const A = window.__app, results = [];
   const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const check = (ok, message) => { if (!ok) throw new Error(message); };
+  function savedBaseEntry(kind) {
+    const editor=document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor');
+    const target=kind==='home'?document.getElementById('setTempHome'):editor.querySelector('input');
+    check(kind==='home'?!editor.open&&!target.hidden:editor.open,
+      'saved-base shortcut must offer Temp first or open its active Temp editor');
+    check(document.activeElement===target,'saved-base entry must receive focus');
+  }
   async function record(label, run) {
     try {
       const measurements = await run();
@@ -61,8 +68,7 @@ async function hotfixLayout(scan) {
           check(home.dataset.savedBaseKind===kind,'shortcut must identify the active saved location');
           const saved=JSON.stringify([A.getHome(),A.tempHome()]);
           home.click();await settle();
-          check(document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor').open,
-            'shortcut must open its active editor');
+          savedBaseEntry(kind);
           check(JSON.stringify([A.getHome(),A.tempHome()])===saved,'opening the shortcut cannot change saved locations');
           measurements.push({kind,theme,...geometry,wrapped});
           for(const section of ['sec-surgeBtn','sec-spLookupBtn','sec-rankBtn','sec-destBtn']) {
@@ -81,8 +87,7 @@ async function hotfixLayout(scan) {
             }
             const before=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope(),A.personalPeriod()]);
             shortcut.focus();shortcut.click();await settle();
-            check(document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor').open,
-              'submenu shortcut must open its active editor');
+            savedBaseEntry(kind);
             document.getElementById('navBack').click();await settle();
             check(!document.getElementById(section).hidden && document.activeElement===shortcut,
               'Back must restore the actual submenu and shortcut focus');
@@ -239,8 +244,7 @@ async function hotfixLayout(scan) {
         'submenu Home must be independently hit-testable');
       home.focus(); home.click();
       await paint();
-      const editor = document.getElementById(A.tempHome() ? 'settingsTempHomeEditor' : 'settingsHomeEditor');
-      check(editor.open && document.activeElement===editor.querySelector('input'), 'active editor must receive focus');
+      savedBaseEntry(A.tempHome()?'temp':'home');
       document.getElementById('navBack').click();
       await paint();
       check(!document.getElementById(section).hidden && document.activeElement===home,

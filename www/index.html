@@ -54127,8 +54127,18 @@
         template.innerHTML = html;
         var nextFeed = template.content.querySelector('#surgeFeed');
         var feed = box.querySelector('#surgeFeed'), context = recentBirdGenKey();
-        var retained = new Map();
+        var retained = new Map(), reading = null;
         if (feed && feed._surgeContext === context) {
+          var section = box.closest('section');
+          if (section && !section.hidden && window.scrollY) {
+            var visibleTop = $('navbar').getBoundingClientRect().bottom;
+            Array.from(feed.children).some(function (row) {
+              var rect = row.getBoundingClientRect();
+              if (!rect.height || rect.bottom <= visibleTop || rect.top >= window.innerHeight) return false;
+              reading = {row:row, top:rect.top};
+              return true;
+            });
+          }
           Array.from(feed.children).forEach(function (row) {
             if (!row._surgeMarkup) return;
             var matches = retained.get(row._surgeMarkup) || [];
@@ -54166,6 +54176,7 @@
           (feed || nextFeed)._surgeContext = context;
         }
         if (!feed || !nextFeed) box.replaceChildren(template.content);
+        return reading;
       }
 
       function renderSurge(
@@ -54788,8 +54799,11 @@
               : '<div class="status">No bird alerts are available from the sources that loaded.</div>')
             : '')
           ;
-        paintSurgeHtml(box, html);
+        var reading = paintSurgeHtml(box, html);
         wireSurgeControls();
+        if (reading && reading.row.isConnected && !reading.row.hidden) {
+          window.scrollBy(0, reading.row.getBoundingClientRect().top - reading.top);
+        }
         if (!(sourceState && sourceState.suppressNotifications)
             && Object.keys(sourceStates).every(function (key) {
               return /^(ok|notApplicable|unavailable)$/.test(sourceStates[key]);

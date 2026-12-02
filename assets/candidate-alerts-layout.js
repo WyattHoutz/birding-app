@@ -21,6 +21,7 @@ module.exports = async function candidateAlertsLayout(scan,preparePersonalFixtur
   A.cancelStalledWork();A.setActiveReport('wa');A.setCountyView('');
   A.applyCapturedIdentity({status:'ok',displayName:'Sample Birder',profileId:'representative-owner'});
   await preparePersonalFixture(A,window,{yearList:[]},taxa);
+  await A.selectNamingLocale('en');
   A.cancelStalledWork();A.showMenu();A.cancelStalledWork();await frames();
   const header=document.querySelector('header'),title=$('brandRefreshTitle');
   const saved=title.style.minHeight;
@@ -55,11 +56,11 @@ module.exports = async function candidateAlertsLayout(scan,preparePersonalFixtur
     A.showSection('sec-surgeBtn',{load:false});
     A.renderSurge([],[],[],[],[],{mega:'ok',deferPhotos:true,suppressNotifications:true});
     await frames();
-    const card=$('surgeFeed').querySelector('[data-alert-kind="mega"]');
+    const card=$('surgeFeed').querySelector('[data-alert-kind="mega"][data-species-code="whoswa"]');
     check(card,'actual qualified Mega did not render');
     const headline=card.querySelector('.surgealerttitle');
     check(headline.textContent==='Mega rarity Whooper Swan recently seen at '+location.locName,
-      'Mega headline must retain the exact requested connector');
+      'Mega headline must retain the exact requested connector: '+headline.textContent);
     check(headline.querySelector('.splink').tabIndex===0,'Mega bird action is not keyboard reachable');
     check(!!headline.querySelector('.hslink')===!!location.locId,'Mega invented or lost a hotspot identity');
     record('F1570 actual Mega '+(location.locationPrivate?'private':location.locId),

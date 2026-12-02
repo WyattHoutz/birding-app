@@ -23,23 +23,26 @@ module.exports = async function birdGenRenderLayout(scan) {
   A.renderSurge([],rows,[],[],[],states);
   await frames();
   var feed = document.getElementById('surgeFeed'), initial = Array.from(feed.children);
-  require(initial.length === 12, 'fixture must contain a second half');
+  require(initial.filter(function(row){return row.dataset.alertKind==='cascade';}).length === 12,
+    'fixture must contain all twelve synthetic Cascade cards');
   var lower = initial[8], photo = lower.querySelector('img');
   require(photo, 'lower-half photo must be admitted');
   lower.scrollIntoView({block:'start'});
   await frames();
-  var top = lower.getBoundingClientRect().top, before = performance.now();
+  var top = lower.getBoundingClientRect().top, scroll = window.scrollY, before = performance.now();
   A.renderSurge([],rows,[],[],[],Object.assign({},states,{observations:'partial'}));
   var elapsed = performance.now()-before;
   await frames();
   var same = initial.filter(function (row) { return row.isConnected; }).length;
   console.log('F1578_RENDER_MEASUREMENT '+JSON.stringify({
     cards:initial.length,retainedCards:same,retainedLowerPhoto:photo.isConnected,
-    synchronousRenderMs:elapsed
+    synchronousRenderMs:elapsed,scrollCompensation:window.scrollY-scroll
   }));
   require(same === initial.length, 'source-state update replaced '+(initial.length-same)+' unchanged cards');
   require(lower.querySelector('img') === photo && photo.isConnected, 'lower photo was discarded');
-  require(Math.abs(lower.getBoundingClientRect().top-top) <= 1, 'scrolled reading position moved');
+  require(Math.abs(lower.getBoundingClientRect().top-top) <= 1, 'scrolled reading position moved: '
+    +JSON.stringify({before:top,after:lower.getBoundingClientRect().top,scrollBefore:scroll,
+      scrollAfter:window.scrollY}));
   var result = scan('F1578 incremental lower Bird Gen feed');
   result.birdGenRender = {cards:initial.length,retainedCards:same,retainedLowerPhoto:true,
     synchronousRenderMs:elapsed};

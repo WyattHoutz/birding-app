@@ -272,7 +272,8 @@ const AUDIT = `<script>
       document.body.appendChild(reference);
       var compactSize = reference.querySelector('.thumb').getBoundingClientRect().width;
       reference.remove();
-      result.latestBirdIcons = compactSize > 0 && icons.length > 0
+      result.latestBirdIcons = !icons.length && !panel.querySelector('.rankbirdline') ? null
+        : compactSize > 0 && icons.length > 0
         && icons.length === panel.querySelectorAll('.rankbirdline').length && icons.every(function (icon) {
         var box = icon.getBoundingClientRect();
         return box.width >= compactSize * 1.25
@@ -4531,6 +4532,7 @@ const AUDIT = `<script>
         source:A.personalListUrl(owner),readAt:new Date().toISOString(),readDate:A.todayStr()
       });
       localStorage.setItem(key,previous);
+      await A.readPersonalListCache(key);
       require(A.personalListEvidence().complete,'matching last-good evidence must remain usable');
       A.renderKeyBanner();
       record('main','saved',false);
