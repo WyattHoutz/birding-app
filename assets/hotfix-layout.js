@@ -6,9 +6,9 @@ async function hotfixLayout(scan) {
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   function savedBaseEntry(kind) {
     const editor=document.getElementById(kind==='temp'?'settingsTempHomeEditor':'settingsHomeEditor');
-    const target=kind==='home'?document.getElementById('setTempHome'):editor.querySelector('input');
+    const target=kind==='home'?document.getElementById('setHome'):editor.querySelector('input');
     check(kind==='home'?!editor.open&&!target.hidden:editor.open,
-      'saved-base shortcut must offer Temp first or open its active Temp editor');
+      'saved-base shortcut must offer Home first or open its active Temp editor');
     check(document.activeElement===target,'saved-base entry must receive focus');
   }
   async function record(label, run) {
@@ -258,7 +258,9 @@ async function hotfixLayout(scan) {
   await record('F1545 actual held Stakeout entry and late-source ownership', async () => {
     const original = window.fetch;
     let settle;
+    const requestPaths=[];
     window.fetch = function(url, options) {
+      requestPaths.push(new URL(String(url),location.href).pathname);
       if (/data\/obs\/US-WA\/recent\/coripl/.test(String(url)))
         return new Promise(resolve => { settle = () => resolve({ok:true,status:200,json:async()=>[]}); });
       return original(url, options);
@@ -273,7 +275,9 @@ async function hotfixLayout(scan) {
         'held sightings need a painted truthful loading surface');
       const firstPaintMs = performance.now()-start;
       for (let i=0; !settle && i<100; i++) await new Promise(resolve=>setTimeout(resolve,20));
-      check(settle, 'held source must genuinely start');
+      check(settle, 'held source must genuinely start; requests='+requestPaths.join(',')
+        + '; region='+A.getObsRegion()+'; status='+status.textContent
+        + '; prior starts='+A.fgWindowState().length);
       A.showSection('sec-rankBtn', {load:false});
       settle(); await pending; await paint();
       check(!document.getElementById('sec-rankBtn').hidden, 'late source must not navigate back to Stakeout');

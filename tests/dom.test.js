@@ -2157,10 +2157,10 @@ test('F1546 F1547 active Home shape and editor are shared by main and submenu co
         assert.equal(icon.querySelector('rect') !== null, kind === 'temp', 'away uses a suitcase, not a house');
         app.click(shortcut);
         const editor = app.$(kind === 'temp' ? 'settingsTempHomeEditor' : 'settingsHomeEditor');
-        const target = kind === 'home' ? app.$('setTempHome') : editor.querySelector('input');
+        const target = kind === 'home' ? app.$('setHome') : editor.querySelector('input');
         await waitFor(() => app.document.activeElement === target, 'active shortcut focus');
         assert.equal(editor.open, kind !== 'home',
-          'an existing permanent Home leads with Temp setup; unset Home and active Temp open their own editor');
+          'an existing permanent Home leads with the Home section; unset Home and active Temp open their own editor');
         assert.equal(JSON.stringify([A.getHome(), A.tempHome(), A.activeScope(), A.personalPeriod()]), saved);
         if (section) {
           app.click(app.$('navBack'));
@@ -13061,13 +13061,22 @@ test('F996/F1000/F1003/F1004 reviewed preview actions and evidence styling survi
       'patch', 'migration', 'mass', 'favorite', 'foy', 'ppte']) {
       example.innerHTML = A.surgeAlertCard({
         kind, name: 'Example bird', when: recentObsStamp(1), time: Date.now(),
+        code:'amepip',speciesNameKey:'Example bird',tickCount:5
       }, 0);
       const tag = example.querySelector('.surge-leading-tag');
       assert.ok(tag.textContent.trim(), kind);
       assert.equal(tag.textContent, tag.textContent.toUpperCase(), kind);
       assert.equal(surgeEvidence(example).querySelector('.surgebadge').textContent,
         tag.textContent, 'evidence sheets share the category name');
-      assert.match(example.querySelector('[data-surge-details]').getAttribute('aria-label'),
+      if(kind==='cascade') {
+        assert.equal(example.querySelector('[data-surge-details]'),null);
+        const actions=[...example.querySelectorAll('button[data-cascade-jump]')];
+        assert.equal(actions.length,3);
+        for(const action of actions) {
+          assert.equal(action.dataset.cascadeCode,'amepip');
+          assert.match(action.getAttribute('aria-label'),/Leaderboard Ticks with Who added it expanded/);
+        }
+      } else assert.match(example.querySelector('[data-surge-details]').getAttribute('aria-label'),
         new RegExp(tag.textContent));
       assert.match(example.querySelector('.surgealerttitle').textContent, /Example bird/);
     }
@@ -16262,6 +16271,14 @@ test('F1549 actual reset reasons distinguish explicit, geographic, unknown and f
         assert.equal(JSON.stringify(A.tempHome()),point);
       } else if (mode === 'geographic') {
         assert.equal((await A.reconcileSavedBase()).choice,'home');
+        assert.equal(JSON.stringify(A.tempHome()),point,'passive reconciliation cannot authorize clearing');
+        A.setActiveReport('hi');
+        A.openRegionChooser();
+        const changing=A.selectRegionChoice('wa');
+        await waitFor(()=>app.$('appSheet').querySelector('[data-temp-home-confirm]'),'owned geographic confirmation');
+        app.$('appSheet').querySelector('[data-temp-home-confirm]').click();
+        await changing;
+        await waitFor(()=>A.getReportSlug()==='wa' && !A.tempHome(),'acknowledged geographic reset');
         assert.equal(A.tempHome(),null);
       } else if (mode === 'explicit') {
         A.openSavedLocationEditor('temp');
@@ -17111,6 +17128,7 @@ test('F1419 all alert kinds have independent compact views and working full-view
     for (const kind of Object.keys(app.window.BirdInfoDialogs.alertKinds)) {
       const {expected,...content} = cases[kind];
       holder.innerHTML = A.surgeAlertCard({kind,...content,code:'amepip',
+        tickCount:kind==='cascade'?5:undefined,
         when:formatObsStamp(new Date(Date.now()-60000)),time:Date.now(),unreviewed:true,
         why:'Representative qualification',
         extra:'Retained supporting evidence.' + (kind === 'favorite' ? ' Outside chase area.'
@@ -17122,7 +17140,8 @@ test('F1419 all alert kinds have independent compact views and working full-view
       assert.equal(full.row.outerHTML,before,kind+' full view must preserve all content');
       const compact = A.birdGenAlertView(source,'recent');
       assert.equal(compact.view,'recent',kind+' must use its explicit Recent definition');
-      assert.equal(compact.row.querySelector('.surgekindwrap,template,.sub'),null,kind);
+      assert.equal(compact.row.querySelector('template,.sub'),null,kind);
+      assert.equal(!!compact.row.querySelector('.surgekindwrap'),kind==='cascade',kind+' keeps only the Cascade jump actions');
       assert.equal(compact.row.querySelector('.surgealerttitle').textContent,expected,kind);
       assert.ok(compact.row.querySelector('.recent-birdgen-time'),kind);
       assert.equal(source.outerHTML,before,kind+' compact rendering must not mutate the full view');
@@ -17148,9 +17167,16 @@ test('F1419 all alert kinds have independent compact views and working full-view
         if (kind === 'favorite') assert.match(card.querySelector('.sub').textContent,/Outside chase area/);
         if (kind === 'mass') assert.match(card.querySelector('.sub').textContent,/Single report - flock may have moved/);
         assert.ok(card.querySelector('.surgekindwrap'),kind+' must keep the full icon and age');
-        app.click(card.querySelector('[data-surge-details]'));
+        if(kind==='cascade') {
+          assert.equal(card.querySelector('[data-surge-details]'),null);
+          assert.equal(card.querySelectorAll('button[data-cascade-jump]').length,3);
+          app.click(card.querySelector('[data-cascade-jump]'));
+          assert.equal(app.$('sec-lastNewBtn').hidden,false);
+          assert.equal(app.$('appSheet').hidden,true);
+          A.showMenu();
+        } else app.click(card.querySelector('[data-surge-details]'));
         if (kind === 'foy') assert.equal(app.$('sec-foyBtn').hidden,false);
-        else {
+        else if(kind!=='cascade') {
           assert.match(app.$('sheetTitle').textContent,/alert details/);
           assert.match(app.document.querySelector('#appSheet .sheetbody').textContent,/Retained supporting evidence/);
           app.document.querySelector('#appSheet .sheetclose').click();
@@ -18087,7 +18113,7 @@ test('F858/F869 metric switching uses independent boards and honest selected-met
 });
 
 test('F1401 fresh local MEGA, Cascade and Crowd evidence wins; Cascade falls back to the most recent report', async () => {
-  const observation=(local,minutes,id)=>({speciesCode:'nazboo1',comName:'Nazca Booby',
+  const observation=(local,minutes,id)=>({speciesCode:'nazboo1',comName:'Nazca Booby',locationPrivate:false,
     obsDt:formatObsStamp(new Date(Date.now()-minutes*60000)),locId:local?'LNEAR':'LFAR',
     locName:local?'Nearby Public Park':'Distant Public Marsh',subId:id,
     lat:local?47.76:45.75,lng:-122.16,howMany:local?2:8});
@@ -48473,7 +48499,7 @@ test('F302/F954 Bird Gen renders one always-visible news card with facts below i
     rows: [
       { speciesCode: 'nazboo1', comName: 'Nazca Booby', obsDt: localStamp(45),
         locName: 'Smith Island', locId: 'LMEGA', subId: 'S123456789',
-        lat: 48.31, lng: -122.84, howMany: 1 },
+        lat: 48.31, lng: -122.84, howMany: 1, locationPrivate:false },
     ],
   });
   const app = await boot({ storage: { ebird_mega_snapshot_v1: snap } });
@@ -49455,9 +49481,9 @@ test('F274 deduplicates a same-site species to its strongest category and keeps 
     membershipVersion: 2,
     rows: [
       { speciesCode: 'nazboo1', comName: 'Nazca Booby', obsDt: localStamp(60),
-        locName: 'Local Jetty', locId: 'LM', subId: 'SM1', lat: 47.80, lng: -122.17 },
+        locName: 'Local Jetty', locId: 'LM', subId: 'SM1', lat: 47.80, lng: -122.17, locationPrivate:false },
       { speciesCode: 'nazboo1', comName: 'Nazca Booby', obsDt: localStamp(45),
-        locName: 'Local Jetty', locId: 'LM', subId: 'SM2', lat: 47.80, lng: -122.17 },
+        locName: 'Local Jetty', locId: 'LM', subId: 'SM2', lat: 47.80, lng: -122.17, locationPrivate:false },
     ],
   });
   const app = await boot({ storage: { ebird_mega_snapshot_v1: snap } });
@@ -62685,11 +62711,15 @@ test('the compressed cache round-trips, and small values stay raw (F247)', async
   //    base64's extra third makes an 86-byte payload 128 bytes (0.67x);
   //    break-even is ~170 bytes, so 256 has margin. Compressing a settings
   //    flag would COST space.
-  let compressionCalls = 0;
+  const compressedInputs = [];
   app.window.Response = Response;
   app.window.CompressionStream = function (...args) {
-    compressionCalls++;
-    return new CompressionStream(...args);
+    const chunks=[];
+    compressedInputs.push(chunks);
+    const tap=new TransformStream({transform(chunk,controller) {
+      chunks.push(new TextDecoder().decode(chunk));controller.enqueue(chunk);
+    }});
+    return {writable:tap.writable,readable:tap.readable.pipeThrough(new CompressionStream(...args))};
   };
   const small = { on: true };
   await A.zcPut('bc_test:small', small);
@@ -62697,9 +62727,12 @@ test('the compressed cache round-trips, and small values stay raw (F247)', async
     'a tiny value is stored RAW — compressing it would make it bigger');
   assert.deepEqual(await A.zcGet('bc_test:small'), small,
     'and a raw-stored value reads back too');
-  assert.equal(compressionCalls, 0, 'tiny values must not enter the native compressor');
-  await A.packJson({ text: 'repeat '.repeat(100) });
-  assert.equal(compressionCalls, 1, 'larger structured values must enter the native compressor');
+  assert.equal(compressedInputs.some(chunks=>chunks.join('')===JSON.stringify(small)),false,
+    'the tiny payload must not enter the native compressor');
+  const large={text:'repeat '.repeat(100)};
+  assert.match(await A.packJson(large),/^z:/);
+  assert.equal(compressedInputs.filter(chunks=>chunks.join('')===JSON.stringify(large)).length,1,
+    'the actual larger payload must enter the native compressor once, independent of startup writes');
 
   // 4. ⚠️ A FALSY RESULT IS NOT CACHED AS AN ANSWER. F36: caching one null
   //    disabled a whole section for 30 days. A poisoned entry must read as a
@@ -77703,7 +77736,7 @@ test('F247 Temp Home hydrates native startup and restart with fresh copied coord
 
 test('F247 Temp Home writes await copied migrated receipts and retire scope, owner, clear or failure', async () => {
   for (const action of ['save', 'replace', 'profile', 'erase', 'scope', 'roundtrip', 'clear', 'clear-restore', 'quota', 'reject']) {
-    const app = await boot({ sample: false, home: false, nativeCompression: true });
+    const app = await boot({ sample: false, nativeCompression: true });
     const W = app.window, A = W.__app, key = A.TEMP_HOME_KEY;
     const previous = { lat: 47.62, lng: -122.34, label: 'Previous Temp' };
     W.localStorage.setItem(key, JSON.stringify(previous));
@@ -77765,7 +77798,7 @@ test('F247 Temp Home writes await copied migrated receipts and retire scope, own
 });
 
 test('F247 Temp Home newer save supersedes held intent and then acknowledges only the latest point', async () => {
-  const app = await boot({ sample: false, home: false, nativeCompression: true });
+  const app = await boot({ sample: false, nativeCompression: true });
   const W = app.window, A = W.__app;
   const firstPoint = tempPersistencePoint('FIRST'), nextPoint = tempPersistencePoint('NEXT');
   let held = false, first, next, nextDone = false;
@@ -77814,7 +77847,7 @@ test('F247 Temp restore verifies absence without migrating a silently retained p
 test('F247 actual Temp Save awaits native receipt and suppresses retired editor feedback', async () => {
   for (const action of ['save', 'cancel', 'profile', 'scope', 'newer', 'detach']) {
     const point = tempPersistencePoint('UI');
-    const app = await boot({ sample: false, home: false, nativeCompression: true, fetch: url =>
+    const app = await boot({ sample: false, nativeCompression: true, fetch: url =>
       /photon\.komoot\.io/.test(url) ? { features: [{
         geometry: { coordinates: [point.lng, point.lat] },
         properties: { name: point.label }
@@ -77823,6 +77856,9 @@ test('F247 actual Temp Save awaits native receipt and suppresses retired editor 
     let pending, packing;
     try {
       const home = JSON.stringify(A.getHome());
+      const savedHome=Object.fromEntries(Object.keys(W.localStorage)
+        .filter(key=>/ebird_home_(lat|lng|place)(:|$)/.test(key))
+        .map(key=>[key,W.localStorage.getItem(key)]));
       A.openSavedLocationEditor('temp');
       app.$('tempHomePlace').value = 'F247 Temp fixture';
       app.$('tempGeocodeBtn').click();
@@ -77861,7 +77897,10 @@ test('F247 actual Temp Save awaits native receipt and suppresses retired editor 
         assert.equal(status.textContent, 'Newer Temp task');
         assert.equal(A.tempHome(), null);
       }
-      assert.equal(JSON.stringify(A.getHome()), home, 'Temp never changes permanent Home');
+      for(const [key,value] of Object.entries(savedHome)) {
+        assert.equal(W.localStorage.getItem(key),value,'Temp never changes the original owner Home: '+action);
+      }
+      if(action!=='profile') assert.equal(JSON.stringify(A.getHome()), home);
       assert.deepEqual(app.state.errors, []);
     } finally {
       if (packing) packing.release(); if (pending) await pending;
@@ -77872,7 +77911,7 @@ test('F247 actual Temp Save awaits native receipt and suppresses retired editor 
 
 test('F247 Temp restore receipt cannot close a newer editor after immediate removal', async () => {
   for (const action of ['editor', 'lookup']) {
-    const app = await boot({ sample: false, home: false,
+    const app = await boot({ sample: false,
       storage: { ebird_temp_home_v1: JSON.stringify({ lat: 47.61, lng: -122.33, label: 'Old Temp' }) } });
     const A = app.window.__app;
     try {
@@ -83329,13 +83368,13 @@ test('F763 latest mega checklist owns the compact tuple while repeated-hotspot e
     rows: [
       { speciesCode: 'shtsan', comName: 'Sharp-tailed Sandpiper',
         obsDt: stamp(30), locName: 'Repeated Hotspot', locId: 'LREPEAT',
-        subId: 'SRA', lat: 47.75, lng: -122.16 },
+        subId: 'SRA', lat: 47.75, lng: -122.16, locationPrivate:false },
       { speciesCode: 'shtsan', comName: 'Sharp-tailed Sandpiper',
         obsDt: stamp(20), locName: 'Repeated Hotspot', locId: 'LREPEAT',
-        subId: 'SRB', lat: 47.75, lng: -122.16 },
+        subId: 'SRB', lat: 47.75, lng: -122.16, locationPrivate:false },
       { speciesCode: 'shtsan', comName: 'Sharp-tailed Sandpiper',
         obsDt: stamp(5), locName: 'Nearby Newer Pin', locId: 'LNEARBY',
-        subId: 'SNEWER', lat: 47.77, lng: -122.16, howMany: 1 },
+        subId: 'SNEWER', lat: 47.77, lng: -122.16, howMany: 1, locationPrivate:false },
     ],
   };
   const archive = { 'US-WA': {
@@ -83377,7 +83416,7 @@ test('equal-time MEGA and celebrity evidence keeps one coherent compact tuple', 
     rows: [{
       speciesCode: 'nazboo1', comName: 'Nazca Booby', obsDt: stamp,
       locName: 'Smith Island', locId: 'L1', subId: 'SAME',
-      lat: 47.76, lng: -122.17,
+      lat: 47.76, lng: -122.17, locationPrivate:false,
     }],
   };
   const archive = { 'US-WA': {

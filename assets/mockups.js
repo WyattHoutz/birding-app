@@ -1846,6 +1846,15 @@ const REVIEW_SHOTS = [
                  || !card.querySelector('.surge-leading-tag')) {
                throw new Error('F991 must remove visible footers and keep leading category tags');
              }
+             if (card.dataset.alertKind === 'cascade') {
+               var jumps=Array.from(card.querySelectorAll('button[data-cascade-jump]'));
+               if (jumps.length !== 3 || card.querySelector('[data-surge-details]')
+                   || jumps.some(function(button) {
+                     return !button.dataset.cascadeCode
+                       || !/Leaderboard Ticks with Who added it expanded/.test(button.getAttribute('aria-label'));
+                   })) throw new Error('Cascade must retain three independent labelled Ticks actions, not an evidence-sheet action');
+               return;
+             }
              card.querySelector('[data-surge-details]').click();
              var extra = document.querySelector('#appSheet .surgeexplainextra');
              var facts = extra && extra.querySelector('.surgefacts');
