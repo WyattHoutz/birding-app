@@ -966,7 +966,10 @@
                  object-fit: cover; background: #dfe6e2;
                  box-shadow: 0 2px 6px rgba(0,0,0,.28), 0 0 0 2px rgba(255,255,255,.85); }
     .brandtext { min-width: 0; }
-    .brandmark.small { width: 26px; height: 26px;
+    .brandrefreshtext { appearance: none; -webkit-appearance: none; border: 0;
+      background: transparent; color: inherit; font: inherit; text-align: inherit;
+      min-height: 44px; margin: 0; padding: 0; cursor: pointer; }
+    .brandmark.small { width: 40px; height: 40px;
                        box-shadow: 0 0 0 1.5px rgba(255,255,255,.8); }
     header .kicker { font-size: calc(12px * var(--s)); letter-spacing: .08em; text-transform: uppercase; opacity: .85; margin: 0 0 3px; }
     header h1 { font-size: calc(21px * var(--s)); margin: 0; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
@@ -4349,7 +4352,7 @@
   <div id="navbar" hidden>
     <button id="navBack" class="secondary" type="button" aria-label="Back to Contents"><span aria-hidden="true">&lsaquo;</span></button>
     <button id="navMain" class="brandsettings" type="button" aria-label="Back to main menu">
-      <img class="brandmark small" src="assets/brand/mark.png" alt="" aria-hidden="true" width="26" height="26">
+      <img class="brandmark small" src="assets/brand/mark.png" alt="" aria-hidden="true" width="40" height="40">
     </button>
     <span id="navTitle"></span>
     <button type="button" id="navHome" class="hdrscope" data-saved-base-editor="active"
@@ -4361,12 +4364,13 @@
   <header>
     <div class="brand">
       <button type="button" id="brandSettings" class="brandsettings"
-              aria-label="Open Settings">
+              aria-label="Refresh Bird Chaser">
         <img class="brandmark" src="assets/brand/mark.png" width="44" height="44"
              alt="" aria-hidden="true">
       </button>
       <div class="brandtext">
-        <h1>Bird Chaser</h1>
+        <h1><button type="button" id="brandRefreshTitle" class="brandrefreshtext"
+                    aria-label="Refresh Bird Chaser">Bird Chaser</button></h1>
       </div>
     </div>
     <button type="button" id="hdrHome" class="hdrscope" data-saved-base-editor="active"
@@ -6041,7 +6045,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.18.2';
+      var APP_VERSION = '2.19.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -6558,10 +6562,17 @@
       }
       function showUnreachable(target, result) {
         if (!target || !result || result.state !== 'unreachable') return false;
-        target.innerHTML = '<b>\u26a0\ufe0f Home and the ' + esc(result.radius)
+        var birdGen = target.id === 'surgeStatus';
+        target.innerHTML = (birdGen
+          ? '<b>Bird Gen is paused: your saved base and ' + esc(result.radius)
+            + ' mi chase radius do not reach ' + esc(result.scope.label) + '.</b> '
+            + 'Set a Temp Home for this region or change the radius. Permanent Home stays saved.'
+          : '<b>\u26a0\ufe0f Home and the ' + esc(result.radius)
           + ' mi chase radius do not reach ' + esc(result.scope.label) + '.</b> '
-          + 'Change Home or radius.'
-          + '<div class="row"><button type="button" class="secondary reachHome">'
+          + 'Change Home or radius.')
+          + '<div class="row">'
+          + (birdGen ? '<button type="button" class="secondary" data-saved-base-editor="temp">Set Temp Home</button>' : '')
+          + '<button type="button" class="secondary reachHome">'
           + 'Edit Home</button><button type="button" class="secondary reachRadius">'
           + 'Change radius</button></div>';
         var homeBtn = target.querySelector('.reachHome');
@@ -27341,7 +27352,11 @@
         // there", and a bare name list is the hardest form to scan.
         var list = (species || []).slice();
         if (!opts.presorted) {
-          list.sort(function (a, b) { return (b.rare - a.rare) || (a.comName < b.comName ? -1 : 1); });
+          list.sort(function (a, b) {
+            if (!opts.nameOrder) return (b.rare - a.rare) || (a.comName < b.comName ? -1 : 1);
+            return a.comName < b.comName ? -1 : a.comName > b.comName ? 1
+              : String(a.code || '').localeCompare(String(b.code || ''));
+          });
         }
         var lis = list.map(function (x) {
             // ⭐ is gone from here. It was ALSO the "save this hotspot"
@@ -28611,12 +28626,15 @@
         }
         // A warm promise chain can otherwise project and build cards before
         // the shell has a paint opportunity. This does not move work off-thread.
-        var shellReady = phaseTimed('patch.shell-wait', function () {
-          var frame = window.requestAnimationFrame || function (fn) { setTimeout(fn, 0); };
-          return new Promise(function (resolve) {
-            frame(function () { frame(resolve); });
-          });
-        })();
+        function paintOpportunity(phase) {
+          return phaseTimed(phase, function () {
+            var frame = window.requestAnimationFrame || function (fn) { setTimeout(fn, 0); };
+            return new Promise(function (resolve) {
+              frame(function () { frame(resolve); });
+            });
+          })();
+        }
+        var shellReady = paintOpportunity('patch.shell-wait');
         return Promise.all([prerequisite, shellReady]).then(function (values) {
           var ready = values[0];
           if (!ownsStatus() || !workCurrent(work)) return null;
@@ -28633,15 +28651,19 @@
             return phaseTimed('patch.acquisition-wait', function () {
               return getChaseForScope(takeForce() ? 'obs' : false,
                 Object.assign({}, work, { deferEnrichment: true }));
-            })().then(countyView).then(function (c) {
+            })().then(countyView).then(async function (c) {
+              await paintOpportunity('patch.preparation-wait');
+              if (!ownsStatus() || !workCurrent(work)) return null;
               return projectChaseResult(c,
                 Object.assign({}, c.profile || chaseProfile(), { travelCfg: cfg }), getReport().slug, scope);
             });
           });
-        }).then(function (c) {
+        }).then(async function (c) {
           if (!scopeCurrent(scope) || !workCurrent(work)
-              || !ownsStatus()) return false;
+              || !ownsStatus() || !c) return false;
           if (c.rarity) { rarityRedirect(st); return; }
+          await paintOpportunity('patch.cards-wait');
+          if (!ownsStatus() || !workCurrent(work)) return false;
           var minRows = (c.cv && c.cv.destinationMinRows) || DEST_THIN_ROWS;
           function paint(dests, deferHydration) {
             if (!ownsStatus() || !workCurrent(work)) return;
@@ -39581,8 +39603,25 @@
       function renderRankCountWarning(pair, region, period, name) {
         var previous = $('rankCountWarning');
         if (previous) previous.remove();
+        var previousAlert = $('rankCountAlert');
+        if (previousAlert) previousAlert.remove();
         var mismatch = rankCountMismatch(pair.boards.spp, region, period, name);
         if (!mismatch) return;
+        var alert = document.createElement('p'), details = document.createElement('button');
+        alert.id = 'rankCountAlert'; alert.className = 'hint';
+        alert.setAttribute('role', 'status'); alert.setAttribute('aria-live', 'polite');
+        alert.append('Bird counts don\u2019t match: eBird ' + mismatch.published
+          + '; your list ' + mismatch.personal + '. ');
+        details.type = 'button'; details.className = 'secondary';
+        details.textContent = 'Details';
+        details.setAttribute('aria-label', 'Open Info about the bird count mismatch');
+        details.addEventListener('click', function () {
+          var section = $('sec-rankBtn'), box = section.querySelector('.sectiondoc');
+          if (box.hidden) toggleSectionDoc(section);
+          section.querySelector('.docbtn').focus();
+        });
+        alert.append(details);
+        $('rankSummary').before(alert);
         var warning = document.createElement('p');
         warning.id = 'rankCountWarning'; warning.className = 'hint';
         warning.setAttribute('role', 'status'); warning.setAttribute('aria-live', 'polite');
@@ -39715,13 +39754,17 @@
           $('rankSummary').innerHTML = '';
           $('rankResults').innerHTML = '<p class="hint">' + esc(_rankMetric === 'cl' ? 'Checklists' : 'Species')
             + (pair.pending && pair.pending[_rankMetric] ? ' board is loading. Other verified rows remain available.'
-              : ' board unavailable. See source coverage below; refresh to retry or select the other metric.') + '</p>';
+              : ' board unavailable. See Info for source coverage; refresh to retry or select the other metric.') + '</p>';
         }
         {
           var nearby = document.createElement('div');
           nearby.className = 'ranknearby';
           nearby.innerHTML = rankNearbyHTML(selected, region, period, name,
             pair.stale && pair.stale[_rankMetric], _rankMetric);
+          var diagnostics = $('rankDiagnostics');
+          diagnostics.querySelectorAll('.ranksource,.rankcoverage').forEach(function (node) { node.remove(); });
+          var source = nearby.querySelector('.ranksource');
+          if (source) diagnostics.append(source);
           $('rankSummary').append(nearby);
           var verify = nearby.querySelector('[data-rank-verify], [data-rank-account]');
           if (verify) verify.addEventListener('click', function () {
@@ -39742,7 +39785,7 @@
         var coverage = document.createElement('p');
         coverage.className = 'hint rankcoverage';
         coverage.textContent = pair.coverage;
-        $('rankResults').prepend(coverage);
+        $('rankDiagnostics').append(coverage);
         var template = document.createElement('template');
         template.innerHTML = ToggleControls.pill({label:'Top 100 ranking metric',cls:'rankmetrics',
           options:['spp','cl'].map(function (metric) {
@@ -39768,7 +39811,7 @@
           ebird.textContent = 'Open in eBird'; actions.append(ebird); boardAction.remove();
         }
         widget.append(actions);
-        $('rankStatus').before(widget);
+        $('rankSummary').before(widget);
         renderRankCountWarning(pair, region, period, name);
       }
       function loadRankings(explicit, authenticated) {
@@ -39798,6 +39841,9 @@
         if ($('rankResults').dataset.boardKey !== boardKey) {
           $('rankResults').innerHTML = ''; $('rankSummary').innerHTML = '';
           if ($('rankCountWarning')) $('rankCountWarning').remove();
+          if ($('rankCountAlert')) $('rankCountAlert').remove();
+          $('rankDiagnostics').querySelectorAll('.ranksource,.rankcoverage').forEach(function (node) { node.remove(); });
+          setSectionNote($('sec-rankBtn'), '', false);
         }
         var previous = $('rankResults').textContent;
         btn.disabled = true; st.textContent = force ? 'Refreshing the leaderboard…' : 'Loading the leaderboard…';
@@ -39882,7 +39928,7 @@
                 if (mismatch) _rankCountRechecks[mismatch.key] = true;
               }
               paint(pair);
-              st.textContent = Object.keys(pair.failures).length ? 'Could not refresh all leaderboard sources. See source coverage below.'
+              st.textContent = Object.keys(pair.failures).length ? 'Could not refresh all leaderboard sources. See Info for source coverage.'
                 : detail || (force && previous === $('rankResults').textContent
                   ? 'Checked — leaderboard unchanged · ' : force ? 'Refreshed '
                     : pair.countRechecked ? 'Species board rechecked ' : 'Loaded ')
@@ -39931,7 +39977,7 @@
           }) || null;
         }
         var own = prefix || me || (profile && data.me && data.me.profileId === profile ? data.me : null);
-        var coverage = '<p class="hint">' + esc(rankRegionName(region)) + ' · ' + metricLabel + ' · '
+        var coverage = '<p class="hint ranksource">' + esc(rankRegionName(region)) + ' · ' + metricLabel + ' · '
           + esc(period) + ' · ' + rows.length + ' rows returned'
           + (data.readAt ? ' · read ' + esc(data.readAt) : ' · read time unavailable')
           + (stale ? ' · STALE — refresh failed' : '')
@@ -47871,7 +47917,7 @@
             + STAKE_HS_BACK + ' days.</div>';
         } else {
           below += HotspotCards.splitLists({
-            unseen: unseen.length ? speciesListHtml(unseen, { unseen: true })
+            unseen: unseen.length ? speciesListHtml(unseen, { unseen: true, nameOrder: true })
               : unknown.length ? '' : '<div class="hint">No unseen birds in these reports.</div>',
             unseenLabel: unseen.length
               ? (unseen.length + ' unseen \ud83d\udd0d') : 'Unseen',
@@ -51059,12 +51105,13 @@
         var keys = Object.keys(states).filter(function (key) {
           return Object.prototype.hasOwnProperty.call(SURGE_SOURCE_LABELS, key);
         });
-        var groups = { loaded: [], failed: [], incomplete: [], pending: [], skipped: [], unavailable: [] };
+        var groups = { loaded: [], failed: [], blocked: [], incomplete: [], pending: [], skipped: [], unavailable: [] };
         keys.forEach(function (key) {
           var pending = pendingSources ? pendingSources[key] === true
             : states[key] === 'loading' || states[key] === 'notLoaded';
           groups[pending ? 'pending' : states[key] === 'ok' ? 'loaded'
             : states[key] === 'unavailable' ? 'unavailable'
+            : states[key] === 'blocked' ? 'blocked'
             : states[key] === 'notApplicable' ? 'skipped'
             : states[key] === 'failed' ? 'failed' : 'incomplete'].push(key);
         });
@@ -51076,6 +51123,8 @@
         var source = key === 'mass' || key === 'sensitive' ? sourceState.massSource
           : key === 'ppte' ? sourceState.ppteSource : null;
         var state = states[key === 'sensitive' ? 'mass' : key];
+        if (state === 'blocked') return {pending:false,errors:[],unavailable:true,
+          detail:'Not requested; saved base does not reach this region.'};
         var pending = !!(pendingSources && pendingSources[key === 'sensitive' ? 'mass' : key])
           || state === 'loading' || state === 'notLoaded';
         if (key === 'sensitive') {
@@ -51118,7 +51167,8 @@
         var pct = total ? Math.round(loaded * 100 / total) : 0;
         var label = 'Bird Gen - ' + loaded + ' of ' + total + ' loaded';
         if (!groups.pending.length) {
-          label += ' · ' + (outcome === 'cancelled' ? 'Cancelled' : outcome === 'failed' ? 'Failed'
+          label += ' · ' + (outcome === 'blocked' ? 'Set a Temp Home or adjust the chase radius'
+            : outcome === 'cancelled' ? 'Cancelled' : outcome === 'failed' ? 'Failed'
             : groups.failed.length ? loaded ? 'Finished with failures' : 'Failed'
               : unresolved.length ? 'Finished with loading errors' : 'Finished');
         }
@@ -51140,7 +51190,7 @@
             ? '<div class="track"><div class="fill" style="width:' + pct + '%"></div></div>' : '')
           + '<div class="label">' + esc(label) + '</div></div>'
           + '<details class="surgesources"><summary>Source status</summary><ul>'
-          + ['failed', 'unavailable', 'incomplete', 'pending', 'loaded', 'skipped'].map(function (group) {
+          + ['blocked', 'failed', 'unavailable', 'incomplete', 'pending', 'loaded', 'skipped'].map(function (group) {
             return groups[group].map(function (key) {
               var health = surgeLoadingHealth(key, states, pendingSources, sourceState);
               var detail = (key === 'mass' || key === 'ppte') && health.errors.length ? health.detail
@@ -51168,6 +51218,7 @@
                   incomplete: states[key] === 'partial' ? health.errors.length ? 'Loading error; usable results retained' : 'Loaded'
                     : states[key] === 'stale' ? 'Saved evidence; not refreshed' : 'Incomplete',
                   pending: 'Loading',
+                  blocked: 'Not requested; saved base does not reach this region',
                   loaded: 'Loaded', skipped: 'Not applicable',
                   unavailable: 'Unavailable for this listing area; no supported regional feed' }[group])
                 + (kinds.length > 1 ? ' <small>Supports: ' + kinds.map(function (kind) {
@@ -51440,9 +51491,10 @@
               + '<span class="surgebadge surgebadge-sensitive">SENSITIVE</span></button>'
             : surgeCategoryTag(a.kind, reason.text).replace('class="surgebadge ',
               'class="surge-leading-tag surgebadge ')) + ' <span class="surgealerttitle">' + headline
-            + (place ? (a.kind === 'need' ? ' recently at ' : a.placeConnector || ' at ') + place : '') + (a.tags || '') + '</span>',
+            + (place ? (a.kind === 'mega' ? ' recently seen at '
+              : a.kind === 'need' ? ' recently at ' : a.placeConnector || ' at ') + place : '') + (a.tags || '') + '</span>',
           tags: '',
-          sub: (a.kind === 'hotspot' ? '<span class="surge-essential">'
+          sub: (a.kind === 'hotspot' || a.kind === 'patch' ? '<span class="surge-essential">'
               + esc(a.sub || '') + '</span>' : '')
             + (warnings.length ? '<span class="surge-essential">'
               + esc(warnings.join(' · ')) + '</span>' : ''),
@@ -51750,8 +51802,10 @@
           var bo = +(b.getAttribute('data-surge-order') || 0);
           return ao - bo;
         });
+        var cursor = list.firstElementChild;
         rows.forEach(function (row) {
-          list.appendChild(row);
+          if (row === cursor) cursor = cursor.nextElementSibling;
+          else list.insertBefore(row, cursor);
         });
       }
 
@@ -51761,7 +51815,7 @@
         [].forEach.call(feed.children, function (row) {
           if (row.getAttribute('data-alert-kind') === 'ppte') return;
           var head = row.querySelector(':scope > .name');
-          if (!head) return;
+          if (!head || head._surgeWired) return;
           var migration = row.getAttribute('data-alert-kind') === 'migration';
           var twitch = row.getAttribute('data-alert-kind') === 'twitch';
           var foy = row.getAttribute('data-alert-kind') === 'foy';
@@ -51773,6 +51827,7 @@
           var megaView = row.getAttribute('data-mega-view') || '';
           var place = !!locId;
           if (!migration && !foy && !place && !code && !speciesName) return;
+          head._surgeWired = true;
           head.classList.add('surgeheadline');
           head.setAttribute('role', 'link');
           head.tabIndex = 0;
@@ -51819,6 +51874,8 @@
       function wirePpteHeadlineLinks(box) {
         [].forEach.call(box.querySelectorAll(
           '.surgealerttitle .splink, .surgealerttitle .hslink'), function (link) {
+          if (link._surgeWired) return;
+          link._surgeWired = true;
           link.tabIndex = 0;
           link.setAttribute('role', 'link');
           link.setAttribute('aria-label', 'Open ' + link.textContent + ' in Stakeout '
@@ -51831,6 +51888,8 @@
           });
         });
         [].forEach.call(box.querySelectorAll('[data-ppte-open]'), function (link) {
+          if (link._surgeWired) return;
+          link._surgeWired = true;
           function open(event) {
             event.preventDefault();
             event.stopPropagation();
@@ -51876,6 +51935,8 @@
 
       function wireSurgeEvidence(box) {
         [].forEach.call(box.querySelectorAll('[data-surge-details]'), function (button) {
+          if (button._surgeWired) return;
+          button._surgeWired = true;
           button.addEventListener('click', function (event) {
             event.stopPropagation();
             var row = button.closest('[data-alert-kind]');
@@ -51996,9 +52057,9 @@
           : esc(icon);
       }
 
-      function surgePlaceLink(name, locId) {
+      function surgePlaceLink(name, locId, keyboard) {
         name = name || locId || '';
-        return locId ? stakeHotspotLink(locId, name) : esc(name);
+        return locId ? stakeHotspotLink(locId, name, keyboard) : esc(name);
       }
 
       function surgeMegaNewsLabel(tag, m) {
@@ -52054,6 +52115,25 @@
           d.band = BL.yieldBand(d.score, scores);
           return d.band === 'high yield';
         });
+      }
+
+      function surgePatchTargetNames(patch) {
+        var watch = watchCodes();
+        function contribution(bird) {
+          return BL.scoreCluster([Object.assign({}, bird, {
+            kind: bird.rare ? 'Rarity' : bird.kind
+          })], watch).total;
+        }
+        function order(a, b) {
+          return contribution(b) - contribution(a)
+            || String(b.dateStr || b.obsDt || '').localeCompare(String(a.dateStr || a.obsDt || ''))
+            || String(a.comName || a.name || '').localeCompare(String(b.comName || b.name || ''))
+            || String(a.code || '').localeCompare(String(b.code || ''));
+        }
+        return (patch.speciesGroups || surgePatchSpeciesGroups(patch.species))
+          .map(function (group) { return personalSpeciesSplit(group).unseen.sort(order)[0]; })
+          .filter(Boolean).sort(order).slice(0, 2)
+          .map(function (bird) { return bird.comName || bird.name || bird.code; });
       }
 
       function surgeDestinationsComplete(res) {
@@ -52667,6 +52747,13 @@
           };
         });
       }
+      function massSourceWindowCovered(month, now) {
+        var start = Date.parse(month + '-01T00:00:00Z'), date = new Date(start);
+        var end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+        // No provider timezone contract: require coverage across UTC-12 through UTC+14.
+        return Number.isFinite(start) && now - MASS_WINDOW_DAYS * 86400000 >= start + 12 * 3600000
+          && now < end - 14 * 3600000;
+      }
       function massSourceMonth(doc) {
         var months = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06',
           Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
@@ -52715,11 +52802,29 @@
           error.captureShape = shape;
           throw error;
         }
-        var blank = root && root.querySelector('.BlankSlate');
+        var blank = root && root.querySelector('.BlankSlate, .u-empty');
         var sourceMonth = massSourceMonth(doc);
+        var sourceNow = Date.now();
+        var currentEmptyPeriod = sourceMonth === new Date(sourceNow - 12 * 3600000).toISOString().slice(0, 7)
+          || sourceMonth === new Date(sourceNow + 14 * 3600000).toISOString().slice(0, 7);
+        var zeroMonthTabs = root ? Array.from(root.querySelectorAll('a.StatsIcon[aria-current="true"]'))
+          .filter(function (tab) {
+            var label = tab.querySelector('.StatsIcon-label');
+            var count = tab.querySelector('.StatsIcon-stat-count');
+            if (!label || label.textContent.trim() !== 'This Month'
+                || !count || count.textContent.trim() !== '0') return false;
+            try {
+              var url = new URL(tab.getAttribute('href'), 'https://ebird.org');
+              return url.origin === 'https://ebird.org'
+                && url.pathname === '/region/' + region + '/bird-list'
+                && url.searchParams.get('yr') === 'curM'
+                && url.searchParams.get('rank') === 'hc';
+            } catch (error) { return false; }
+          }) : [];
         var explicitEmpty = blank && !blank.closest('[hidden], [aria-hidden="true"]')
           && /^No birds reported yet during this time period\b/.test(blank.textContent.trim())
           && !root.querySelector('.BirdList-list-list-item') && !!sourceMonth
+          && currentEmptyPeriod && zeroMonthTabs.length === 1
           && !Array.from(root.querySelectorAll('h3')).some(function (heading) {
             var count = /(?:Native and Naturalized|Exotic: Provisional)\s*\(([\d,]+)\)/.exec(heading.textContent);
             return count && Number(count[1].replace(/,/g, '')) > 0;
@@ -53341,8 +53446,8 @@
           events[row.id] = row;
           var destination = row.publicHotspot
             ? stakeHotspotLink(row.publicHotspot.locId, row.publicHotspot.locName, true)
-            : '<a class="ppte-event-link" role="link" tabindex="0" data-event-open="'
-              + esc(row.id) + '">' + esc(row.loc) + '</a>';
+            : esc(row.loc) + ' · <a class="ppte-event-link" role="link" tabindex="0" data-event-open="'
+              + esc(row.id) + '">View in Twitches</a>';
           return SpeciesCards.medium({
             cls: 'twitchcard', icon: ppteBirdComposite(row), distMi: ppteDistance(row),
             name: row.species.map(function (bird) {
@@ -53488,6 +53593,8 @@
             : value.source !== 'highCountPage' ? 'different source'
             : value.arrivalPending && !resumable ? 'arrival pending'
             : ['ok', 'partial'].indexOf(value.state) < 0 ? 'incomplete state'
+            : value.state === 'ok' && !massSourceWindowCovered(value.sourceMonth, now)
+              ? 'source period does not cover rolling week'
             : !Array.isArray(value.evidenceRows) ? 'invalid evidence'
             : !Array.isArray(value.rows) ? 'invalid rows'
             : value.arrivalDays && Object.keys(value.arrivalDays).length
@@ -53647,8 +53754,7 @@
                   ? hotspot.co : scope.level === 'subregion' ? scope.effectiveRegion : ''
               });
             });
-            var monthLimited = new Date(now - MASS_WINDOW_DAYS * 86400000).getMonth()
-              !== new Date(now).getMonth();
+            var monthLimited = !massSourceWindowCovered(rowCoverage.sourceMonth, now);
             var result = {
               source: 'highCountPage',
               sourceOwner: surgeRetainedContext(),
@@ -53667,7 +53773,9 @@
                   + rowCoverage.rejected + ' unusable rows excluded; error details logged' : '')
                 + (unresolved ? '; ' + unresolved + ' locations could not be resolved safely' : '')
                 + (unverifiedSensitivePeriod ? '; Sensitive source month unverified; monthly cards withheld' : '')
-                + (monthLimited ? '; previous-month days not covered' : ''),
+                + (monthLimited ? '; ' + (rowCoverage.sourceMonth
+                  ? 'source month does not cover the full rolling week (boundary or previous-month days not covered)'
+                  : 'source month unverified; rolling-week coverage unavailable') : ''),
               evidenceRows: evidence, diagnostics: diagnostics, rowCoverage: rowCoverage,
               rows: massFlockAlerts(evidence, {
                 region: scope.parentRegion,
@@ -54014,6 +54122,52 @@
             + 'county, migration and flock alert sources are unavailable; saved-patch alerts use their own reports.</div>'
           : '';
       }
+      function paintSurgeHtml(box, html) {
+        var template = document.createElement('template');
+        template.innerHTML = html;
+        var nextFeed = template.content.querySelector('#surgeFeed');
+        var feed = box.querySelector('#surgeFeed'), context = recentBirdGenKey();
+        var retained = new Map();
+        if (feed && feed._surgeContext === context) {
+          Array.from(feed.children).forEach(function (row) {
+            if (!row._surgeMarkup) return;
+            var matches = retained.get(row._surgeMarkup) || [];
+            matches.push(row); retained.set(row._surgeMarkup, matches);
+          });
+        } else feed = null;
+        if (nextFeed) {
+          var cursor = feed && feed.firstElementChild;
+          Array.from(nextFeed.children).forEach(function (row) {
+            // Source arrival changes insertion order, not a card's evidence.
+            var markup = row.outerHTML.replace(/ data-surge-order="[^"]*"/, '');
+            var matches = retained.get(markup), existing = matches && matches.shift();
+            var live = existing || row;
+            live._surgeMarkup = markup;
+            live.setAttribute('data-surge-order', row.getAttribute('data-surge-order'));
+            if (feed) {
+              if (live === cursor) cursor = cursor.nextElementSibling;
+              else feed.insertBefore(live, cursor);
+            }
+          });
+          if (feed) {
+            while (cursor) {
+              var next = cursor.nextElementSibling;
+              cursor.remove(); cursor = next;
+            }
+            // Keep the live feed attached while refreshing counts and controls.
+            Array.from(box.childNodes).forEach(function (node) { if (node !== feed) node.remove(); });
+            var after = false;
+            Array.from(template.content.childNodes).forEach(function (node) {
+              if (node === nextFeed) { after = true; return; }
+              if (after) box.append(node);
+              else box.insertBefore(node, feed);
+            });
+          }
+          (feed || nextFeed)._surgeContext = context;
+        }
+        if (!feed || !nextFeed) box.replaceChildren(template.content);
+      }
+
       function renderSurge(
           events, cascades, convergence, needs, merged, sourceState, topPatches,
           favoriteRows, massRows) {
@@ -54195,8 +54349,8 @@
           if (event.species.length > 2) birds += '<span class="ppte-connector"> +'
             + (event.species.length - 2) + ' more</span>';
           var site = publicSite ? stakeHotspotLink(publicSite.locId, publicSite.locName)
-            : '<a class="ppte-event-link" role="link" tabindex="0" data-ppte-open="'
-              + esc(event.id) + '">' + esc(event.loc) + '</a>';
+            : esc(event.loc) + ' · <a class="ppte-event-link" role="link" tabindex="0" data-ppte-open="'
+              + esc(event.id) + '">View in Twitches</a>';
           rows.push({
             kind: 'ppte', name: birds + '<span class="ppte-connector"> at </span>' + site,
             icon: ppteBirdComposite(event),
@@ -54236,11 +54390,10 @@
             locationId: m.locId || '',
             locationScoped: true,
             locationLocal: local,
-            placeConnector: local ? ' · most recent in chase area at ' : ' · most recent at ',
             speciesKey: m.code,
             speciesNameKey: m.name,
             icon: photoSlot(m.name, m.code),
-            name: speciesLink(m.name, m.code),
+            name: renderSpeciesNameHtml(stakeSpeciesLink(m.name, m.code, '', true), m.code),
             namePrefix: 'Mega rarity ',
             code: m.code,
             alpha: m.alpha || alphaFor(m.code),
@@ -54251,7 +54404,7 @@
             distance: surgeDistanceText(m.mi),
             why: why || 'ABA Code 3+ rarity meeting today’s alert rules',
             where: m.locName
-              ? surgePlaceLink(m.locName, m.locId) : '',
+              ? surgePlaceLink(m.locName, m.locId, true) : '',
             when: m.obsDt,
             time: surgeTimeValue(m.obsDt),
             checklistId: m.subId || '',
@@ -54534,18 +54687,21 @@
           });
           var newest = species[0] || {};
           var name = d.locName || d.name || d.locId || 'Unnamed patch';
+          var targets = surgePatchTargetNames(d).join(', ');
           rows.push({
             kind: 'patch',
             icon: surgePatchTile(species, name),
             name: surgePlaceLink(name, d.locId),
             namePrefix: 'High-yield patch at ',
             sub: (d.band || 'high yield') + ' · ' + species.length + ' target'
-              + (species.length === 1 ? '' : 's'),
+              + (species.length === 1 ? '' : 's')
+              + (targets ? ' · Target birds: ' + targets : ''),
             distance: surgeDistanceText(d.dist),
             noteHeader: 'TOP PATCH: A high-yield local patch · '
               + species.length + ' distinct target species',
             count: species.length,
-            why: '<b>High yield</b> · scored in the top category among today’s patches',
+            why: '<b>High yield</b> · scored in the top category among today’s patches'
+              + (targets ? ' · Target birds: ' + esc(targets) : ''),
             where: d.locId ? stakeHotspotLink(d.locId, name) : esc(name),
             when: newest.dateStr || '',
             time: surgeTimeValue(newest.dateStr || ''),
@@ -54632,7 +54788,7 @@
               : '<div class="status">No bird alerts are available from the sources that loaded.</div>')
             : '')
           ;
-        box.innerHTML = html;
+        paintSurgeHtml(box, html);
         wireSurgeControls();
         if (!(sourceState && sourceState.suppressNotifications)
             && Object.keys(sourceStates).every(function (key) {
@@ -55428,8 +55584,10 @@
             return ensureRegionReachability(chaseMaxMi(), navWork('Bird Gen reachability'))
               .then(function (result) {
               if (!current()) throw queueCancelledError({ label: 'Bird Gen reachability' });
-              if (showUnreachable(st, result)) {
-                activeLoad.end('failed');
+              if (result.state === 'unreachable') {
+                activeLoad.end('blocked');
+                showUnreachable(st, result);
+                reconcileSavedBase(false);
                 st.hidden = false;
                 _autoLoaded[section.id] = false;
                 if (_performance) _performance.fail(performanceLoadId, { reason: 'unreachable' });
@@ -58226,7 +58384,9 @@
       }
       function renderSectionDoc(box, d) {
         var note = box.getAttribute('data-note') || '';
+        var rankDiagnostics = box.querySelector('#rankDiagnostics');
         box.innerHTML = window.BirdInfoDialogs.renderSectionDocHtml(d, note, esc);
+        if (rankDiagnostics) box.append(rankDiagnostics);
         if (box.closest('#hotPanel') && _busyRendered) {
           var details = '<p>' + esc(busyPatchStatus(_busyRendered)) + '</p>';
           (_busyRendered.busy || []).forEach(function (h) {
@@ -58724,6 +58884,14 @@
         var box = document.createElement('div');
         box.className = 'sectiondoc'; box.hidden = true;
         h2.parentNode.insertBefore(box, h2.nextSibling);
+        if (sec._at === 'rankBtn') {
+          var diagnostics = document.createElement('div');
+          diagnostics.id = 'rankDiagnostics';
+          diagnostics.setAttribute('role', 'region');
+          diagnostics.setAttribute('aria-label', 'Current leaderboard source status');
+          diagnostics.append($('rankStatus'));
+          box.append(diagnostics);
+        }
       }
 
       // The "Load …" button becomes a ↻ beside the ℹ on the heading.
@@ -59000,7 +59168,8 @@
           '<div id="menuScopeHost"></div>' +
           '<p class="menucopyright" id="menuCopyright">&copy; ' + new Date().getFullYear()
           + ' Wyatt Houtz &middot; <a href="https://birdchaser.app/" target="_blank" rel="noopener">birdchaser.app</a></p>';
-        main.insertBefore(menu, main.firstChild);
+        var savedBaseNotice = $('savedBaseRegionNotice');
+        main.insertBefore(menu, savedBaseNotice ? savedBaseNotice.nextSibling : main.firstChild);
         _sections = [];
         MENU.forEach(function (m) {
           var anchor = document.getElementById(m.at);
@@ -59911,6 +60080,8 @@
       function setRecentBirdGenStatus(text) {
         var status = $('recentBirdGenStatus');
         status.textContent = text;
+        status.dataset.context = recentBirdGenKey();
+        updateRecentBirdGenEmpty();
         updateRecentBirdGenRefreshLabel();
         var warning = /failed|cancelled|partial|not saved|withheld|could not|Set Home/i.test(text);
         if (text) dbg(warning ? 'warn' : 'info', 'Bird Gen refresh: ' + text);
@@ -60065,6 +60236,20 @@
         return { row: row, view: 'recent' };
       }
 
+      function updateRecentBirdGenEmpty() {
+        var empty = $('recentBirdGenRows') && $('recentBirdGenRows').querySelector('[data-recent-birdgen-empty]');
+        var status = $('recentBirdGenStatus');
+        if (!empty || !status || status.dataset.context !== recentBirdGenKey()) return;
+        var text = status.textContent, area = activeScope().label;
+        empty.textContent = /failed/i.test(text)
+          ? 'Bird Gen could not refresh for ' + area + '. Tap Refresh to retry.'
+          : /cancelled/i.test(text) ? 'Bird Gen refresh was interrupted. Tap Refresh to retry.'
+          : /Set Home/i.test(text) ? 'Set Home and an eBird API key to check birds in ' + area + '.'
+          : /^(Checking|Refreshing)/i.test(text) ? 'Checking Bird Gen for ' + area + '…'
+          : /checked|finished/i.test(text)
+            ? 'No alerts from the past 24 hours in the sources checked. Tap Refresh to check all Bird Gen sources.'
+            : 'No retained alerts from the past 24 hours. Use Refresh to check all Bird Gen sources or open Full feed.';
+      }
       function updateRecentBirdGen() {
         var list = $('recentBirdGenRows');
         if (!list) return;
@@ -60095,6 +60280,7 @@
         });
         if (!rows.length) list.innerHTML = '<li class="hint" data-recent-birdgen-empty>'
           + 'No retained alerts from the past 24 hours. Use the refresh button to check all Bird Gen sources or Full feed to open the evidence.</li>';
+        updateRecentBirdGenEmpty();
         if (menuVisible()) hydratePhotos(list);
       }
       function warmRecentBirdGen() {
@@ -60220,6 +60406,7 @@
         return job.promise;
       }
       function refreshRecentBirdGen(force) {
+        if (!menuVisible()) return Promise.resolve();
         if (_recentBirdGenFullJob && _recentBirdGenFullJob.current()) return _recentBirdGenFullJob.promise;
         var context = recentBirdGenKey(), scope = activeScope();
         var navigation = _navGeneration, cancellation = _workCancelGeneration;
@@ -60337,6 +60524,8 @@
           if (_recentBirdGenFullJob && _recentBirdGenFullJob.current()) return;
           button.disabled = false;
           if (!current() && context === recentBirdGenKey()) {
+            if (job.automatic && navigation !== _navGeneration
+                && _recentBirdGenAttempt === context) _recentBirdGenAttempt = '';
             setRecentBirdGenStatus('Refresh cancelled · retained results kept. Retry the refresh button.');
           }
           updateRecentBirdGenRefreshLabel();
@@ -61248,7 +61437,9 @@
         var bubble = document.createElement('section');
         bubble.id = 'homeSettingsBubble'; bubble.className = 'home-review';
         bubble.setAttribute('aria-labelledby', 'homeSettingsTitle');
-        bubble.innerHTML = '<h3 id="homeSettingsTitle"></h3><div id="savedLocationWarnings"></div>'
+        bubble.innerHTML = '<h3 id="homeSettingsTitle"></h3>'
+          + '<button id="setTempHome" type="button" data-saved-base-editor="temp">Set Temp Home</button>'
+          + '<div id="savedLocationWarnings"></div>'
           + '<button id="tempHomeRestore" type="button" class="secondary">Restore default home</button>';
         var homeMap = $('homeSavedMap'), tempMap = $('tempHomeSavedMap');
         homeMap.remove(); tempMap.remove();
@@ -64132,7 +64323,9 @@
       // from collapsing into the ↻ icon every other section already had.
       $('navBack').addEventListener('click', function () { navBack(); });
       $('navMain').addEventListener('click', function () { showMenu(); });
-      $('brandSettings').addEventListener('click', function () { showSettings(true); });
+      ['brandSettings', 'brandRefreshTitle'].forEach(function (id) {
+        $(id).addEventListener('click', function () { refreshRecentBirdGen(true); });
+      });
       // Same pairing for the per-birder patch page, and for the same reason.
       if ($('patchBack')) $('patchBack').addEventListener('click', function () {
         patchCloseBirder(); try { window.scrollTo(0, 0); } catch (e) {}
@@ -65534,8 +65727,9 @@
           });
         }
       }
-      function openSavedLocationEditor(kind) {
+      function openSavedLocationEditor(kind, options) {
         if (kind !== 'temp' && tempHome()) kind = 'temp';
+        var chooseTemp = options && options.chooseTemp && getHome() && !tempHome();
         var generation = ++_savedLocationEditorGeneration;
         cancelHomeLookup();
         cancelTempHomeLookup();
@@ -65548,15 +65742,17 @@
           || (kind === 'temp' ? '' : localStorage.getItem(homeKey('place')))
           || (point ? point.lat + ', ' + point.lng : '');
         $(kind === 'temp' ? 'tempGeocodeStatus' : 'geocodeStatus').textContent = '';
-        editor._editing = true;
-        editor.open = true;
+        editor._editing = !chooseTemp;
+        editor.open = !chooseTemp;
         renderSavedLocations();
         var navigation = _navGeneration, profile = bcProfile(), scope = activeScope();
         function reveal() {
           if (generation !== _savedLocationEditorGeneration || navigation !== _navGeneration
               || profile !== bcProfile() || !scopeCurrent(scope)
-              || $('settingsPanel').hidden || $('settingsSavedLocations').hidden || !editor.open) return;
-          var title = editor.querySelector('input'), nav = $('navbar').getBoundingClientRect();
+              || $('settingsPanel').hidden || $('settingsSavedLocations').hidden
+              || (chooseTemp ? $('setTempHome').hidden : !editor.open)) return;
+          var title = chooseTemp ? $('setTempHome') : editor.querySelector('input');
+          var nav = $('navbar').getBoundingClientRect();
           title.focus({ preventScroll: true });
           try { window.scrollTo(0, Math.max(0, window.scrollY
             + title.getBoundingClientRect().top - nav.bottom - 12)); } catch (e) {}
@@ -65573,7 +65769,9 @@
         if (link.id === 'navHome' && visibleSectionId() !== 'settingsPanel')
           _savedLocationReturn = {id: link.id, section: visibleSectionId(),
             profile: bcProfile(), scope: activeScope().cacheIdentity};
-        openSavedLocationEditor(link.dataset.savedBaseEditor);
+        openSavedLocationEditor(link.dataset.savedBaseEditor, {
+          chooseTemp: link.id === 'hdrHome' || link.id === 'navHome'
+        });
       });
       function renderSavedLocations() {
         refreshSavedBaseShortcuts();
@@ -65582,6 +65780,9 @@
         if (!homeEditor || !$('homeSettingsTitle')) return;
         if (!permanent && !temporary) homeEditor.open = true;
         homeEditor.hidden = !!temporary;
+        $('setTempHome').hidden = !permanent;
+        $('setTempHome').textContent = temporary ? 'Change Temp Home' : 'Set Temp Home';
+        tempHomeEditor.hidden = !!permanent && !tempHomeEditor.open;
         $('homeSettingsTitle').textContent = temporary ? '\ud83e\uddf3 Temp Home (Active)'
           : permanent ? '\ud83c\udfe0 Home (Active)' : '\ud83c\udfe0 Home';
         $('savedHomeRequired').hidden = !!permanent;
@@ -65747,6 +65948,7 @@
           cancelTempHomeLookup();
           $('settingsTempHomeEditor').open = false;
           renderSavedLocations();
+          if (!$('setTempHome').hidden) $('setTempHome').focus({ preventScroll: true });
           tempEditor('geocodeStatus').textContent = 'Saved Temp Home. Permanent Home is unchanged.';
           return true;
         }).catch(function () { return false; });
@@ -65759,7 +65961,7 @@
         var editor = $('settingsTempHomeEditor');
         editor.open = false;
         renderSavedLocations();
-        editor.querySelector('summary').focus({ preventScroll: true });
+        (editor.hidden ? $('setTempHome') : editor.querySelector('summary')).focus({ preventScroll: true });
       });
       $('tempHomeRestore').addEventListener('click', function () {
         cancelHomeLookup();

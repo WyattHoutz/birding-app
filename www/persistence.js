@@ -141,6 +141,23 @@
       decoded[key] = { payload: payload,
         value: typeof serialized === 'string' ? serialized : JSON.stringify(value), contract: contract };
     }
+    function retirement(key) {
+      var previous = decoded[key], receipt = snapshots[key];
+      return function () {
+        if (decoded[key] === previous) delete decoded[key];
+        if (snapshots[key] === receipt) delete snapshots[key];
+      };
+    }
+    function afterMutation(result, retire) {
+      if (result && typeof result.then === 'function') {
+        return result.then(function (stored) {
+          if (stored === true) retire();
+          return stored;
+        });
+      }
+      if (result === true) retire();
+      return result;
+    }
     function adapter(store, method) {
       if (!store || typeof store[method] !== 'function') {
         throw new Error('Persistence adapter is unavailable: ' + method);
@@ -201,9 +218,10 @@
     async function getJson(key, controls) {
       controls = controls || {};
       var legacyStrings = legacyStringChoices(controls.legacyStrings);
+      var retireMissing = retirement(key);
       var payload = await adapter(text, 'read')(key);
       if (controls.onRead) controls.onRead(payload);
-      if (payload == null) return null;
+      if (payload == null) { retireMissing(); return null; }
       if (!codec || typeof codec.unpack !== 'function') throw new Error('Persistence decompression codec is unavailable.');
       var field = controls.payloadField, encoded = payload, header = null;
       if (field) {
@@ -259,6 +277,7 @@
           catch (error) { return false; }
         });
       }
+      if (payload == null) retirement(key)();
       if (typeof payload !== 'string') return null;
       if (legacyStrings.indexOf(payload) >= 0) return payload;
       var saved = decoded[key];
@@ -335,9 +354,15 @@
       remove: function (key, controls) {
         controls = controls || {};
         if (controls.shouldWrite && !controls.shouldWrite()) return false;
-        return adapter(text, 'remove')(key, controls.context);
+        var retire = retirement(key);
+        return afterMutation(adapter(text, 'remove')(key, controls.context), retire);
       },
-      clear: function () { return adapter(text, 'clear')(); },
+      clear: function () {
+        var retire = Object.keys(Object.assign(Object.create(null), decoded, snapshots)).map(retirement);
+        return afterMutation(adapter(text, 'clear')(), function () {
+          retire.forEach(function (forget) { forget(); });
+        });
+      },
       putBinary: putBinary, getBinary: getBinary };
   }
 

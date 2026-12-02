@@ -102,6 +102,69 @@ test('F1553 warm JSON reads validate bytes and decoding contracts while isolatin
     'a warm decoded value cannot bypass an unavailable decoder');
 });
 
+test('F1564 removed cleared and externally missing records release warm reuse and old receipts', async () => {
+  for(const asynchronous of [false,true]) for(const operation of ['remove','clear','missing']) {
+    const raw=new Map();let reject=false,decodes=0;
+    const persistence=Persistence.create({codec:{
+      pack:async value=>'j:'+JSON.stringify(value),
+      unpack:async value=>{decodes++;return JSON.parse(value.slice(2));}
+    },text:{
+      read:key=>asynchronous?Promise.resolve(raw.get(key)||null):raw.get(key)||null,
+      write:(key,value)=>{raw.set(key,value);return true;},
+      remove:key=>{
+        const result=reject?false:raw.delete(key);
+        return asynchronous?Promise.resolve(result):result;
+      },
+      clear:()=>{
+        if(!reject)raw.clear();
+        return asynchronous?Promise.resolve(!reject):!reject;
+      }
+    }});
+    await persistence.putJson('owned',{rows:[{nested:['original']}]});
+    const first=await persistence.getJson('owned',{track:true}),payload=raw.get('owned');
+    const current=()=>asynchronous?null:persistence.isJsonCurrent('owned',first);
+    if(operation!=='missing') {
+      reject=true;
+      assert.equal(await persistence[operation]('owned'),false);
+      assert.deepEqual((await persistence.getJson('owned')).rows[0].nested,['original']);
+      assert.equal(decodes,1,'failed removal cannot retire successful warm evidence');
+      if(!asynchronous)assert.equal(current(),true,'failed mutation preserves its tracked receipt');
+      reject=false;
+      assert.equal(await persistence[operation]('owned'),true);
+    } else {
+      raw.delete('owned');
+      assert.equal(await persistence.getJson('owned'),null);
+    }
+    raw.set('owned',payload);
+    if(!asynchronous)assert.equal(current(),false,'restoring identical bytes cannot revive a retired receipt');
+    const restored=await persistence.getJson('owned',{track:true});
+    assert.deepEqual(restored.rows[0].nested,['original'],'eviction cannot change durable values');
+    assert.equal(decodes,2,'a retired record must safely decode again rather than retain the old warm representation');
+    restored.rows[0].nested.length=0;
+    assert.deepEqual((await persistence.getJson('owned')).rows[0].nested,['original']);
+  }
+});
+
+test('F1564 late deletion acknowledgments cannot retire a newer tracked write', async () => {
+  for(const operation of ['remove','clear']) {
+    const raw=new Map();let acknowledge;
+    const persistence=Persistence.create({text:{
+      read:key=>raw.get(key)||null,
+      write:(key,value)=>{raw.set(key,value);return true;},
+      remove:key=>{raw.delete(key);return new Promise(resolve=>{acknowledge=resolve;});},
+      clear:()=>{raw.clear();return new Promise(resolve=>{acknowledge=resolve;});}
+    }});
+    await persistence.putJson('owned',{revision:1},{track:true});
+    const deletion=persistence[operation]('owned');
+    const newer={revision:2};
+    await persistence.putJson('owned',newer,{track:true});
+    acknowledge(true);
+    assert.equal(await deletion,true);
+    assert.equal(persistence.isJsonCurrent('owned',newer),true);
+    assert.deepEqual(await persistence.getJson('owned'),newer);
+  }
+});
+
 test('F1553 warm JSON reads cannot borrow envelope or legacy decoding contracts', async () => {
   let raw='{"t":7,"v":"hide"}',decodes=0;
   const persistence=Persistence.create({codec:{unpack:async encoded=>{

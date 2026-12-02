@@ -1377,6 +1377,24 @@ const AUDIT = `<script>
       finish(out);
       return;
     }
+    if (${process.env.AUDIT_FOCUS === 'candidate-alerts'}) {
+      try { out.push(...await candidateAlertsLayout(scan,preparePersonalFixture)); }
+      catch(error) { out.push({label:'Candidate alert changes',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
+    if (${process.env.AUDIT_FOCUS === 'submenu-brand'}) {
+      try { out.push(...await submenuBrandLayout(scan)); }
+      catch(error) { out.push({label:'F1583 submenu bird',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
+    if (${process.env.AUDIT_FOCUS === 'bird-gen-render'}) {
+      try { out.push(...await birdGenRenderLayout(scan)); }
+      catch(error) { out.push({label:'F1578 Bird Gen rendering',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'top100-sync'}) {
       try { out.push(...await top100SyncLayout(scan)); }
       catch(error) { out.push({label:'F1493 Top 100 sync',fixtureError:String(error)}); }
@@ -4009,7 +4027,7 @@ const AUDIT = `<script>
     try {
       A.setFavs([{id:'L126601',locId:'L126601',locName:'Representative other-region patch',
         lat:43.1,lng:-75.2,region:'US-NY'}]);
-      document.getElementById('brandSettings').click();
+      document.querySelector('#menuList .toclink[data-at="settingsPanel"]').click();
       A.showSettingsCategory('backup');
       document.getElementById('personalListBackup').open = true;
       document.getElementById('personalBackupAdvanced').open = true;
@@ -5456,10 +5474,13 @@ const AUDIT = `<script>
   const birdReportLayout = ${require('./bird-report-layout').toString()};
   const preparePersonalFixture = ${require('./mockups').preparePersonalFixture.toString()};
   const top100SyncLayout = ${require('./top100-sync-layout').toString()};
+  const birdGenRenderLayout = ${require('./birdgen-render-layout').toString()};
+  const submenuBrandLayout = ${require('./submenu-brand-layout').toString()};
+  const candidateAlertsLayout = ${require('./candidate-alerts-layout').toString()};
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations'].includes(process.env.AUDIT_FOCUS)}) {
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
@@ -5567,6 +5588,18 @@ const AUDIT = `<script>
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await retainedWriterLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1567 retained writer',fixtureError:String(error.stack || error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await candidateAlertsLayout(scan,preparePersonalFixture)); }
+      catch(error) { out.push({label:'F1569-F1575 candidate alerts',fixtureError:String(error.stack || error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await submenuBrandLayout(scan)); }
+      catch(error) { out.push({label:'F1583 submenu bird',fixtureError:String(error.stack || error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await birdGenRenderLayout(scan)); }
+      catch(error) { out.push({label:'F1578-F1582 Bird Gen region/rendering',fixtureError:String(error.stack || error)}); }
     }
     }
     try {
@@ -5924,6 +5957,24 @@ server.listen(0, '127.0.0.1', () => {
       process.exit(report.length === 2 && report.every(r => r.rankBirdHistory
         && !r.fixtureError && r.over <= .5 && r.docScrollW <= WIDTH + .5
         && !['clipped','midword','small','crushed'].some(k => (r[k] || []).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'candidate-alerts') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===9 && report.every(r=>r.candidateAlerts
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['clipped','midword','small','crushed'].some(k=>(r[k]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'submenu-brand') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===3 && report.every(r=>r.submenuBrand
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['clipped','midword','small','crushed'].some(k=>(r[k]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'bird-gen-render') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===4 && report.every(r=>(r.birdGenRender || r.birdGenRegion)
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['clipped','midword','small','crushed'].some(k=>(r[k]||[]).length)) ? 0 : 1);
     }
     if (process.env.AUDIT_FOCUS === 'top100-sync') {
       console.log('F1493_REQUIRED_FIXTURES=' + report.filter(r=>r.rankCountSync).length + '/4');

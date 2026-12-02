@@ -97,7 +97,26 @@ module.exports = async function top100SyncLayout(scan, preview) {
         'table heading must not split: '+heading.textContent);
     });
     var warning = document.getElementById('rankCountWarning');
+    var section = document.getElementById('sec-rankBtn');
+    var info = section.querySelector('.sectiondoc');
+    require(info.hidden, 'source details must initially be in closed Info');
+    require(info.contains(document.getElementById('rankStatus'))
+      && info.querySelector('.ranksource') && info.querySelector('.rankcoverage'),
+      'progress, source metadata and coverage must belong to Info');
+    require(document.getElementById('rankStatus').getBoundingClientRect().height === 0,
+      'verbose status must not take space above the ladder');
+    var alert = document.getElementById('rankCountAlert');
+    require(!!alert === !!warning, 'a count mismatch must retain its visible alert');
+    if (alert) {
+      var alertBox = alert.getBoundingClientRect();
+      require(alertBox.width > 0 && alertBox.height > 0 && alertBox.left >= -.5
+        && alertBox.right <= innerWidth+.5, 'the concise count alert must be visible and fit');
+      alert.querySelector('button').click();
+    } else section.querySelector('.docbtn').click();
+    await new Promise(function(resolve) { setTimeout(resolve, 30); });
+    require(!info.hidden, 'Info opens without replacing the leaderboard');
     if (warning) {
+      require(info.contains(warning), 'the detailed mismatch explanation belongs in Info');
       require(warning.getAttribute('role') === 'status', 'warning must announce its text');
       var box = warning.getBoundingClientRect();
       require(box.width > 0 && box.left >= -.5 && box.right <= innerWidth+.5,
@@ -109,6 +128,7 @@ module.exports = async function top100SyncLayout(scan, preview) {
     out.push(Object.assign(result, {rankCountSync:{
       arrow:true,pull:true,recheck:true,warning:!!warning,reads:calls.length
     }}));
+    section.querySelector('.docbtn').click();
   }
   window.fetch = function(url, options) {
     if (!/https:\/\/ebird\.org\/top100/.test(String(url))) return fetch.apply(this,arguments);

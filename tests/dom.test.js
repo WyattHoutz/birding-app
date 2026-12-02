@@ -470,6 +470,74 @@ test('F1562 actual warm Today gives the owned shell two frame opportunities befo
   }
 });
 
+test('F1563 warm Today yields between measured preparation and cards and retires interrupted preparation', async () => {
+  for(const interrupt of ['none','preparation','cards']) {
+    const {app,W,A,expected}=await todayLoadingFixture(1892,'warm');
+    const raf=W.requestAnimationFrame,medium=W.HotspotCards.medium,load=A.LOADERS.destBtn.fn;
+    let frames=[],cards=0,copied='',loading;
+    A.LOADERS.destBtn.fn=function(...args){loading=Promise.resolve(load.apply(this,args));return loading;};
+    W.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+    W.HotspotCards.medium=function(...args){cards++;return medium.apply(this,args);};
+    Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+      writeText(text){copied=text;return Promise.resolve();}
+    }});
+    function timings() {
+      app.$('dbgCopy').click();
+      return JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]).samples;
+    }
+    async function frame() {
+      const callbacks=frames;frames=[];
+      callbacks.forEach(callback=>callback(W.performance.now()));
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+    try {
+      app.$('dbgTimingsToggle').click();A.fgSchedReset(W.Date.now());
+      A.showSection('sec-destBtn');
+      await waitFor(()=>!!loading,'actual warm loader');
+      await frame();await frame();
+      await waitFor(()=>timings().some(row=>row.phase==='chase.projection'),'first warm preparation');
+      assert.equal(cards,0,'warm projection must not run directly into card construction');
+      assert.ok(frames.length>0,'preparation must expose a separate paint opportunity');
+      if(interrupt==='preparation') {
+        app.click(app.$('navBack'));
+        const projections=timings().filter(row=>row.phase==='chase.projection').length;
+        await frame();await frame();
+        assert.equal(cards,0,'retired preparation must not construct cards');
+        assert.equal(timings().filter(row=>row.phase==='chase.projection').length,projections,
+          'retired preparation must not start another projection');
+        assert.equal(app.$('menuPanel').hidden,false);
+      } else {
+        await frame();await frame();
+        await waitFor(()=>timings().filter(row=>row.phase==='chase.projection').length>=2,
+          'final contextual projection');
+        assert.equal(cards,0,'final projection must hand off before DOM/map preparation');
+        if(interrupt==='cards') {
+          app.click(app.$('navBack'));
+          const retiredStatus=app.$('destStatus').textContent;
+          await frame();await frame();
+          assert.equal(cards,0,'retired contextual projection cannot construct cards after its handoff');
+          assert.equal(app.$('destStatus').textContent,retiredStatus,
+            'retired preparation cannot start enrichment or mutate hidden owner status');
+          assert.equal(app.$('menuPanel').hidden,false);
+        } else {
+          await waitFor(()=>{
+            const callbacks=frames;frames=[];
+            callbacks.forEach(callback=>callback(W.performance.now()));
+            return cards>0 && app.$('destStatus').getAttribute('aria-busy')==='false';
+          },'complete output after bounded preparation');
+          assert.deepEqual([...app.$('destResults').querySelectorAll('[data-hsloc]')]
+            .map(card=>card.getAttribute('data-hsloc')).sort(),
+            Array.from(expected.destinations,row=>row.locId).sort());
+        }
+        assert.deepEqual(app.state.errors,[]);
+      }
+    } finally {
+      W.requestAnimationFrame=raf;W.HotspotCards.medium=medium;
+      A.LOADERS.destBtn.fn=load;A.cancelStalledWork();W.close();
+    }
+  }
+});
+
 test('F1562 Today retires replaced shell continuations without projecting or changing a newer owner status', async () => {
   for(const change of ['back','refresh','scope','profile','identity','anchor']) {
     const {app,W,A}=await todayLoadingFixture(24,'warm');
@@ -518,7 +586,12 @@ test('F1562 Today retires replaced shell continuations without projecting or cha
           'old cleanup must not settle a new '+change+' owner');
       }
       if(newer) {
-        await frame();
+        await waitFor(()=>{
+          const callbacks=frames;frames=[];
+          callbacks.forEach(callback=>callback(W.performance.now()));
+          return !!app.$('destResults').querySelector('.hscard')
+            && app.$('destStatus').getAttribute('aria-busy')==='false';
+        },'newer refresh completes its owned preparation handoffs');
         await newer;
         assert.ok(app.$('destResults').querySelector('.hscard'),'the newer refresh still completes');
       }
@@ -2072,8 +2145,10 @@ test('F1546 F1547 active Home shape and editor are shared by main and submenu co
         assert.equal(icon.querySelector('rect') !== null, kind === 'temp', 'away uses a suitcase, not a house');
         app.click(shortcut);
         const editor = app.$(kind === 'temp' ? 'settingsTempHomeEditor' : 'settingsHomeEditor');
-        await waitFor(() => app.document.activeElement === editor.querySelector('input'), 'active shortcut focus');
-        assert.equal(editor.open, true);
+        const target = kind === 'home' ? app.$('setTempHome') : editor.querySelector('input');
+        await waitFor(() => app.document.activeElement === target, 'active shortcut focus');
+        assert.equal(editor.open, kind !== 'home',
+          'an existing permanent Home leads with Temp setup; unset Home and active Temp open their own editor');
         assert.equal(JSON.stringify([A.getHome(), A.tempHome(), A.activeScope(), A.personalPeriod()]), saved);
         if (section) {
           app.click(app.$('navBack'));
@@ -2308,7 +2383,7 @@ test('F1535 Clear cancels pending and reviewed Home and Temp edits without chang
       clear.click();
       assert.equal(input.value,'');
       assert.equal(editor.open,false,kind+' Clear closes the unsaved editor');
-      assert.equal(app.document.activeElement,editor.querySelector('summary'));
+      assert.equal(app.document.activeElement,kind==='temp'?app.$('setTempHome'):editor.querySelector('summary'));
       release({features:[feature]});
       await new Promise(resolve=>setTimeout(resolve,30));
       assert.equal(app.$(prefix+'CandidateReview').hidden,true,kind+' late lookup cannot restore approval');
@@ -2814,7 +2889,7 @@ test('F1520 F1533 Settings leads with one active Home card before account action
   const app = await boot();
   const A = app.window.__app, W = app.window, D = app.document;
   try {
-    app.click(app.$('brandSettings'));
+    app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
     const home = app.$('homeSettingsBubble'), temp = home;
     assert.ok(home,'saved locations share one visible Settings card');
     assert.equal(app.$('tempHomeSettingsBubble'),null);
@@ -4937,7 +5012,7 @@ test('F1364 default startup admits only verified API baseline; expensive sources
 test('F1274 grouped Settings preserves mounted controls, recovery and one-step backup export', async () => {
   const app = await boot({ storage: { ebird_watchlist_v1: JSON.stringify([{code:'amerob',name:'American Robin'}]) } });
   try {
-    app.click(app.$('brandSettings'));
+    app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
     const categories = [...app.document.querySelectorAll('[data-settings-open]')];
     assert.equal(categories.length, 4);
     assert.equal(app.$('settingsCategory-account').hidden, true);
@@ -5301,7 +5376,7 @@ test('F1266 actual Settings exports and restores selected personal choices witho
   try {
     const A = app.window.__app, store = app.window.localStorage;
     await seedSeen(app, ['amerob'], ['American Robin'], [{ code: 'chispa', name: 'Chipping Sparrow' }]);
-    app.click(app.$('brandSettings'));
+    app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
     app.click(app.$('personalBackupExport'));
     const exported = JSON.parse(app.$('personalBackupText').value);
     assert.deepEqual(exported.watch, [{ code: 'amerob', name: 'American Robin' }]);
@@ -9441,12 +9516,119 @@ test('F1210 F1211 F1212 Watch matches Year furniture and Year refresh delegates 
   } finally { app.window.close(); }
 });
 
+function f1576MonthlyPage(month='Dec 2026',region='US-WA',rows) {
+  const body=rows ? f821Page(rows) : '<div class="BirdList"><div><p class="u-empty">'
+    + 'No birds reported yet during this time period. Go birding and be the first to add to this list!'
+    + '</p></div></div>';
+  return body.replace('<div class="BirdList">','<div class="BirdList"><div class="BirdList-controls">'
+    + '<a class="StatsIcon" aria-current="true" href="https://ebird.org/region/'+region
+    + '/bird-list?yr=curM&amp;rank=hc&amp;hs_sortBy=count">'
+    + '<span class="StatsIcon-stat-count">0</span><span class="StatsIcon-label">This Month</span>'
+    + '<span class="StatsIcon-secondary">'+month+'</span></a></div>');
+}
+
+test('F1576 current public zero-result shape is positively scoped in direct and native injected readers',async()=>{
+  const app=await boot();
+  try {
+    const A=app.window.__app;
+    f1142Clock(app,'2026-12-01T12:00:00Z');
+    const valid=f1576MonthlyPage();
+    const url='https://ebird.org/region/US-WA/bird-list?yr=curM&rank=hc&hs_sortBy=count&locale=en_US';
+    const cases=[
+      [valid,true],[valid.replace('u-empty','BlankSlate'),true],
+      [valid.replace('US-WA/bird-list','US-OR/bird-list'),false],
+      [valid.replace('yr=curM','yr=cur'),false],[valid.replace('rank=hc','rank=lrec'),false],
+      [valid.replace('Dec 2026','Oct 2026'),false],
+      [valid.replace('StatsIcon-stat-count">0','StatsIcon-stat-count">1'),false],
+      [valid.replace('aria-current="true"','aria-current="false"'),false],
+      [valid.replace('class="u-empty"','class="u-empty" hidden'),false],
+      [valid.replace('No birds reported yet during this time period.','Loading observations.'),false],
+      [valid+'<div>anubis_challenge</div>',false],
+      [valid.replace('</p>','</p><li class="BirdList-list-list-item">Loading</li>'),false]
+    ];
+    for(const [html,ok] of cases) {
+      if(ok) {
+        let rows;
+        assert.doesNotThrow(()=>{rows=A.parseMassHighCountPage(html,'US-WA',true);});
+        assert.equal(rows.length,0);assert.equal(rows.rowCoverage.sourceMonth,'2026-12');
+      } else assert.throws(()=>A.parseMassHighCountPage(html,'US-WA',true));
+      const page=new JSDOM(html,{url,runScripts:'outside-only'});
+      try {
+        page.window.Date=app.window.Date;
+        let packet;
+        page.window.mobileApp={postMessage(message){packet=message.detail;}};
+        page.window.eval(A.buildMassHighCountInject('US-WA',url));
+        assert.equal(packet.ok,ok,'injected reader must use the same qualified shape');
+        if(ok) assert.equal(packet.data.rowCoverage.total,0);
+      } finally {page.window.close();}
+    }
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1569 actual Mass coverage uses the verified source period, not the device month',async()=>{
+  let page;
+  const app=await boot({fetch:url=>/bird-list/.test(url)?page:[]});
+  try {
+    const A=app.window.__app,clock=f1142Clock(app,'2026-11-30T23:30:00Z');
+    app.window.Date.prototype.getMonth=function(){return 10;};
+    for(const [at,month,expected,nonempty] of [
+      ['2026-11-30T23:30:00Z','Dec 2026','partial',false],
+      ['2026-11-30T23:30:00Z','Nov 2026','partial',false],
+      ['2026-12-08T00:30:00Z','Dec 2026','partial',false],
+      ['2026-12-08T13:00:00Z','Dec 2026','ok',false],
+      ['2026-12-15T12:00:00Z','Dec 2026','ok',true],
+      ['2027-01-01T01:00:00Z','Dec 2026','partial',false],
+      ['2026-12-15T12:00:00Z','Nov 2026','partial',true],
+      ['2026-12-15T12:00:00Z',null,'partial',true]
+    ]) {
+      clock.now=Date.parse(at);
+      A.fgSchedReset(clock.now);
+      page=f1576MonthlyPage(month||'Dec 2026','US-WA',nonempty?[{count:499}]:undefined);
+      if(month===null)page=page.replace(/<span class="StatsIcon-secondary">.*?<\/span>/,'');
+      const result=await A.loadMassFlockAlertSource(true,A.activeScope(),null,{allowBrowser:false});
+      assert.equal(result.state,expected,at+' / '+month);
+      assert.equal(result.rows.length,0,'a monthly zero or subthreshold row does not invent a flock');
+      assert.equal(result.rowCoverage.total,nonempty?1:0);
+      if(expected==='partial')assert.match(result.coverage,/rolling.week/);
+      if(!nonempty)assert.equal(result.sensitiveSource.inventoryComplete,true,
+        'monthly zero remains qualified even when rolling-week coverage is partial');
+    }
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1569 retained complete Mass evidence is requalified at a source-month boundary',async()=>{
+  let page=f1576MonthlyPage('Nov 2026');
+  const app=await boot({fetch:url=>/bird-list/.test(url)?page:[]});
+  try {
+    const A=app.window.__app,clock=f1142Clock(app,'2026-11-30T09:59:00Z');
+    A.fgSchedReset(clock.now);
+    const first=await A.loadMassFlockAlertSource(true,A.activeScope(),null,{allowBrowser:false});
+    assert.equal(first.state,'ok');
+    await A.saveSurgeRetainedPart('mass',first);
+    const requests=()=>app.state.fetches.filter(url=>/bird-list/.test(url)).length;
+    const count=requests();
+    clock.now+=2*60000;A.fgSchedReset(clock.now);page=f1576MonthlyPage('Dec 2026');
+    const next=await A.loadMassFlockAlertSource(false,A.activeScope(),null,{allowBrowser:false});
+    assert.equal(next.state,'partial','a fresh TTL receipt cannot extend complete coverage into a new source period');
+    assert.equal(next.sourceMonth,'2026-12');
+    assert.equal(requests(),count+1,'reacquire only when previously complete period coverage no longer holds');
+    await A.saveSurgeRetainedPart('mass',next);
+    const warm=await A.loadMassFlockAlertSource(false,A.activeScope(),null,{allowBrowser:false});
+    assert.equal(warm.state,'partial');assert.equal(requests(),count+1,'honest partial evidence still reuses its TTL');
+  } finally {app.window.close();}
+});
+
 test('F1206 F1207 actual owned native readers settle and close explicit empty month and annual sources', async () => {
   const year = new Date().getFullYear();
+  const monthLabel=new Date().toLocaleDateString('en-US',{month:'short',year:'numeric',timeZone:'UTC'});
   const blank = '<div class="BirdList"><div class="BlankSlate">No birds reported yet during this time period.'
     + ' Go birding and be the first to add to this list!</div></div>';
-  const month = '<div class="StatsIcon"><span class="StatsIcon-label">This Month</span>'
-    + '<span class="StatsIcon-secondary">Nov ' + year + '</span></div>' + blank;
+  const month = blank.replace('class="BlankSlate"','class="u-empty"').replace('<div class="BirdList">','<div class="BirdList">'
+    + '<a class="StatsIcon" aria-current="true" href="https://ebird.org/region/US-WA/bird-list?yr=curM&amp;rank=hc">'
+    + '<span class="StatsIcon-stat-count">0</span><span class="StatsIcon-label">This Month</span>'
+    + '<span class="StatsIcon-secondary">' + monthLabel + '</span></a>');
   const annual = '<div class="BirdList-controls">'
     + '<a aria-current="true" href="/region/US-WA/bird-list?yr=cur&amp;rank=lrec">0 This Year ' + year + '</a>'
     + '<a aria-current="true" href="/region/US-WA/bird-list?yr=cur&amp;rank=lrec">First Observed</a></div>' + blank;
@@ -9498,7 +9680,7 @@ test('F1206 F1207 actual owned native readers settle and close explicit empty mo
       annual.replace('</div></div>', '</div><li class="BirdList-list-list-item">Loading bird</li></div>')
     ]) assert.equal(A.parseFirstYearBirdList(body).valid, false, 'incomplete annual inventory is not verified zero');
     for (const body of [blank, month.replace('This Month', 'This Year'),
-      month.replace('BlankSlate"', 'BlankSlate" hidden'),
+      month.replace('u-empty"', 'u-empty" hidden'),
       month.replace('No birds reported yet during this time period.', 'Loading observations…'),
       month + '<input type="password">', month + '<div>anubis_challenge</div>']) {
       assert.throws(() => A.parseMassHighCountPage(body, 'US-WA', true));
@@ -12960,6 +13142,50 @@ test('F1085/F1086/F1032 the five-row preview uses source order and compact acces
   } finally { app.window.close(); }
 });
 
+test('F1571 Top Patch names the highest qualified contributions in full and Recent views', async () => {
+  const app=await boot();
+  try {
+    const A=app.window.__app,stamp=formatObsStamp(new Date(Date.now()-60000)),taxa=[
+      {code:'rareseen',name:'Already Seen Rarity'},
+      {code:'rareb',name:'Beta Rarity'},{code:'rarea',name:'Alpha Rarity'},
+      {code:'watchrare',name:'Watch Rarity'},{code:'normal',name:'Ordinary Bird'}
+    ];
+    await seedSeen(app,['rareseen'],null,taxa);
+    app.window.localStorage.setItem(A.WATCH_KEY,JSON.stringify([{code:'watchrare',name:'Watch Rarity'}]));
+    const birds=taxa.map(bird=>({code:bird.code,comName:bird.name,
+      rare:bird.code!=='normal',dateStr:stamp}));
+    const before=app.state.fetches.length;
+    function paint(species=birds) {
+      A.renderSurge([],[],[],[],[],{deferPhotos:true,suppressNotifications:true},[{
+        locId:'L1571',locName:'Public yield fixture',species
+      }]);
+      const full=app.$('surgeFeed').querySelector('[data-alert-kind="patch"]');
+      const recent=app.$('recentBirdGenRows').querySelector('[data-recent-kind="patch"]');
+      const fullText=full.querySelector('.surge-essential').textContent;
+      assert.equal(recent.querySelector('.recent-patch-yield').textContent,full.dataset.patchYield);
+      if(fullText.includes('Target birds:')) {
+        const targets=fullText.split('Target birds: ')[1];
+        assert.ok(recent.textContent.includes(targets));
+        return targets;
+      }
+      assert.doesNotMatch(recent.textContent,/Target birds:/);
+      return '';
+    }
+    assert.equal(paint(),'Alpha Rarity, Beta Rarity',
+      'qualification and actual rarity/watch contributions outrank arbitrary input/photo order');
+    assert.equal(paint(birds.slice().reverse()),'Alpha Rarity, Beta Rarity','ties are deterministic');
+    await seedSeen(app,['rareseen','rarea'],null,taxa);
+    assert.equal(paint(),'Beta Rarity, Ordinary Bird','ordinary contribution exceeds a weighted Watch rarity');
+    assert.equal(paint([birds.at(-1)]),'Ordinary Bird','one target must not invent a second');
+    await seedSeen(app,taxa.map(bird=>bird.code),null,taxa);
+    assert.equal(paint(),'Watch Rarity','explicit Watch remains a qualified target despite personal membership');
+    app.window.localStorage.setItem(A.WATCH_KEY,'[]');
+    assert.equal(paint(),'','no qualified target names may leak from stale patch evidence');
+    assert.ok(!app.state.fetches.slice(before).some(url=>/data\/obs|alert\/rba|product\/lists/.test(url)));
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1311 actual Recent TOP PATCH reuses its full-feed yield explanation without expanding other kinds', async () => {
   const app = await boot();
   try {
@@ -14372,6 +14598,7 @@ test('F980 PPTE browsing preserves qualification, unknown distance and private-l
       assert.equal(app.$('ppteResults').querySelectorAll('[data-ppte-event]').length,1);
       assert.equal(app.$('ppteResults').querySelectorAll('.splink').length,2);
       assert.ok(app.$('ppteResults').querySelector('[data-event-open]'));
+      assert.equal(app.$('ppteResults').querySelector('[data-event-open]').textContent,'View in Twitches');
       assert.equal(app.$('ppteResults').querySelector('.hslink'),null,
         'unverified/private site must not acquire a hotspot destination');
       assert.doesNotMatch(app.$('ppteResults').textContent,/123 Sample/);
@@ -17586,7 +17813,7 @@ test('F1414 both metric timeouts have one detailed source-coverage message and r
       'each failed metric is explained once, only in coverage');
     assert.equal((app.$('sec-rankBtn').textContent.match(/53s elapsed/g)||[]).length,2,
       'delayed callbacks report actual elapsed time, not the deadline budget');
-    assert.match(app.$('rankResults').querySelector('.rankcoverage').textContent,/Both board acquisitions failed/);
+    assert.match(app.$('rankDiagnostics').querySelector('.rankcoverage').textContent,/Both board acquisitions failed/);
     const before=app.state.fetches.filter(url=>/top100/.test(url)).length;
     await A.loadRankings(true);
     assert.equal(app.state.fetches.filter(url=>/top100/.test(url)).length,before+2);
@@ -17607,7 +17834,7 @@ test('F857 acquisition retains 500 returned Species rows while explicit Top 100 
       'nearby leaderboard loaded');
     const panel=app.document.querySelector('.ranknearby');
     assert.equal(panel.querySelectorAll('[aria-label="Five birders above and below you"] tbody tr').length,11);
-    assert.match(panel.textContent,/500 rows returned/);
+    assert.match(app.$('rankDiagnostics').textContent,/500 rows returned/);
     assert.match(panel.querySelector('[aria-current="true"]').textContent,/#182You819/);
     await waitFor(()=>app.state.fetches.some(url=>/top100/.test(url)
       && new URL(url).searchParams.get('maxResults')==='5000'),
@@ -17654,7 +17881,7 @@ test('F857 nearby targets use verified source rows and bounded neighborhood cove
     assert.equal(app.document.querySelector('.rankclimb-stop.current').textContent,'#182You are here');
     board.rows=rows;pair.stale.spp=board.readAt;
     paint();
-    assert.match(app.document.querySelector('.ranknearby').textContent,/STALE/);
+    assert.match(app.$('rankDiagnostics').textContent,/STALE/);
     board.region='US-MI';paint();
     assert.match(app.document.querySelector('.ranknearby').textContent,/no verified Species board/);
     board.region='US-WA';
@@ -17670,7 +17897,7 @@ test('F857 nearby targets use verified source rows and bounded neighborhood cove
     assert.equal(app.document.querySelectorAll('.ranknearby [aria-current]').length,1);
     board.rows=rows;board.me=rows[5];
     app.click(app.document.querySelector('[data-rank-metric="cl"]'));
-    assert.match(app.document.querySelector('.ranknearby').textContent,/Checklists/);
+    assert.match(app.$('rankDiagnostics').textContent,/Checklists/);
     assert.equal(app.document.querySelector('.rankclimb'),null,
       'missing checklist standing must not borrow the Species ladder');
     assert.doesNotMatch(app.document.querySelector('.ranknearby').textContent,/Other-board only/);
@@ -17786,7 +18013,7 @@ test('F883 Top 100 explicitly extends Species coverage for a verified rank above
     await waitFor(()=>!app.$('rankBtn').disabled
       && app.document.querySelector('.ranknearby [aria-current]'),'extended nearby leaderboard');
     const panel=app.document.querySelector('.ranknearby');
-    assert.match(panel.textContent,/700 rows returned/);
+    assert.match(app.$('rankDiagnostics').textContent,/700 rows returned/);
     assert.equal(panel.querySelectorAll(
       'table[aria-label="Five birders above and below you"] tbody tr').length,11);
     assert.match(panel.querySelector('[aria-current]').textContent,/#620You581/);
@@ -17915,6 +18142,276 @@ test('F1401 fresh local MEGA, Cascade and Crowd evidence wins; Cascade falls bac
     card=app.document.querySelector('[data-alert-kind="crowd"]');
     assert.equal(card.querySelector('.surgealerttitle .hslink').dataset.loc,'LNEAR');
     assert.equal(card.dataset.surgeChecklist,'SCtrue0');
+  } finally {app.window.close();}
+});
+
+function f1581Boundary() {
+  return {type:'FeatureCollection',features:[{type:'Feature',
+    properties:{PRUID:'59',PRENAME:'British Columbia'},
+    geometry:{type:'Polygon',coordinates:[[[-124,49],[-122,49],[-122,50],[-124,50],[-124,49]]]}}]};
+}
+
+test('F1579 actual BC selection puts verified distant-base guidance before the Menu', async () => {
+  const app = await boot({sample:false,fetch:url=>
+    /geo\.statcan\.gc\.ca/.test(url)?f1581Boundary():[]});
+  try {
+    const A=app.window.__app, home=JSON.stringify(A.getHome());
+    await A.selectRegionChoice('region:CA-BC');
+    A.showMenu();
+    assert.equal((await A.reconcileSavedBase()).choice,'needs-base');
+    const notice=app.$('savedBaseRegionNotice'), menu=app.$('menuPanel');
+    assert.equal(notice.hidden,false);
+    assert.ok(notice.compareDocumentPosition(menu)&app.window.Node.DOCUMENT_POSITION_FOLLOWING,
+      'actionable region guidance must precede the long Menu, not follow all its destinations');
+    const review=notice.querySelector('button');
+    assert.equal(review.hidden,false);
+    assert.equal(review.dataset.savedBaseEditor,'temp');
+    review.click();
+    assert.equal(app.$('settingsTempHomeEditor').open,true);
+    assert.equal(JSON.stringify(A.getHome()),home,'review must not replace permanent Home');
+    assert.equal(A.tempHome(),null,'a region switch must not invent a Temp Home');
+  } finally {app.window.close();}
+});
+
+test('F1581 Full BC autoload reports a saved-base block rather than nine failed providers', async () => {
+  const app=await boot({sample:false,fetch:url=>
+    /geo\.statcan\.gc\.ca/.test(url)?f1581Boundary():[]});
+  try {
+    const A=app.window.__app, home=JSON.stringify(A.getHome());
+    await A.selectRegionChoice('region:CA-BC');
+    await A.reconcileSavedBase();
+    const before=app.state.fetches.length;
+    A.showSection('sec-surgeBtn');
+    const box=app.$('surgeResults');
+    await waitFor(()=>['failed','blocked'].includes(box.dataset.sourceMega),'geographic preflight to settle');
+    assert.equal(box.dataset.sourceMega,'blocked','no provider failed when geographic preflight prevented acquisition');
+    assert.equal(app.$('surgeStatus').hidden,false,'the actionable block must survive the terminal repaint');
+    assert.match(app.$('surgeStatus').textContent,/Temp Home/);
+    assert.doesNotMatch(app.$('surgeStatus').textContent,/still loading/);
+    assert.equal(app.state.fetches.slice(before).filter(url=>
+      /data\/obs\/|product\/lists\/|bird-list|alert\/summary/.test(url)).length,0,
+    'blocked acquisition must not spend source budgets');
+    const status=surgeSourceRoot(app);
+    assert.match(status.textContent,/Set a Temp Home/);
+    assert.doesNotMatch(status.textContent,/\bFailed\b|\bLoading\b|9 failed/);
+    assert.equal(status.querySelectorAll('[data-source-retry]').length,0,
+      'a source Retry cannot repair a geographic setup block');
+    A.hideSheet();
+    app.$('surgeStatus').querySelector('[data-saved-base-editor="temp"]').click();
+    assert.equal(app.$('settingsTempHomeEditor').open,true);
+    app.$('tempHomePlace').value='49.28, -123.12';
+    app.$('tempGeocodeBtn').click();
+    await waitFor(()=>!app.$('tempHomeCandidateReview').hidden,'in-range Temp candidate');
+    app.$('tempHomeDeviceSave').click();
+    await app.$('tempHomeDeviceSave')._tempHomeSave;
+    assert.equal(A.tempHome().lat,49.28);
+    assert.equal(JSON.stringify(A.getHome()),home,'explicit Temp Save preserves permanent Home');
+    const restart=app.state.fetches.length;
+    A.showSection('sec-surgeBtn',{load:false});
+    await A.loadSurge();
+    assert.equal(box.dataset.sourceObservations,'ok','saving a valid Temp must unblock actual source acquisition');
+    const nearby=app.state.fetches.slice(restart).filter(url=>/data\/obs\/geo\//.test(url));
+    assert.ok(nearby.length,'recovery must acquire evidence rather than merely repaint the block');
+    for (const url of nearby) {
+      assert.equal(new URL(url).searchParams.get('lat'),'49.28');
+      assert.equal(new URL(url).searchParams.get('lng'),'-123.12');
+    }
+  } finally {app.window.close();}
+});
+
+test('F1580 selecting BC from Full feed does not consume the next Menu automatic attempt', async () => {
+  const app=await boot({sample:false,fetch:url=> {
+    if (/geo\.statcan\.gc\.ca/.test(url)) return f1581Boundary();
+    return [];
+  }});
+  try {
+    const A=app.window.__app;
+    await A.refreshRecentBirdGen(false);
+    A.showSection('sec-surgeBtn',{load:false});
+    await A.selectRegionChoice('region:CA-BC');
+    await new Promise(resolve=>setTimeout(resolve,80));
+    const before=app.state.fetches.length;
+    A.showMenu();
+    await A.refreshRecentBirdGen(false);
+    assert.ok(app.state.fetches.slice(before).some(url=>/data\/obs\/.*notable/.test(url)),
+      'first visible BC Menu must acquire notable data after the hidden-Menu attempt was cancelled');
+    assert.match(app.$('recentBirdGenRows').textContent,/sources checked|could not refresh/,
+      'the visible empty state must distinguish a completed check or failure from no retained snapshot');
+    assert.doesNotMatch(app.$('recentBirdGenStatus').textContent,/Refresh cancelled/);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1582 saved Home offers direct Temp setup before Home inputs without changing either saved point', async () => {
+  for (const home of [true,false]) {
+    const app=await boot({home});
+    try {
+      const A=app.window.__app, before=JSON.stringify(A.getHome());
+      app.$('hdrHome').click();
+      const button=app.$('setTempHome'), bubble=app.$('homeSettingsBubble');
+      assert.equal(button.hidden,!home);
+      if (!home) {
+        assert.equal(app.$('settingsHomeEditor').open,true,'first-time setup still leads with permanent Home');
+        continue;
+      }
+      assert.equal(button.closest('details'),null,'Temp setup cannot require opening a disclosure');
+      assert.equal(app.$('settingsHomeEditor').open,false,'the Home shortcut must offer Temp before editing permanent Home');
+      assert.equal(bubble.querySelector('button:not([hidden])'),button,'Temp setup is the first visible action');
+      assert.ok(button.compareDocumentPosition(app.$('settingsHomeEditor'))
+        &app.window.Node.DOCUMENT_POSITION_FOLLOWING,'Temp action precedes permanent Home inputs');
+      button.click();
+      assert.equal(app.$('settingsTempHomeEditor').open,true);
+      assert.equal(app.$('settingsTempHomeEditor').hidden,false);
+      assert.equal(app.$('settingsHomeEditor').open,false);
+      assert.equal(JSON.stringify(A.getHome()),before);
+      assert.equal(A.tempHome(),null);
+      app.$('tempClearHomeBtn').click();
+      assert.equal(A.tempHome(),null,'clearing an unsaved draft must not create Temp');
+      assert.equal(JSON.stringify(A.getHome()),before);
+      assert.equal(button.hidden,false,'the direct action remains available after cancelling a draft');
+      assert.equal(app.document.activeElement,button,'cancel returns focus to the visible direct action');
+    } finally {app.window.close();}
+  }
+});
+
+test('F1573 Menu logo and title join a bounded refresh without replacing Settings or retired output',async()=>{
+  for(const interrupt of ['none','navigation','scope']) {
+    let held=false;
+    const releases=[];
+    const app=await boot({sample:false,fetch:url=>{
+      if(held && /data\/obs\//.test(url))return new Promise(resolve=>releases.push(()=>resolve([])));
+      return [];
+    }});
+    try {
+      const A=app.window.__app;
+      await A.refreshRecentBirdGen(false);
+      A.renderSurge([],[],[],[],[],{foy:'ok',foyRows:[{
+        code:'amepip',name:'American Pipit',date:A.todayStr()
+      }],suppressNotifications:true});
+      const retained=app.$('recentBirdGenRows').textContent;
+      const before=app.state.fetches.length;
+      held=true;A.fgSchedReset(app.window.Date.now());
+      const mark=app.$('brandSettings'),title=app.$('brandRefreshTitle');
+      for(const button of [mark,title]) {
+        assert.equal(button.tagName,'BUTTON');assert.equal(button.type,'button');
+        assert.equal(button.getAttribute('aria-label'),'Refresh Bird Chaser');
+      }
+      app.click(interrupt==='navigation'?title:mark);
+      assert.equal(app.$('settingsPanel').hidden,true,'the header action must not route to Settings');
+      assert.equal(app.$('recentBirdGenRefresh').disabled,true,'either native button must start the actual refresh');
+      const joined=A.refreshRecentBirdGen(true);
+      app.click(title);app.click(mark);
+      assert.equal(A.refreshRecentBirdGen(true),joined,'both header controls reuse the current owned wave');
+      await waitFor(()=>releases.length>0,'actual header-owned notable request');
+      assert.equal(app.$('settingsPanel').hidden,true);
+      assert.equal(app.$('menuPanel').hidden,false);
+      assert.equal(app.$('recentBirdGenRows').textContent,retained,'pending refresh keeps successful visible cards');
+      if(interrupt==='navigation') A.showSection('sec-spLookupBtn',{load:false});
+      if(interrupt==='scope') A.setCountyView('US-WA-033');
+      const status=app.$('recentBirdGenStatus').textContent;
+      held=false;releases.forEach(resolve=>resolve());await joined;
+      const calls=app.state.fetches.slice(before);
+      assert.ok(!calls.some(url=>/bird-list|top100|product\/lists|historic|ref\/hotspot/.test(url)),
+        'the brand must not eagerly fetch every feed or clear provider caches');
+      if(interrupt==='none') {
+        assert.match(app.$('recentBirdGenStatus').textContent,/Notable sightings checked/);
+        assert.equal(app.$('recentBirdGenRows').textContent,retained,'unrefreshed source cards stay visible');
+      } else if(interrupt==='navigation') {
+        assert.match(app.$('recentBirdGenStatus').textContent,/cancelled.*retained results kept/);
+        assert.doesNotMatch(app.$('recentBirdGenStatus').textContent,/Notable sightings checked/);
+      } else assert.equal(app.$('recentBirdGenStatus').textContent,status,'retired context cannot publish status');
+      A.showMenu();
+      app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
+      assert.equal(app.$('settingsPanel').hidden,false);
+      app.click(app.$('navMain'));assert.equal(app.$('menuPanel').hidden,false);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {releases.forEach(resolve=>resolve());app.window.close();}
+  }
+});
+
+test('F1580 an empty Recent feed visibly distinguishes checking and failed acquisition from no snapshot', async () => {
+  let failed=false, held=null, release;
+  const app=await boot({sample:false,fetch:url=> {
+    if (/data\/obs\//.test(url)) return held || (failed?{__status:400}:[]);
+    return [];
+  }});
+  try {
+    const A=app.window.__app;
+    await A.refreshRecentBirdGen(false);
+    assert.match(app.$('recentBirdGenRows').textContent,/sources checked/);
+    held=new Promise(resolve=>{release=()=>resolve([]);});
+    const pending=A.refreshRecentBirdGen(true);
+    assert.match(app.$('recentBirdGenRows').textContent,/Checking Bird Gen/);
+    await waitFor(()=>app.$('recentBirdGenRefresh').disabled,'notable wave to remain pending');
+    release();
+    await pending;
+    held=null; failed=true;
+    await A.refreshRecentBirdGen(true);
+    assert.match(app.$('recentBirdGenRows').textContent,/could not refresh.*Refresh to retry/);
+    assert.doesNotMatch(app.$('recentBirdGenRows').textContent,/No retained alerts/);
+    assert.equal(app.$('recentBirdGenRefresh').disabled,false);
+    assert.equal(app.$('recentBirdGenStatus').classList.contains('vh'),true,
+      'detailed technical outcomes remain accessible without restoring Menu small print');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release();app.window.close();}
+});
+
+test('F1578 incremental Bird Gen source updates retain lower cards and already loading photos', async () => {
+  const app = await boot({sample:false});
+  try {
+    const A = app.window.__app, now = Date.now();
+    const codes = ['amerob','annhum','norfli','mallar','grycat','amecro',
+      'houspa','sonspa','bkcchi','rewbla','daejun','rubkin'];
+    const cascades = codes.map((code,i) => ({
+      code,species:'Synthetic bird '+i,latest:formatObsStamp(new Date(now-(i+1)*60000)),
+      earliest:formatObsStamp(new Date(now-120*60000)),
+      birders:Array.from({length:5},(_,n)=>({name:'Birder '+n,rank:n+1})),
+      recent:[{locId:'LRENDER'+i,locName:'Public park '+i,lat:47.76,lng:-122.16,
+        obsDt:formatObsStamp(new Date(now-(i+1)*60000)),subId:'SRENDER'+i,howMany:1}]
+    }));
+    A.showSection('sec-surgeBtn',{load:false});
+    const paint = (rows, state) => A.renderSurge([],rows,[],[],[],{
+      leaderboard:'ok',observations:state,hotspots:'loading',suppressNotifications:true
+    });
+    paint(cascades,'loading');
+    const feed = app.$('surgeFeed'), initial = [...feed.children];
+    assert.equal(initial.length,12,'exercise a lower half rather than only the preview');
+    const images = initial.map(row => row.querySelector('img'));
+    assert.ok(images.every(Boolean),'all actual cards start their bundled images');
+    const lower = initial[8], head = lower.querySelector(':scope > .name');
+    head.focus();
+    let listeners = 0;
+    for (const node of [head,...lower.querySelectorAll('[data-surge-details]')]) {
+      const add = node.addEventListener;
+      node.addEventListener = function (...args) { listeners++; return add.apply(this,args); };
+    }
+    paint(cascades,'partial');
+    assert.equal(app.$('surgeFeed'),feed,'source-state changes must not discard the entire live feed');
+    assert.ok(initial.every((row,i)=>feed.children[i]===row),
+      'a source status change must replace zero unchanged cards, including the lower half');
+    assert.ok(images.every((image,i)=>feed.children[i].querySelector('img')===image),
+      'loading/decoded images must survive source status changes');
+    assert.equal(app.document.activeElement,head,'focused lower-card navigation survives updates');
+    assert.equal(listeners,0,'reused cards must not accumulate click or keyboard listeners');
+    paint(cascades.slice(1),'ok');
+    assert.equal(feed.children.length,11,'withdrawn evidence still removes its card');
+    assert.equal(initial[0].isConnected,false);
+    assert.ok(initial.slice(1).every(row=>row.parentElement===feed),'order shifts retain unchanged rows');
+    cascades[8].recent[0].howMany = 7;
+    paint(cascades.slice(1),'ok');
+    const changed = feed.querySelector('[data-species-code="'+codes[8]+'"]');
+    assert.notEqual(changed,lower,'changed evidence must replace its stale card');
+    assert.match(surgeEvidence(changed).textContent,/x7/);
+    assert.equal(feed.querySelector('[data-species-code="'+codes[9]+'"]'),initial[9]);
+    const oldOwner=feed.firstElementChild;
+    app.window.localStorage.setItem(A.IDENTITY_REV_KEY,String(A.identityRevision()+1));
+    paint(cascades.slice(1),'ok');
+    assert.notEqual(app.$('surgeFeed').firstElementChild,oldOwner,
+      'identical markup from another scope generation cannot reuse the previous owner DOM');
+    assert.equal(oldOwner.isConnected,false);
+    paint([],'ok');
+    assert.equal(app.$('surgeFeed'),null,'successful empty results must not retain old cards');
+    assert.deepEqual(app.state.errors,[]);
   } finally {app.window.close();}
 });
 
@@ -26986,7 +27483,7 @@ test('F1496 ladder and live Info follow the selected leaderboard without borrowi
     assert.equal(JSON.stringify(pair.boards),before,'neither leaderboard is rewritten');
     pair.stale.cl='Synthetic old read';
     A.renderRankPair(pair,'US-WA',period,'Owner');
-    assert.match(panel().textContent,/STALE/);
+    assert.match(info.textContent,/STALE/);
     delete pair.boards.cl;
     A.renderRankPair(pair,'US-WA',period,'Owner');
     await waitFor(()=>!info.querySelector('.rankclimb-next'),'missing selected board clears the old goal');
@@ -28771,6 +29268,72 @@ test('F912/F1441/F1467 Celebrity uses the dancing icon and neutral recently word
   } finally { app.window.close(); }
 });
 
+for (const location of [
+  {label:'local public hotspot',locName:'Example Public Park',locId:'LMEGA1570',lat:47.76,lng:-122.16},
+  {label:'outside public hotspot',locName:'Distant Public Marsh',locId:'LFAR1570',lat:48.31,lng:-122.84,outside:true},
+  {label:'private site without hotspot identity',locName:'Private site',locId:'',lat:47.76,lng:-122.16,locationPrivate:true},
+  {label:'unavailable location',locName:'',locId:'',lat:47.76,lng:-122.16}
+]) {
+  test('F1570 Mega headline and independent Stakeout actions: '+location.label, async () => {
+    const when=formatObsStamp(new Date(Date.now()-60*60000));
+    const source={...location,speciesCode:'whoswa',comName:'Whooper Swan',
+      obsDt:when,subId:'SMEGA1570',howMany:1};
+    const app=await boot({sample:false,storage:{ebird_mega_snapshot_v1:JSON.stringify({
+      at:Date.now(),region:'US-WA',sid:'SN10489',membershipVersion:2,rows:[source]
+    })}});
+    try {
+      const A=app.window.__app;
+      await seedSeen(app,[],null,[source]);
+      A.showSection('sec-surgeBtn',{load:false});
+      A.renderSurge([],[],[],[],[],{mega:'ok',suppressNotifications:true});
+      const full=app.$('surgeFeed').querySelector('[data-alert-kind="mega"]');
+      assert.ok(full,'qualified Mega must remain in the feed');
+      const expected='Mega rarity Whooper Swan'
+        +(location.locName?' recently seen at '+location.locName:'');
+      function verify(row) {
+        const title=row.querySelector('.surgealerttitle'), bird=title.querySelector('.splink');
+        assert.equal(title.textContent,expected);
+        assert.doesNotMatch(title.textContent,/[·•]|most recent/);
+        assert.equal(bird.dataset.sp,'whoswa');
+        assert.equal(bird.tabIndex,0,'bird must be independently keyboard reachable');
+        const place=title.querySelector('.hslink');
+        if(location.locId) {
+          assert.ok(place,'resolved hotspot must retain its own link');
+          assert.equal(place.dataset.loc,location.locId);
+          assert.equal(place.getAttribute('role'),'link');
+          assert.equal(place.tabIndex,0);
+        } else assert.equal(place,null,'private/unavailable location cannot invent a hotspot');
+        assert.equal(!!row.querySelector('.surge-essential'),!!location.outside);
+        assert.match(surgeEvidence(row).textContent,/SMEGA1570/);
+      }
+      verify(full);
+      A.updateRecentBirdGen();
+      assert.equal(app.$('recentBirdGenRows').querySelector('[data-recent-kind="mega"] .surgealerttitle').textContent,
+        'Mega rarity Whooper Swan','compact Recent stays intentionally bird-only');
+      const definition=A.recentBirdGenViews.mega;
+      delete A.recentBirdGenViews.mega;
+      let fallback;
+      try {
+        A.updateRecentBirdGen();
+        fallback=app.$('recentBirdGenRows').querySelector('[data-recent-kind="mega"]');
+        assert.equal(fallback.dataset.recentView,'full');
+        verify(fallback);
+      } finally {A.recentBirdGenViews.mega=definition;}
+      for(const row of [full,fallback]) {
+        for(const [selector,section] of [['.splink','sec-spLookupBtn'],['.hslink','sec-stakeHsBtn']]) {
+          const link=row.querySelector('.surgealerttitle '+selector);
+          if(!link) continue;
+          A.showSection('sec-surgeBtn',{load:false});
+          link.dispatchEvent(new app.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+          assert.equal(app.$(section).hidden,false,'keyboard action must open its own Stakeout destination');
+          if(selector==='.splink') assert.equal(app.$('spLookup').value,'Whooper Swan');
+          else assert.equal(app.$('stakeHs').value,location.locName);
+        }
+      }
+    } finally {app.window.close();}
+  });
+}
+
 test('F1441/F1513 another site cannot replace the hotspot that earned Celebrity', async () => {
   const app = await boot({sample:false});
   try {
@@ -29167,7 +29730,7 @@ test('F879 explicit capture closes owned windows on wrong-source and terminal pa
       }}};
       await A.loadRankings(true,true);
       assert.equal(closes.length,2,'each failed metric releases its owned window');
-      assert.match(app.$('rankResults').textContent,
+      assert.match(app.$('rankDiagnostics').textContent,
         status==='wrong-source'?/different leaderboard scope, period or metric/
           :new RegExp('could not be read: '+status));
     } finally {app.window.close();}
@@ -29309,7 +29872,7 @@ test('F811 dual boards validate source ownership, stable identities and cache-on
     'eBird All time uses the actual first-option HTML default, not an explicit selected attribute');
   app.open(/Top 100/);
   await waitFor(() => /Species and Complete checklists boards verified/.test(
-    app.$('rankResults').querySelector('.rankcoverage')?.textContent || ''),
+    app.$('rankDiagnostics').querySelector('.rankcoverage')?.textContent || ''),
     'verified dual board');
   const calls = () => app.state.fetches.filter((url) => /top100/.test(url));
   assert.equal(calls().filter((url) => new URL(url).searchParams.get('rankedBy') === 'cl').length, 1);
@@ -29331,7 +29894,7 @@ test('F811 dual boards validate source ownership, stable identities and cache-on
     'ebird_rankhist:' + historyOwner(metric)) || []).map((row) => row.rank);
   assert.deepEqual(ranks('spp'), [1]);
   assert.deepEqual(ranks('cl'), [2], 'checklist history must not overwrite or copy species history');
-  assert.doesNotMatch(app.$('rankResults').querySelector('.rankcoverage').textContent, /cross-board/);
+  assert.doesNotMatch(app.$('rankDiagnostics').querySelector('.rankcoverage').textContent, /cross-board/);
   const pair = await A.fetchRankPair({ region: 'US-WA' }, 2026, '', false);
   const ticks = A.rankTickGroups(pair);
   assert.equal(ticks.groups.Ruff.birders.length, 1,
@@ -29567,6 +30130,78 @@ test('F1493 a verified count mismatch rechecks once, warns about delayed totals 
   } finally {held.forEach(resolve=>resolve());app.window.close();}
 });
 
+test('F1577 Top 100 keeps a visible count alert and live diagnostics only in Info', async () => {
+  let published = 2, fail = false, hold = false;
+  const held = [];
+  const app = await boot({sample:false,storage:{ebird_display_name:'Sample Observer',
+    ebird_identity_v1:JSON.stringify({profileId:'owner',source:'ebird-bird-list'})},fetch:url => {
+      if (!/top100/.test(url)) return [];
+      if (fail) return {__status:400};
+      const html = dualRankFixture(new URL(url).searchParams.get('rankedBy'),[
+        {rank:1,name:'Leader',species:10,checklists:20},
+        {rank:2,name:'Sample Observer',profileId:'owner',species:published,checklists:18},
+        {rank:3,name:'Other',species:1,checklists:16}
+      ]);
+      return hold ? new Promise(resolve => held.push(() => resolve(html))) : html;
+    }});
+  try {
+    const A = app.window.__app;
+    A.showSection('sec-rankBtn',{load:false});
+    await A.loadRankings();
+    await seedSeen(app,['amerob','annhum','norfli']);
+    await A.loadRankings();
+    const section = app.$('sec-rankBtn'), info = section.querySelector('.sectiondoc');
+    const status = app.$('rankStatus'), diagnostics = app.$('rankDiagnostics');
+    const reads = () => app.state.fetches.filter(url => /top100/.test(url)).length;
+    const before = reads();
+    assert.equal(info.hidden,true);
+    for (const node of [status,app.$('rankCountWarning'),diagnostics.querySelector('.ranksource'),
+      diagnostics.querySelector('.rankcoverage')]) {
+      assert.ok(node && info.contains(node),'each verbose diagnostic belongs in Info');
+      assert.equal(node.closest('[hidden]'),info,'diagnostics are hidden with Info closed');
+    }
+    assert.match(app.$('rankCountAlert').textContent,/Bird counts don.t match: eBird 2; your list 3/);
+    assert.equal(app.$('rankCountAlert').closest('[hidden]'),null,'the mismatch still alerts outside Info');
+    assert.equal(app.$('rankCountAlert').getAttribute('role'),'status');
+    assert.ok(section.querySelector('.rankcurrent-widget'));
+    assert.equal(section.querySelector('.rankcurrent-widget').closest('.sectiondoc'),null);
+    assert.ok(section.querySelector('.rankclimb'));
+    assert.equal(section.querySelector('.ranknearby .ranksource'),null);
+    app.click(app.$('rankCountAlert').querySelector('button'));
+    await waitFor(() => info.dataset.filled && info.querySelector('.docintro'),'Info renders');
+    assert.equal(info.hidden,false,'alert Details opens Info');
+    assert.equal(app.$('rankStatus'),status,'rendering help preserves the live progress writer');
+    assert.equal(app.$('rankDiagnostics'),diagnostics);
+    assert.match(info.textContent,/Counts out of sync.*fresh check still.*two hours/);
+    assert.match(info.querySelector('.ranksource').textContent,/Washington.*Species.*3 rows returned.*read/);
+    app.click(section.querySelector('[data-rank-metric="cl"]'));
+    await waitFor(() => info.querySelector('.ranksource')?.textContent.includes('Checklists'),
+      'open Info follows selected board');
+    assert.equal(reads(),before,'Details and metric selection do not fetch');
+    hold = true;
+    const pending = A.loadRankings(true);
+    await waitFor(() => held.length,'refresh in progress while Info is open');
+    assert.match(info.querySelector('#rankStatus').textContent,/Refreshing/);
+    hold = false;
+    while (held.length) held.shift()();
+    await pending;
+    assert.equal(app.$('rankStatus'),status,'note rerenders cannot detach the active status node');
+    assert.match(info.querySelector('#rankStatus').textContent,/Refreshed|Checked/);
+    fail = true;
+    await A.loadRankings(true);
+    assert.match(info.querySelector('#rankStatus').textContent,/Could not refresh/);
+    assert.match(info.querySelector('.rankcoverage').textContent,/failed/);
+    assert.match(app.$('rankCountAlert').textContent,/eBird 2; your list 3/);
+    fail = false; published = 3;
+    await A.loadRankings(true);
+    assert.equal(app.$('rankCountAlert'),null,'matching fresh totals clear the visible alert');
+    assert.equal(app.$('rankCountWarning'),null,'matching fresh totals clear Info details');
+    app.click(section.querySelector('.docbtn'));
+    assert.equal(info.hidden,true);
+    assert.equal(status.closest('[hidden]'),info);
+  } finally {held.forEach(resolve => resolve());app.window.close();}
+});
+
 test('F1493 count warnings require complete current same-account region and period evidence', async () => {
   const rows = [
     {rank:1,name:'Leader',species:10,checklists:20},
@@ -29595,6 +30230,7 @@ test('F1493 count warnings require complete current same-account region and peri
     ]) {
       paint({...data,...override});
       assert.equal(app.$('rankCountWarning'),null,'incomparable or matching totals must not warn: '+JSON.stringify(override));
+      assert.equal(app.$('rankCountAlert'),null,'incomparable or matching totals must not alert');
     }
     const key = A.bcReal(A.personalListKey(A.personalListOwner()));
     const saved = JSON.parse(app.window.localStorage.getItem(key));
@@ -29605,6 +30241,7 @@ test('F1493 count warnings require complete current same-account region and peri
       app.window.localStorage.setItem(key,JSON.stringify({...saved,...override}));
       paint(data);
       assert.equal(app.$('rankCountWarning'),null,'stale, partial or differently owned totals must not warn');
+      assert.equal(app.$('rankCountAlert'),null,'incomparable personal evidence must not alert');
     }
     app.window.localStorage.setItem(key,JSON.stringify(saved));
     assert.equal(sourceReads(),count,'painting warnings must not itself start leaderboard requests');
@@ -29698,7 +30335,7 @@ test('F764 explicit Top 100 source refresh bypasses a warm cache and retains dat
   await waitFor(() => !app.$('rankBtn').disabled, 'fresh result');
   assert.match(app.$('rankResults').textContent, /Changed control birder/);
   await app.window.__app.loadRankings(true);
-  assert.match(app.$('rankResults').querySelector('.rankcoverage').textContent, /Partial coverage: Checklists unavailable/,
+  assert.match(app.$('rankDiagnostics').querySelector('.rankcoverage').textContent, /Partial coverage: Checklists unavailable/,
     'an unchanged successful board must not conceal the other source failure');
   assert.match(app.$('rankResults').textContent, /Changed control birder/);
   fail = true;
@@ -32795,6 +33432,11 @@ test('F944/F959 Patagonia bird-name headlines retain focused Twitches without no
     assert.doesNotMatch(card.textContent, /Report totals|Latest report|pair qualification|2 reports/);
     assert.equal(card.querySelector('.name').getAttribute('role'), null,
       'separate destinations must not sit inside a competing whole-heading link');
+    const privateAction=card.querySelector('[data-ppte-open]');
+    assert.equal(privateAction.textContent,'View in Twitches');
+    assert.ok(!privateAction.textContent.includes(event.loc),'the private place is not the action label');
+    assert.equal(card.querySelector('.surgealerttitle .hslink'),null);
+    assert.ok(card.querySelector('.surgealerttitle').textContent.includes(event.loc));
     doc.querySelector('[data-count-kind="ppte"]').click();
     assert.equal(card.hidden, false);
     const before = app.state.fetches.length;
@@ -34586,17 +35228,17 @@ test('branding: the app icon photo is the in-app mark, bundled offline', async (
   assert.ok(!/<img[^>]+src="(https?:)?\/\//i.test(HTML),
     'no image anywhere in the shell is fetched over the network');
   // Both images are decorative because adjacent text names the app and the
-  // header image lives inside a separately labelled Settings button.
+  // header image lives inside a separately labelled Refresh button.
   const header = d.querySelector('header img.brandmark');
   assert.equal(header.getAttribute('alt'), '',
-    'the labelled Settings button must not announce the image a second time');
+    'the labelled Refresh button must not announce the image a second time');
   assert.equal(d.querySelector('#navbar img.brandmark').getAttribute('alt'), '',
     'the navbar copy is decorative and stays silent');
-  const settings = d.getElementById('brandSettings');
-  assert.equal(settings.getAttribute('aria-label'), 'Open Settings');
-  app.click(settings);
-  assert.equal(app.$('settingsPanel').hidden, false,
-    'the header bird icon did not open Settings');
+  const refresh = d.getElementById('brandSettings');
+  assert.equal(refresh.getAttribute('aria-label'), 'Refresh Bird Chaser');
+  assert.equal(d.getElementById('brandRefreshTitle').getAttribute('aria-label'),'Refresh Bird Chaser');
+  app.click(d.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
+  assert.equal(app.$('settingsPanel').hidden, false,'explicit Settings access must remain');
   assert.match(d.querySelector('header h1').textContent, /Bird Chaser/,
     'the wordmark is real text, so it is searchable and scales');
   app.window.close();
@@ -41294,6 +41936,46 @@ test('F1115 F1116 event menus put current detail in the existing info action and
   } finally { app.window.close(); }
 });
 
+test('F1575 Stakeout sorts the complete deduplicated unseen group without rarity batches', async () => {
+  const app=await boot();
+  try {
+    const A=app.window.__app,stamp=recentObsStamp();
+    const taxa=[
+      {code:'blaphoe',name:'Black Phoebe'},{code:'amekes',name:'American Kestrel'},
+      {code:'rocwre',name:'Rock Wren'},{code:'sameb',name:'Same Bird'},
+      {code:'samea',name:'Same Bird'},{code:'amerob',name:'American Robin'}
+    ];
+    await seedSeen(app,['amerob'],null,taxa);
+    const rows=taxa.map((bird,index)=>({speciesCode:bird.code,comName:bird.name,
+      locId:'L1575',obsDt:stamp,subId:'S15750'+index,howMany:index+1}));
+    rows.splice(3,0,{...rows[0],subId:'S1575999',howMany:99});
+    const rare=taxa.slice(0,1).map(bird=>({kind:'Rarity',code:bird.code,
+      name:bird.name,dateStr:stamp}));
+    const source={rarityContext:JSON.stringify(['US-WA',A.chaseFetchBaseKey(A.chaseProfile())]),
+      rarityReady:true,twitches:rare};
+    function paint(input=rows,context=source) {
+      A.renderStakeHs('L1575','Public sorting fixture',[],input,{},false,'loaded',null,context);
+      return [...app.$('stakeHsResults').querySelectorAll('.hsunseen .splink[data-code]')]
+        .map(link=>link.dataset.code);
+    }
+    assert.deepEqual(paint(),['amekes','blaphoe','rocwre','samea','sameb']);
+    const box=app.$('stakeHsResults');
+    assert.equal(box.querySelectorAll('.hsunseen .rarebadge').length,1);
+    assert.equal(box.querySelectorAll('.hsseen .splink[data-code]').length,1);
+    const phoebe=box.querySelector('.hsunseen .splink[data-code="blaphoe"]').closest('li');
+    assert.match(phoebe.textContent,/Black Phoebe/);
+    assert.ok(phoebe.querySelector('a[href*="S157500"]'),'deduplication preserves supporting checklist');
+    assert.equal(paint(rows.slice().reverse()).filter(code=>code==='blaphoe').length,1);
+    assert.deepEqual(paint(rows,{...source,rarityContext:'retired scope'}),
+      ['amekes','blaphoe','rocwre','samea','sameb']);
+    assert.equal(box.querySelectorAll('.rarebadge').length,0);
+    await seedSeen(app,['amerob','blaphoe'],null,taxa);
+    assert.deepEqual(paint(),['amekes','rocwre','samea','sameb']);
+    assert.equal(box.querySelectorAll('.hsseen .rarebadge').length,1);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1117 reported-here rarity is exact-source, independent of personal state and scoped to current acquisition', async () => {
   const app = await boot();
   try {
@@ -41373,7 +42055,7 @@ test('F1117 actual hotspot acquisition paints warm and late rarity without visit
     }});
     try {
       const A = app.window.__app;
-      await seedSeen(app,['trokin','amerob','recros'],null,rare.concat([
+      await seedSeen(app,['trokin','amerob'],null,rare.concat([
         {code:'recros',name:'Red Crossbill'},
         {code:'redcro9',name:'Red Crossbill (Type 4)',category:'issf',reportAs:'recros'}
       ]));
@@ -41396,6 +42078,9 @@ test('F1117 actual hotspot acquisition paints warm and late rarity without visit
         'late source rarity repaint');
       assert.equal(app.$('stakeHsResults').querySelectorAll('.hsunseen .rarebadge').length,1);
       assert.equal(app.$('stakeHsResults').querySelectorAll('.hsseen .rarebadge').length,1);
+      assert.deepEqual([...app.$('stakeHsResults').querySelectorAll('.hsunseen .splink[data-code]')]
+        .map(link=>link.dataset.code),['recros','rocwre'],
+        'late rarity must not move its bird ahead of the complete alphabetical group');
       assert.equal(app.state.fetches.filter(url => /alert\/rba\//.test(url)).length,1);
       const notableCalls = app.state.fetches.filter(url => /recent\/notable/.test(url));
       assert.ok(notableCalls.length > 0);
@@ -41552,6 +42237,17 @@ test('F1020 F1021 F1034 Recent keeps icon refresh, operable PATAGONIA links and 
       ['recentBirdGenRefresh', 'recentBirdGenOpen'],
       'only the soft-refresh icon and Full feed remain beside the heading');
     const preview = root.querySelector('[data-recent-kind="ppte"]');
+    const privatePlace=preview.querySelector('[data-ppte-open]');
+    assert.equal(privatePlace.textContent,'View in Twitches');
+    assert.ok(preview.querySelector('.surgealerttitle').textContent.includes(event.loc));
+    assert.equal(preview.querySelector('.surgealerttitle .hslink'),null);
+    for(const key of ['Enter',' ']) {
+      root.querySelector('[data-ppte-open]').dispatchEvent(
+        new app.window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      assert.equal(app.$('sec-refreshBtn').hidden,false,'explicit private action must open Twitches');
+      assert.ok(A.ppteTwitchContext(),'event-specific context survives keyboard activation');
+      A.showMenu();
+    }
     const birds = [...preview.querySelectorAll('.surgealerttitle .splink')];
     const full = [...app.$('surgeFeed').querySelectorAll('.surgealerttitle .splink')];
     assert.ok(birds.length >= 2);
@@ -44828,7 +45524,7 @@ test('F247 actual Settings native import hides pending data and preserves owners
     let pending, writes = 0, corrupted = false;
     try {
       W.localStorage.removeItem(A.bcReal(A.IDENTITY_REV_KEY));
-      app.click(app.$('brandSettings'));
+      app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
       app.$('personalBackupWatch').checked = false;
       app.$('personalBackupText').value = JSON.stringify({ format: 'birdchaser-personal-lists', version: 1, favorites: [incoming] });
       app.click(app.$('personalBackupReview'));
@@ -47071,7 +47767,7 @@ test('F302/F954 Bird Gen renders one always-visible news card with facts below i
   const facts = surgeEvidence(mega).querySelector('.surgefacts').textContent.replace(/\s+/g, ' ').trim();
   assert.match(facts, /^NABO x1 - \d{1,2}\/\d{1,2} \d{1,2}:\d{2}[ap] - S123456789$/i,
     'the extra facts must retain ALPHA, count, compact date and supporting checklist ID');
-  assert.match(mega.querySelector('.surgealerttitle').textContent,/^Mega rarity Nazca Booby · most recent(?: in chase area)? at Smith Island/);
+  assert.equal(mega.querySelector('.surgealerttitle').textContent,'Mega rarity Nazca Booby recently seen at Smith Island');
   assert.equal(app.document.querySelector('[data-alert-kind="need"] .surgealerttitle').textContent,
     'Celebrity bird American Golden-Plover recently at Boe Road');
   assert.equal(app.document.querySelector('[data-alert-kind="crowd"] .surgealerttitle')
@@ -47863,7 +48559,7 @@ test('F954 removes the superseded F459 inline rarity tags without removing categ
       'Bird Gen brought back the ambiguous icon-only R marker');
   }
   const mega = app.$('surgeFeed').querySelector('[data-alert-kind="mega"]');
-  assert.match(mega.querySelector('.surgealerttitle').textContent,/Nazca Booby · most recent(?: in chase area)? at Smith Island/);
+  assert.match(mega.querySelector('.surgealerttitle').textContent,/Nazca Booby recently seen at Smith Island/);
   assert.equal(mega.querySelector('.surgebadge').textContent.trim(),'MEGA');
   const rare = app.$('surgeFeed').querySelector('[data-alert-kind="cascade"]');
   assert.equal(rare.querySelector('.surgebadge').textContent.trim(),'CASCADE');
@@ -51626,7 +52322,7 @@ function makeSingleEntryZip(filename, text) {
 test('F1284 actual Settings Info preserves live errors and warnings with ordered jump help and focus return', async () => {
   const app = await boot();
   try {
-    app.click(app.$('brandSettings'));
+    app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
     const panel = app.$('settingsPanel'), info = app.$('settingsInfoBtn');
     const statusIds = ['keyStatus','geocodeStatus','csvStatus','birdGenNotifyStatus','birdGenNotifyNotice',
       'personalBackupStatus','taxonomyStatus','namingStatus','massPageCaptureStatus','lifeProbeStatus','wallProbeStatus'];
@@ -72704,7 +73400,7 @@ test('F523/F849 Bird Gen defaults to every qualifying alert without an unseen fi
   const identifier = surgeEvidence(mega).querySelector('.surgefacts');
   assert.ok(identifier, 'the Bird Gen row does not carry the identifier and facts');
   assert.match(identifier.textContent, /^NABO x1 - /);
-  assert.match(mega.querySelector('.surgealerttitle').textContent,/Nazca Booby · most recent(?: in chase area)? at Ocean Shores Jetty/);
+  assert.match(mega.querySelector('.surgealerttitle').textContent,/Nazca Booby recently seen at Ocean Shores Jetty/);
   assert.equal(identifier.textContent.includes('Ocean Shores Jetty'),false,
     'the headline place must not repeat in observation facts');
   assert.equal(mega.querySelector('.ntext > .spcode'), null,
