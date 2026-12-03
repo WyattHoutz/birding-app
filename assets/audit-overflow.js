@@ -1353,6 +1353,18 @@ const AUDIT = `<script>
     }
     auditStage('run started');
     var A = window.__app, out = [];
+    if (${process.env.AUDIT_FOCUS === 'nearby-loading'}) {
+      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
+      catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
+    if (${process.env.AUDIT_FOCUS === 'checklist-observers'}) {
+      try { out.push(...await checklistObserverLayout(scan)); }
+      catch(error) { out.push({label:'F1591 checklist observers',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'retained-writer'}) {
       try { out.push(...await retainedWriterLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1567 retained writer',fixtureError:String(error.stack || error)}); }
@@ -1427,6 +1439,16 @@ const AUDIT = `<script>
     }
     if (${process.env.AUDIT_FOCUS === 'patch-boundaries'}) {
       out.push(...await patchBoundaryLayout(scan, ${JSON.stringify(process.env.AUDIT_PATCH_MUTATION || '')}));
+      finish(out);
+      return;
+    }
+    if (${process.env.AUDIT_FOCUS === 'home-here'}) {
+      out.push(...await homeHereLayout(scan, ${JSON.stringify(process.env.AUDIT_HOME_HERE_MUTATION || '')}));
+      finish(out);
+      return;
+    }
+    if (${process.env.AUDIT_FOCUS === 'settings-locations'}) {
+      out.push(...await settingsLocationsLayout(scan, ${JSON.stringify(process.env.AUDIT_SETTINGS_MUTATION || '')}));
       finish(out);
       return;
     }
@@ -5472,17 +5494,21 @@ const AUDIT = `<script>
   const todayLoadingLayout = ${require('./today-loading-layout').toString()};
   const retainedWriterLayout = ${require('./retained-writer-layout').toString()};
   const savedLocationLayout = ${require('./saved-location-layout').toString()};
+  const settingsLocationsLayout = ${require('./settings-locations-layout').toString()};
+  const homeHereLayout = ${require('./home-here-layout').toString()};
   const releaseReviewLayout = ${require('./release-review-layout').toString()};
   const birdReportLayout = ${require('./bird-report-layout').toString()};
   const preparePersonalFixture = ${require('./mockups').preparePersonalFixture.toString()};
   const top100SyncLayout = ${require('./top100-sync-layout').toString()};
   const birdGenRenderLayout = ${require('./birdgen-render-layout').toString()};
+  const checklistObserverLayout = ${require('./checklist-observer-layout').toString()};
+  const nearbyLoadingLayout = ${require('./nearby-loading-layout').toString()};
   const submenuBrandLayout = ${require('./submenu-brand-layout').toString()};
   const candidateAlertsLayout = ${require('./candidate-alerts-layout').toString()};
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading'].includes(process.env.AUDIT_FOCUS)}) {
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
@@ -5490,6 +5516,14 @@ const AUDIT = `<script>
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await savedLocationLayout(scan, '', ${JSON.stringify(BOUNDARY_PROBE)}, auditStage)); }
       catch(error) { out.push({label:'F1515 F1517 saved locations and region scroll',fixtureError:String(error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await settingsLocationsLayout(scan,'')); }
+      catch(error) { out.push({label:'F1594 compact Settings',fixtureError:String(error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await homeHereLayout(scan,'')); }
+      catch(error) { out.push({label:'F1595 Home Here',fixtureError:String(error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await birdReportLayout(scan,null,auditStage,preparePersonalFixture)); }
@@ -5506,6 +5540,14 @@ const AUDIT = `<script>
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { await stakeoutRegression(out); }
       catch (error) { out.push({label:'(Stakeout regression)', fixtureError:String(error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await checklistObserverLayout(scan)); }
+      catch(error) { out.push({label:'F1591 checklist observers',fixtureError:String(error.stack || error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
+      catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { await twitchRegression(out); }
@@ -5937,6 +5979,18 @@ server.listen(0, '127.0.0.1', () => {
     server.close();
     if (!report) { console.error('audit never reported (page did not run)'); process.exit(3); }
     let bad = 0;
+    if (process.env.AUDIT_FOCUS === 'nearby-loading') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===6 && report.every(r=>r.nearbyLoading
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'checklist-observers') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===6 && report.every(r=>r.checklistObservers
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
     if (process.env.AUDIT_FOCUS === 'retained-writer') {
       console.log(JSON.stringify(report,null,2));
       process.exit(report.length===1 && report.every(r=>r.retainedWriter
@@ -6010,6 +6064,18 @@ server.listen(0, '127.0.0.1', () => {
     if (process.env.AUDIT_FOCUS === 'patch-boundaries') {
       console.log(JSON.stringify(report,null,2));
       process.exit(report.length===8 && report.every(r=>r.patchBoundaryGeometry
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'home-here') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===1 && report.every(r=>r.homeHereGeometry
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'settings-locations') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===4 && report.every(r=>r.settingsLocationsGeometry
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }

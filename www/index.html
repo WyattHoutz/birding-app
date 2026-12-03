@@ -1359,6 +1359,17 @@
     .home-review { border: 2px solid var(--muted); border-radius: 12px; padding: 12px; margin: 12px 0; font-size: calc(14px * var(--s)); }
     #homeSettingsBubble > details > summary { min-height: 44px; padding: 6px 0; }
     .home-review button { min-height: 44px; min-width: 44px; }
+    #settingsSavedLocations > .home-review { padding: 8px; margin: 8px 0; }
+    .saved-location-heading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; }
+    .saved-location-heading h3 { flex: 1 1 110px; margin: 0; font: inherit; font-weight: 800; }
+    .saved-location-heading > button { flex: 0 0 auto; padding: 6px 10px; }
+    #settingsSavedLocations .saved-location-value { margin: 4px 0; }
+    #settingsSavedLocations .hint { margin: 4px 0; }
+    #settingsSavedLocations > .home-review > details { margin-top: 8px; }
+    #settingsSavedLocations button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    #savedLocationWarnings { font-size: calc(14px * var(--s)); }
+    #savedLocationWarnings > div { margin: 8px 0; }
+    #savedLocationWarnings p { margin: 4px 0; }
     .saved-base-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .saved-base-confirm-actions > button { flex: 1 1 200px; min-height: 44px; min-width: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
     .home-review[data-notice-kind="passive"] { border: 0; border-radius: 0; padding: 0;
@@ -6058,7 +6069,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.20.0';
+      var APP_VERSION = '2.21.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -14330,19 +14341,35 @@
         return refresh();
       }
       function twitchReadingUpdate(el, update) {
+        var checklistOwner = el && el.getAttribute('data-ev-owner');
         return function (value) {
+          if (checklistOwner && (!el.isConnected
+              || checklistOwner !== el.getAttribute('data-ev-owner')
+              || !stakeoutChecklistCurrent(el))) return;
           var host = el && el.closest('#results, #activeResults');
           if (el && el.id === 'loadBar') host = document.querySelector(
             'section:not([hidden]) #results, section:not([hidden]) #activeResults');
           var list = host && host._twitchList, reading = list && list.capture();
-          var stakeout = el && el.id === 'loadBar' && window.scrollY
-            ? document.querySelector('section:not([hidden]) #spLookupRecent, '
-              + 'section:not([hidden]) #stakeHsResults') : null;
-          var stakeoutReading = stakeout && captureStakeoutReading(stakeout);
+          var stakeout = window.scrollY && (checklistOwner
+            ? el.closest('#spLookupRecent, #stakeHsResults')
+            : el && el.id === 'loadBar'
+              ? document.querySelector('section:not([hidden]) #spLookupRecent, '
+                + 'section:not([hidden]) #stakeHsResults') : null);
+          var batch = checklistOwner && stakeout && stakeout._checklistReading;
+          if (batch && (batch.owner !== checklistOwner || batch.scrollY !== window.scrollY)) batch = null;
+          var stakeoutReading = stakeout && (batch ? batch.reading : captureStakeoutReading(stakeout));
+          if (checklistOwner && stakeout && !batch) {
+            batch = { owner: checklistOwner, reading: stakeoutReading, scrollY: window.scrollY };
+            stakeout._checklistReading = batch;
+            requestAnimationFrame(function () {
+              if (stakeout._checklistReading === batch) stakeout._checklistReading = null;
+            });
+          }
           try { return update(value); }
           finally {
             if (list) list.restore(reading);
             if (stakeout) restoreStakeoutReading(stakeout, stakeoutReading);
+            if (batch) batch.scrollY = window.scrollY;
           }
         };
       }
@@ -19389,8 +19416,25 @@
         return rows;
       }
 
+      function stakeoutChecklistSource() {
+        return JSON.stringify([bcProfile(), identityRevision(), _identityGeneration,
+          _spLookupGeneration, activeScope().cacheIdentity]);
+      }
+      function stakeoutChecklistOwner() {
+        return JSON.stringify([stakeoutChecklistSource(), _navGeneration, _workCancelGeneration]);
+      }
+      function stakeoutChecklistCurrent(row) {
+        var owner = row && row.getAttribute('data-ev-owner');
+        return !owner || row.isConnected && owner === stakeoutChecklistOwner();
+      }
       function stakeoutChecklistRow(row, place, bird, num, flat, pin) {
+        var memory = _availableChecklistViews[row.subId];
+        if (memory && Date.now() - memory.at < EB_CACHE_MS) {
+          row = stakeoutRowFacts(Object.assign({ locId: place.locId }, row),
+            memory.value, bird && bird.code);
+        }
         var ob = row.ob || {};
+        var observer = String(row.userDisplayName || '').trim();
         var mc = ob.mediaCounts || {};
         var evidence = row.evidence
           || Object.keys(mc).filter(function (k) { return mc[k]; }).join('');
@@ -19420,7 +19464,8 @@
           durationHrs: row.durationHrs,
           durationPending: !!row.subId && row.durationHrs == null,
           href: row.subId ? checklistUrl(row.subId) : '',
-          who: esc(row.userDisplayName || ''),
+          who: esc(observer || (row.subId
+            ? 'Observer not loaded' : 'Observer unavailable')),
           sp: row.numSpecies != null ? row.numSpecies : '',
           flag: place.locationPrivate
             ? '<span class="tag privateflag" title="Personal eBird location, not a shared hotspot" aria-label="Personal eBird location">PRIVATE</span>'
@@ -19445,6 +19490,9 @@
             'ev-sort': row.obsDt || row.isoObsDate || '',
             'ev-rare': row.__stateRba || row.__notable || row.rbaRare ? '1' : '0',
             'ev-inline': '1',
+            'ev-source': stakeoutChecklistSource(),
+            'ev-owner': stakeoutChecklistOwner(),
+            'ev-observer-state': observer ? 'known' : row.subId ? 'unresolved' : 'unavailable',
             'ev-evidence-end': '1',
             'ev-show-notes': _spLookupNotes ? '1' : '0'
           }
@@ -27933,8 +27981,8 @@
           return { by: by, failed: !!lists._feedFailed, withheld: lists.length - eligible.length };
           }).catch(function () { return { by: {}, failed: true }; });
       }
-      function hydrateHotspotChecklists(root, patchScope) {
-        if (!root || !getKey()) return Promise.resolve();
+      function hydrateHotspotChecklists(root, patchScope, work) {
+        if (!root || !getKey() || !workCurrent(work)) return Promise.resolve();
         var cards = [].slice.call(root.querySelectorAll('[data-hsloc]'))
           .filter(function (el) { return el.getAttribute('data-hsloc'); });
         if (!cards.length) return Promise.resolve();
@@ -27944,6 +27992,7 @@
         });
         ensureReportNotesControl(root);
         function paint(index, provisional) {
+          if (!workCurrent(work)) return;
           if (patchScope && (!window.document || !scopeCurrent(patchScope) || !root.isConnected)) return;
           if (patchScope && !provisional) {
             var notice = root.querySelector('.patchChecklistWithheld');
@@ -28133,7 +28182,7 @@
                 var sub = chk.subId || chk.subID || '';
                 return mkCkl(chk, targetCodes[sub] || []);
               },
-              isCurrent: function () { return slot.isConnected && (!patchScope || scopeCurrent(patchScope)); },
+              isCurrent: function () { return workCurrent(work) && slot.isConnected && (!patchScope || scopeCurrent(patchScope)); },
               afterAppend: function (list) {
                 if (rarityNotes()) {
                   hydrateChecklistMedia(list);
@@ -31884,6 +31933,7 @@
                 ? +d.numSpecies : Object.keys(by).length,
               note: (d && d.comments) || '',
               who: (d && d.userDisplayName) || '',
+              locId: (d && (d.locId || d.loc && d.loc.locId)) || '',
               obsDt: (d && d.obsDt) || '',
               durationHrs: d && d.durationHrs,
               groupId: (d && d.groupId) || ''
@@ -32130,15 +32180,42 @@
         target.appendChild(wrap);
         return true;
       }
+      var _stakeoutChecklistQueue = [], _stakeoutChecklistActive = 0;
+      function pumpStakeoutChecklistFacts() {
+        function start(row) {
+          _stakeoutChecklistActive++;
+          if (_stakeoutChecklistObs) _stakeoutChecklistObs.unobserve(row);
+          Promise.resolve(hydrateChecklistEvidence(row)).catch(function (e) {
+            log('Stakeout checklist hydration failed: ' + netErr(e));
+          }).then(function () {
+            _stakeoutChecklistActive--;
+            pumpStakeoutChecklistFacts();
+          });
+        }
+        while (_stakeoutChecklistActive < CKL_EVID_CONC && _stakeoutChecklistQueue.length) {
+          var row = _stakeoutChecklistQueue.shift();
+          if (!stakeoutChecklistCurrent(row) || !row.isConnected
+              || !row._stakeoutChecklistVisible || row.hasAttribute('data-ev-done')) continue;
+          start(row);
+        }
+      }
+      function queueStakeoutChecklistFacts(row) {
+        if (!stakeoutChecklistCurrent(row) || !row.isConnected
+            || row.hasAttribute('data-ev-done')) return;
+        if (_stakeoutChecklistQueue.indexOf(row) < 0) _stakeoutChecklistQueue.push(row);
+        pumpStakeoutChecklistFacts();
+      }
       var _stakeoutChecklistObs = (typeof IntersectionObserver === 'function')
         ? new IntersectionObserver(function (entries) {
             entries.forEach(function (entry) {
-              if (!entry.isIntersecting) return;
-              _stakeoutChecklistObs.unobserve(entry.target);
-              if (!entry.target.isConnected) return;
-              Promise.resolve(hydrateChecklistEvidence(entry.target)).catch(function (e) {
-                log('Stakeout checklist hydration failed: ' + netErr(e));
-              });
+              entry.target._stakeoutChecklistVisible = entry.isIntersecting;
+              if (!entry.isIntersecting) {
+                _stakeoutChecklistQueue = _stakeoutChecklistQueue.filter(function (row) {
+                  return row !== entry.target;
+                });
+                return;
+              }
+              queueStakeoutChecklistFacts(entry.target);
             });
           }, { rootMargin: '250px 0px' })
         : null;
@@ -32154,11 +32231,24 @@
         });
         if (!_stakeoutChecklistObs) {
           rows.forEach(function (row) {
-            Promise.resolve(hydrateChecklistEvidence(row)).catch(function (e) {
-              log('Stakeout checklist hydration failed: ' + netErr(e));
-            });
+            row._stakeoutChecklistVisible = true;
+            queueStakeoutChecklistFacts(row);
           });
         }
+      }
+      function resumeStakeoutChecklistFacts(root) {
+        if (!root) return;
+        var source = stakeoutChecklistSource(), owner = stakeoutChecklistOwner();
+        [].forEach.call(root.querySelectorAll('[data-ev-owner]'), function (row) {
+          if (row.getAttribute('data-ev-source') !== source
+              || row.getAttribute('data-ev-owner') === owner) return;
+          row.setAttribute('data-ev-owner', owner);
+          if (row.hasAttribute('data-ev-settled')) return;
+          row.removeAttribute('data-ev-done');
+          row.removeAttribute('data-stakeout-detail-q');
+          row._stakeoutChecklistVisible = false;
+        });
+        hydrateStakeoutChecklistFacts(root);
       }
       function hydrateChecklistEvidence(root, visibleOnly) {
         if (!root || !getKey()) return Promise.resolve();
@@ -32169,6 +32259,9 @@
         if (visibleOnly) {
           rows = rows.filter(function (el) { return !el.hidden; });
         }
+        rows = rows.filter(function (el) {
+          return !el.hasAttribute('data-ev-owner') || stakeoutChecklistCurrent(el);
+        });
         if (!rows.length) return Promise.resolve();
         // Rows are built newest-first, so this keeps the freshest reports.
         // A row that is cached costs nothing, so it is NOT counted against the
@@ -32196,13 +32289,19 @@
         rows.filter(checklistNotesShown).forEach(function (el) {
           twitchReadingUpdate(el, function () { setNoteLoading(el); })();
         });
+        var owners = new Map(rows.map(function (el) { return [el, el.getAttribute('data-ev-owner')]; }));
         return pool(rows, CKL_EVID_CONC, function (el) {
+          if (el.hasAttribute('data-ev-owner') && (!stakeoutChecklistCurrent(el)
+              || owners.get(el) !== el.getAttribute('data-ev-owner'))) return;
           var sub = el.getAttribute('data-ev-sub');
           var code = el.getAttribute('data-ev-code') || '';
           var la = parseFloat(el.getAttribute('data-ev-lat'));
           var ln = parseFloat(el.getAttribute('data-ev-lng'));
           return checklistObs(sub).then(twitchReadingUpdate(el, function (got) {
             if (!got) return;
+            if (el.hasAttribute('data-ev-owner') && got.locId
+                && el.getAttribute('data-ev-loc')
+                && got.locId !== el.getAttribute('data-ev-loc')) return;
             setChecklistDuration(el, got.durationHrs);
             var reportObserver = el.querySelector('.reportobserver');
             if (reportObserver && got.who) reportObserver.textContent = got.who;
@@ -32221,7 +32320,13 @@
                 who.className = 'ckwho';
                 insertChecklistFact(meta, who, meta.firstChild);
               }
-              if (who && got.who) who.textContent = got.who;
+              var observer = String(got.who || '').trim();
+              if (who && observer) {
+                who.textContent = observer;
+                if (el.hasAttribute('data-ev-observer-state')) {
+                  el.setAttribute('data-ev-observer-state', 'known');
+                }
+              }
               var species = el.querySelector('.cksp');
               if (!species && got.speciesN != null) {
                 species = document.createElement('span');
@@ -32323,7 +32428,15 @@
           })).catch(function () {
             // A failed call is not "no comment". Swallowed so one bad checklist
             // cannot fail the whole pool, but the placeholder still has to go.
-          }).then(twitchReadingUpdate(el, function () { settleNote(el); }));
+          }).then(twitchReadingUpdate(el, function () {
+            if (el.hasAttribute('data-ev-owner')) el.setAttribute('data-ev-settled', '1');
+            if (el.getAttribute('data-ev-observer-state') === 'unresolved') {
+              var who = el.querySelector('.ckwho');
+              if (who) who.textContent = 'Observer unavailable';
+              el.setAttribute('data-ev-observer-state', 'unavailable');
+            }
+            settleNote(el);
+          }));
         });
       }
       var _evidStore = {};
@@ -33207,6 +33320,9 @@
         var preserve = results.getAttribute('data-quick-context') === cacheKey
           && !!results.querySelector('.hscard');
         var generation = ++_quickLoadGeneration, scopeOwner = Object.assign({}, activeScope(), {publicEvidence:true});
+        var work = navWork('Nearby patches', 'sec-quickBtn');
+        var profile = bcProfile(), revision = identityRevision(), identity = _identityGeneration;
+        var enrichmentWork = Object.assign({}, work, { current: current });
         var cached = null;
         if (!preserve) {
           results.innerHTML = '';
@@ -33216,10 +33332,18 @@
           ? 'Refreshing hotspots near ' + a.label
             + '\u2026 current cached results remain visible.'
           : 'Finding hotspots near ' + a.label + '\u2026';
-        function current() {
-          return generation === _quickLoadGeneration && quickCacheKey(a) === cacheKey
-            && scopeCurrent(scopeOwner);
+        function ownsControls() {
+          return generation === _quickLoadGeneration && quickOrigin === which
+            && quickCacheKey(quickAnchor(which)) === cacheKey
+            && scopeCurrent(scopeOwner)
+            && profile === bcProfile() && revision === identityRevision()
+            && identity === _identityGeneration;
         }
+        function current() { return ownsControls() && workCurrent(work); }
+        var endLoading = patchLoadingHold(enrichmentWork, function (cancelled) {
+          if (cancelled && generation === _quickLoadGeneration) _autoLoaded['sec-quickBtn'] = false;
+          if (ownsControls()) btns.forEach(function (b) { if (b) b.disabled = false; });
+        }, st, current);
         function cachedStatus(entry, failed) {
           var age = entry && entry.t ? hotCacheAge(entry.t) : 'earlier';
           return failed
@@ -33266,12 +33390,13 @@
           }
           var hydration = Promise.resolve();
           mountNearbyProgressive(results, top, renderQuickCard, function () {
+            if (!current()) return;
             repaintQuickMap();
             hydratePhotos(results);
-            hydration = hydrateLocSpecies(results, null, scopeOwner).then(function (current) {
-              if (current === false) return;
+            hydration = hydrateLocSpecies(results, enrichmentWork, scopeOwner).then(function (owned) {
+              if (owned === false || !current()) return;
               repaintQuickMap();
-              return hydrateHotspotChecklists(results, scopeOwner);
+              return hydrateHotspotChecklists(results, scopeOwner, enrichmentWork);
             }).then(function () {
               repaintQuickMap();
             }).catch(function (e) {
@@ -33284,14 +33409,23 @@
         // ONE scan, centred on the chosen anchor. The old two-anchor union
         // existed only because both ranked at once; picking an origin makes the
         // second circle a fetch nobody reads.
-        return ensurePatchScope(scopeOwner).then(function () { return zcGet(cacheKey); }).then(function (entry) {
+        var shellReady = phaseTimed('nearby.shell-wait', function () {
+          var frame = window.requestAnimationFrame || function (fn) { setTimeout(fn, 0); };
+          return new Promise(function (resolve) {
+            frame(function () { frame(resolve); });
+          });
+        })();
+        return shellReady.then(function () {
+          return current() ? ensurePatchScope(scopeOwner) : null;
+        }).then(function () { return current() ? zcGet(cacheKey) : null; }).then(function (entry) {
           if (!current()) return null;
           cached = entry && Array.isArray(entry.rows) ? entry : null;
           if (cached && !preserve) {
             paint(cached.rows, cachedStatus(cached, false));
           }
           return ebird('ref/hotspot/geo?lat=' + a.lat + '&lng=' + a.lng
-            + '&dist=' + QUICK_OUTING_SCAN_KM + '&back=30&fmt=json');
+            + '&dist=' + QUICK_OUTING_SCAN_KM + '&back=30&fmt=json',
+            false, false, false, enrichmentWork);
         }).then(function (hs) {
           if (!current() || hs == null) return null;
           zcPut(cacheKey, { t: Date.now(), rows: Array.isArray(hs) ? hs : [] });
@@ -33309,7 +33443,9 @@
           st.textContent = netErr(e) + ' No cached hotspots are available for this place.';
           return null;
         })
-          .finally(function () { btns.forEach(function (b) { if (b) b.disabled = false; }); });
+          .finally(function () {
+            endLoading(!current());
+          });
       }
 
       // --- CSV import (quote/newline-aware) ---
@@ -61272,6 +61408,8 @@
           }
         } catch (e) {}
         _sections.forEach(function (s) { s.hidden = (s.id !== id); });
+        if (id === 'sec-spLookupBtn') resumeStakeoutChecklistFacts($('spLookupRecent'));
+        if (id === 'sec-stakeHsBtn') resumeStakeoutChecklistFacts($('stakeHsResults'));
         if (id === 'sec-easyBtn') reconcileEasyOpportunities();
         if (id === 'sec-spLookupBtn' && _spLookupGroup) {
           hydrateStakeoutPlaceHistories($('spLookupRecent'), _spLookupGroup, true);
@@ -61773,26 +61911,25 @@
         var bubble = document.createElement('section');
         bubble.id = 'homeSettingsBubble'; bubble.className = 'home-review';
         bubble.setAttribute('aria-labelledby', 'homeSettingsTitle');
-        bubble.innerHTML = '<h3 id="homeSettingsTitle">Home</h3>'
-          + '<p class="hint">Your permanent base. Still saved while Temp Home is active.</p>'
-          + '<button id="setHome" type="button" data-saved-base-editor="home">Set Home</button>';
+        bubble.innerHTML = '<div class="saved-location-heading"><h3 id="homeSettingsTitle">Home</h3>'
+          + '<button id="setHome" type="button" data-saved-base-editor="home">Set</button></div>'
+          + '<p class="hint">Permanent base.</p>';
         var tempBubble = document.createElement('section');
         tempBubble.id = 'tempHomeSettingsBubble'; tempBubble.className = 'home-review';
         tempBubble.setAttribute('aria-labelledby', 'tempHomeSettingsTitle');
-        tempBubble.innerHTML = '<h3 id="tempHomeSettingsTitle">Temp Home</h3>'
-          + '<p id="tempHomeGuidance" class="hint">Overrides Home until you clear it. Your saved Home does not change.</p>'
-          + '<button id="setTempHome" type="button" data-saved-base-editor="temp">Set Temp Home</button>'
-          + '<button id="tempHomeRestore" type="button" class="secondary">Clear Temp Home / use Home</button>';
-        var active = document.createElement('p');
-        active.id = 'savedLocationActive'; active.setAttribute('role', 'status');
+        tempBubble.innerHTML = '<div class="saved-location-heading"><h3 id="tempHomeSettingsTitle">Temp Home</h3>'
+          + '<button id="setTempHome" type="button" data-saved-base-editor="temp">Set</button></div>'
+          + '<p id="tempHomeGuidance" class="hint">Temporary base; Home stays saved.</p>'
+          + '<button id="tempHomeRestore" type="button" class="secondary"'
+          + ' aria-describedby="tempHomeGuidance savedLocationWarnings">Use Home</button>';
         var warnings = document.createElement('div'); warnings.id = 'savedLocationWarnings';
         var homeMap = $('homeSavedMap'), tempMap = $('tempHomeSavedMap');
         homeMap.remove(); tempMap.remove();
-        bubble.querySelector('h3').after($('homeSavedSummary'));
-        tempBubble.querySelector('h3').after($('tempHomeSavedSummary'));
+        bubble.querySelector('.saved-location-heading').after($('homeSavedSummary'));
+        tempBubble.querySelector('.saved-location-heading').after($('tempHomeSavedSummary'));
         bubble.append(home, homeMap);
         tempBubble.append(temp, tempMap);
-        locations.append(active, required, bubble, tempBubble, warnings);
+        locations.append(required, bubble, tempBubble, warnings);
         [home, temp].forEach(function (editor) {
           editor.addEventListener('toggle', function () {
             if (editor.open && editor === temp && !getHome()) {
@@ -65887,21 +66024,24 @@
       });
       function reviewSettingsHomeCandidate(candidate, outside, source) {
         var res = candidate.result;
+        var sameCandidate = _homeOutsideCandidate === candidate || _homeDeviceCandidate === candidate;
         _homeOutsideCandidate = outside ? candidate : null;
         _homeDeviceCandidate = outside ? null : candidate;
         $('homeOutsideSave').hidden = !outside;
         $('homeDeviceSave').hidden = outside;
         $('homeCandidateReview').hidden = false;
-        $('homeCandidateSummary').textContent = source + ': ' + res.label + ' ('
-          + res.lat.toFixed(5) + ', ' + res.lng.toFixed(5) + ').';
-        savedLocationMapHandoff($('homeCandidateSummary'), res);
+        if (!sameCandidate) {
+          $('homeCandidateSummary').textContent = source + ': ' + res.label + ' ('
+            + res.lat.toFixed(5) + ', ' + res.lng.toFixed(5) + ').';
+          savedLocationMapHandoff($('homeCandidateSummary'), res);
+          renderMap($('homeCandidateMap'), [{ lat: res.lat, lng: res.lng,
+            num: 'C', locName: 'Candidate Home - not saved' }], null, false, '#0072b2');
+        }
         $('homeCandidateConsent').textContent = 'Check the pin. Save Home will '
           + (getHome() ? 'replace your saved Home' : 'set Home') + ' across regions in this profile.'
           + ' Clear cancels editing and leaves saved Home unchanged.'
           + ' ' + candidate.assessment.text;
         $('homeOutsideSave').textContent = 'Save Home anyway';
-        renderMap($('homeCandidateMap'), [{ lat: res.lat, lng: res.lng,
-          num: 'C', locName: 'Candidate Home - not saved' }], null, false, '#0072b2');
       }
       function savedLocationMapHandoff(host, point) {
         var link = document.createElement('a');
@@ -65914,6 +66054,8 @@
           var reach = BL.regionReachability(point, boundary, radius);
           var inside = BL.regionReachability(point, boundary, 0);
           return {
+            state: reach.state,
+            outside: inside.state === 'unreachable',
             warning: reach.state !== 'reachable',
             text: reach.state === 'unreachable'
               ? 'Warning: beyond ' + radius + ' mi of ' + scope.label + '. Region stays unchanged.'
@@ -66037,7 +66179,7 @@
         var radius = chaseMaxMi(), base = savedLocationsIdentity();
         var button = this, status = $('geocodeStatus');
         function current() {
-          return generation === _homeLookupGeneration && profile === bcProfile()
+          return !!window.document && generation === _homeLookupGeneration && profile === bcProfile()
             && scopeCurrent(scope) && identity === _identityGeneration
             && radius === chaseMaxMi() && base === savedLocationsIdentity() && !$('settingsPanel').hidden;
         }
@@ -66047,20 +66189,24 @@
         }
         button.disabled = true;
         status.textContent = 'Asking for your location. Your saved Home will not change until you approve.';
-        getDeviceLocation().then(function (point) {
+        phaseTimed('home.location-wait', getDeviceLocation)().then(function (point) {
           if (!current()) return;
           var candidate = homeLocationCandidate(point, 'Current location');
-          return savedLocationAssessment(candidate, scope, radius).then(function (assessment) {
+          var owned = { result: candidate, generation: generation, report: getReportSlug(),
+            profile: profile, scope: scope, identity: identity, device: true,
+            radius: radius, base: base };
+          $('homePlace').value = candidate.lat.toFixed(5) + ', ' + candidate.lng.toFixed(5);
+          function review(assessment) {
             if (!current()) return;
-            var owned = { result: candidate, generation: generation, report: getReportSlug(),
-              profile: profile, scope: scope, identity: identity, device: true,
-              radius: radius, base: base, assessment: assessment };
-            $('homePlace').value = candidate.lat.toFixed(5) + ', ' + candidate.lng.toFixed(5);
-            status.textContent = (candidate.regionWarning ? candidate.regionWarning + ' ' : '') + 'Candidate: ' + candidate.label + ' ('
-              + candidate.lat.toFixed(5) + ', ' + candidate.lng.toFixed(5)
-              + '). Approve it or correct the place and tap Go. Saved Home is unchanged.';
-            reviewSettingsHomeCandidate(owned, assessment.warning, 'Current location');
-            status.textContent += ' ' + assessment.text;
+            owned.assessment = assessment;
+            phaseTimed('home.candidate-review', reviewSettingsHomeCandidate)(owned, assessment.warning, 'Current location');
+            status.textContent = 'Location found. Review the pin below; Home is unchanged.';
+          }
+          review({ warning: true, text: 'Boundary check pending: distance to ' + scope.label
+            + ' could not be verified. Save Home anyway only if this is your intended permanent base. Region stays unchanged.' });
+          phaseTimed('home.boundary-wait', savedLocationAssessment)(candidate, scope, radius).then(review).catch(function () {
+            review({ warning: true, text: 'Warning: distance to ' + scope.label
+              + ' could not be verified. Region stays unchanged.' });
           });
         }).catch(function (error) {
           if (current()) status.textContent = error.message + ' Enter Home manually or retry. Saved Home is unchanged.';
@@ -66189,18 +66335,23 @@
         if (!permanent && tempHomeEditor.open) tempHomeEditor.open = false;
         homeEditor.hidden = !homeEditor.open;
         tempHomeEditor.hidden = !tempHomeEditor.open;
-        $('setHome').textContent = permanent ? 'Edit Home' : 'Set Home';
+        $('setHome').textContent = permanent ? 'Edit' : 'Set';
+        $('setHome').setAttribute('aria-label', permanent ? 'Edit Home' : 'Set Home');
         $('setHome').hidden = homeEditor.open;
         $('setTempHome').hidden = tempHomeEditor.open;
         $('setTempHome').disabled = !permanent;
         $('setTempHome').setAttribute('aria-describedby', !permanent ? 'savedHomeRequired' : 'tempHomeGuidance');
-        $('setTempHome').textContent = temporary ? 'Edit Temp Home' : 'Set Temp Home';
+        $('setTempHome').textContent = temporary ? 'Edit' : 'Set';
+        $('setTempHome').setAttribute('aria-label', temporary ? 'Edit Temp Home' : 'Set Temp Home');
         $('homeSettingsTitle').textContent = permanent && !temporary ? 'Home (Active)' : 'Home';
         $('tempHomeSettingsTitle').textContent = temporary ? 'Temp Home (Active)' : 'Temp Home';
-        $('savedLocationActive').textContent = temporary ? 'Nearby searches use Temp Home.'
-          : permanent ? 'Nearby searches use Home.' : 'No active base. Set Home to get started.';
         $('savedHomeRequired').hidden = !!permanent;
         $('tempHomeRestore').hidden = !temporary;
+        $('tempHomeRestore').textContent = permanent ? 'Use Home' : 'Clear Temp Home';
+        $('tempHomeRestore').setAttribute('aria-label', permanent
+          ? 'Clear Temp Home and use saved Home' : 'Clear Temp Home');
+        $('tempHomeGuidance').textContent = temporary
+          ? 'Use Home clears Temp Home. Home stays saved.' : 'Temporary base; Home stays saved.';
         [['home', getHome()], ['tempHome', tempHome()]].forEach(function (pair) {
           var prefix = pair[0], point = pair[1], summary = $(prefix + 'SavedSummary');
           if (!summary) return;
@@ -66234,17 +66385,49 @@
         })).then(function (results) {
           if (!window.document || generation !== _savedLocationWarningGeneration || !scopeCurrent(scope)
               || radius !== chaseMaxMi() || base !== savedBaseIdentity() || profile !== bcProfile()) return;
-          results.forEach(function (result, index) {
+          var groups = [];
+          [1, 0].forEach(function (index) {
+            var result = results[index];
             if (!result || !result.text) return;
-            var notice = document.createElement('p');
-            notice.className = result.warning ? 'saved-location-warning' : 'hint';
-            notice.setAttribute('role', result.warning ? 'alert' : 'status');
-            notice.textContent = (index === 0 ? 'Temp Home: ' : 'Default Home: ') + result.text;
+            var group = groups.find(function (item) {
+              return item.state === result.state && item.outside === result.outside;
+            });
+            if (!group) {
+              group = { state: result.state, outside: result.outside, warning: result.warning, names: [] };
+              groups.push(group);
+            }
+            group.names.push(index === 0 ? 'Temp Home' : 'Home');
+          });
+          groups.forEach(function (group) {
+            var notice = document.createElement('div'), title = document.createElement('strong');
+            var detail = document.createElement('p'), names = group.names.join(' and ');
+            notice.className = group.warning ? 'saved-location-warning' : 'hint';
+            notice.setAttribute('role', group.warning ? 'alert' : 'status');
+            if (group.state === 'unknown') {
+              title.textContent = 'Region check unavailable';
+              detail.textContent = 'We couldn\u2019t check whether ' + names + ' '
+                + (group.names.length > 1 ? 'are' : 'is') + ' within ' + radius + ' mi of '
+                + scope.label + '. This does not mean ' + (group.names.length > 1 ? 'they are' : 'it is')
+                + ' too far away.';
+            } else if (group.state === 'unreachable') {
+              title.textContent = 'Outside search range';
+              detail.textContent = names + ': more than ' + radius + ' mi from ' + scope.label
+                + '. Review the saved location or choose a different region.';
+            } else {
+              title.textContent = 'Near the region boundary';
+              detail.textContent = names + ': outside ' + scope.label + ', but within '
+                + radius + ' mi of its boundary.';
+            }
+            notice.append(title, detail);
             warnings.appendChild(notice);
           });
-          $('tempHomeRestore').textContent = !permanent ? 'Clear Temp Home'
-            : results[1] && results[1].warning
-              ? 'Clear Temp Home / use Home (check region)' : 'Clear Temp Home / use Home';
+          if (groups.length) {
+            var context = document.createElement('p');
+            context.className = 'hint';
+            context.textContent = 'Selected region: ' + scope.label
+              + ' (unchanged). Review saved locations using the Maps links above.';
+            warnings.appendChild(context);
+          }
         }).catch(function (error) { dbg('warn', 'Saved location review: ' + netErr(error)); });
         var migration = $('savedHomeMigration');
         if (!migration) return;

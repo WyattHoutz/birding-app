@@ -172,6 +172,331 @@ async function todayLoadingFixture(count, mode, options = {}) {
   return {app,W,A,profile,rows,expected,snapshot,packed};
 }
 
+test('F1566 actual Menu re-entry baseline separates shell and cached target projection', async () => {
+  for(const count of [24,1892]) for(const mode of ['cold','persisted','warm']) {
+    const {app,W,A,profile,rows,snapshot}=await todayLoadingFixture(count,mode);
+    const compute=W.BirdLogic.computeChaseViews;
+    let frame=false,projected=false,projectionMs=null,frameBeforeProjection=null;
+    try {
+      await A.refreshRecentBirdGen(false);
+      if(mode==='warm') assert.equal(await A.saveChaseSnapshot(profile.slug,snapshot.codes,snapshot.rows,
+        snapshot.feedStates,null,{fetchBaseKey:snapshot.fetchBaseKey,
+          geoNotableKm:snapshot.geoNotableKm,feedTimes:snapshot.feedTimes}),true);
+      A.showSection('settingsPanel',{load:false});
+      W.BirdLogic.computeChaseViews=function(p,options) {
+        const selected=Object.values(options.rowsToday||{}).flat();
+        if(!selected.some(row=>row.marker==='synthetic F1561 snapshot 0')) {
+          return compute.apply(this,arguments);
+        }
+        frameBeforeProjection=frame;
+        const start=W.performance.now(),value=compute.apply(this,arguments);
+        projectionMs=W.performance.now()-start;projected=true;
+        assert.equal(selected.length,rows.length,'Menu projects every qualified source observation');
+        return value;
+      };
+      W.requestAnimationFrame(()=>{frame=true;});
+      const start=W.performance.now();
+      A.showMenu();
+      const synchronousEntryMs=W.performance.now()-start;
+      assert.equal(app.$('menuPanel').hidden,false,'actual Menu shell is immediately available');
+      assert.ok(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
+      if(mode!=='cold') await waitFor(()=>A.menuChaseBadge('sec-allUnseenBtn'),'cached target badge');
+      else await new Promise(resolve=>setTimeout(resolve,50));
+      console.log('F1566 Menu baseline',JSON.stringify({count,mode,synchronousEntryMs,
+        firstBadgeMs:mode==='cold'?null:W.performance.now()-start,projected,
+        frameBeforeProjection,projectionMs}));
+      if(mode==='cold') assert.equal(projected,false,'a missing snapshot cannot invent target output');
+      else {
+        assert.equal(A.menuChaseBadge('sec-allUnseenBtn').ids.length,snapshot.codes.length,
+          'badge membership is complete independently of the already-read news count');
+        const saved=await A.loadChaseSnapshot(profile.slug);
+        assert.deepEqual(JSON.parse(JSON.stringify(saved.rows)),JSON.parse(JSON.stringify(snapshot.rows)),
+          'Menu must leave the complete compressed source and receipt intact');
+      }
+      app.click(app.document.querySelector('#menuList .toclink[data-at="settingsPanel"]'));
+      assert.equal(app.$('settingsPanel').hidden,false,'Menu navigation remains usable');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {W.BirdLogic.computeChaseViews=compute;A.cancelStalledWork();W.close();}
+  }
+});
+
+async function nearbyLoadingFixture(count,mode,options={}) {
+  let directory=[];
+  const fixture=await todayLoadingFixture(count,'warm',{
+    fetch:url=>/ref\/hotspot\/geo/.test(url)?directory:[],...options});
+  const {A,W}=fixture,places=count<100?4:40;
+  directory=Array.from({length:places},(_,i)=>({
+    locId:'LF1561'+i,locName:'Synthetic Nearby patch '+i,
+    lat:47.75+Math.floor(i/8)*.005,lng:-122.16+(i%8)*.008,
+    subnational1Code:'US-WA',subnational2Code:'US-WA-033',
+    numSpeciesAllTime:200+i,latestObsDt:recentObsStamp()
+  }));
+  for(const row of directory) for(const days of [3,30]) {
+    A.seedEbirdCache('data/obs/'+row.locId+'/recent?back='+days,[]);
+  }
+  await A.ensurePatchScope(A.activeScope());
+  const key=A.quickCacheKey(A.quickAnchor('home')),record={t:W.Date.now(),rows:directory};
+  if(mode==='warm') await A.zcPut(key,record);
+  if(mode==='persisted') W.localStorage.setItem(A.bcReal(key),await A.packJson(record));
+  return {...fixture,directory,key};
+}
+
+test('F1566 actual Nearby entry measures cold persisted warm and complete progressive output', async () => {
+  for(const count of [24,1892]) for(const mode of ['cold','persisted','warm']) {
+    const {app,W,A,directory,key}=await nearbyLoadingFixture(count,mode);
+    const previousStored=W.localStorage.getItem(A.bcReal(key));
+    const medium=W.HotspotCards.medium,compute=W.BirdLogic.computeChaseViews;
+    let frame=false,firstCardMs=null,frameBeforeCard=null,projections=0,projectionMs=0,loading;
+    const loader=A.LOADERS.quickBtn.fn,start=W.performance.now();
+    W.HotspotCards.medium=function(...args) {
+      if(firstCardMs===null){firstCardMs=W.performance.now()-start;frameBeforeCard=frame;}
+      return medium.apply(this,args);
+    };
+    W.BirdLogic.computeChaseViews=function(...args) {
+      const start=W.performance.now(),value=compute.apply(this,args);
+      projections++;projectionMs+=W.performance.now()-start;return value;
+    };
+    A.LOADERS.quickBtn.fn=function(...args){loading=Promise.resolve(loader.apply(this,args));return loading;};
+    try {
+      W.requestAnimationFrame(()=>{frame=true;});
+      A.showSection('sec-quickBtn');
+      await waitFor(()=>!!loading,'actual Nearby autoload');
+      await loading;
+      const host=app.$('quickResults');
+      while(host.querySelector('.progressive-more'))host.querySelector('.progressive-more').click();
+      const actual=[...host.querySelectorAll('[data-hsloc]')].map(row=>row.dataset.hsloc).sort();
+      assert.deepEqual(actual,directory.map(row=>row.locId).sort(),
+        'all qualified Nearby hotspots remain available through existing progressive batches');
+      await waitFor(()=>W.localStorage.getItem(A.bcReal(key))
+        && W.localStorage.getItem(A.bcReal(key))!==previousStored,'fresh Nearby durable directory');
+      const packed=W.localStorage.getItem(A.bcReal(key));
+      assert.ok(packed.startsWith('z:'),'Nearby directory still uses real gzip');
+      const saved=await A.unpackJson(packed);
+      assert.deepEqual(JSON.parse(JSON.stringify(saved.rows)),JSON.parse(JSON.stringify(directory)),
+        'the complete directory remains compressed and durably receipted');
+      console.log('F1566 Nearby baseline',JSON.stringify({count,mode,firstCardMs,frameBeforeCard,
+        completeMs:W.performance.now()-start,projections,projectionMs,cards:actual.length}));
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      W.HotspotCards.medium=medium;W.BirdLogic.computeChaseViews=compute;
+      A.LOADERS.quickBtn.fn=loader;A.cancelStalledWork();W.close();
+    }
+  }
+});
+
+test('F1566 actual warm Nearby hands off its shell before cached projection', async () => {
+  const {app,W,A}=await nearbyLoadingFixture(1892,'warm');
+  const raf=W.requestAnimationFrame,compute=W.BirdLogic.computeChaseViews;
+  let frames=[],projections=0,loading;
+  W.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+  W.BirdLogic.computeChaseViews=function(...args){projections++;return compute.apply(this,args);};
+  async function frame() {
+    const callbacks=frames;frames=[];
+    callbacks.forEach(callback=>callback(W.performance.now()));
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  try {
+    A.showSection('sec-quickBtn',{load:false});
+    loading=A.loadQuickOuting('home');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(app.$('sec-quickBtn').hidden,false);
+    assert.equal(app.$('navBack').disabled,false);
+    assert.match(app.$('quickStatus').textContent,/Finding hotspots/);
+    assert.equal(projections,0,'warm Nearby must not project before its shell handoff');
+    await frame();
+    assert.equal(projections,0,'one frame callback is not a shell paint opportunity');
+    await frame();
+    await waitFor(()=>{
+      const callbacks=frames;frames=[];
+      callbacks.forEach(callback=>callback(W.performance.now()));
+      return projections>0;
+    },'owned Nearby projection after shell handoff');
+    W.requestAnimationFrame=raf;
+    await loading;
+    assert.deepEqual(app.state.errors,[]);
+  } finally {
+    W.requestAnimationFrame=raf;W.BirdLogic.computeChaseViews=compute;
+    A.cancelStalledWork();W.close();
+  }
+});
+
+test('F1566 actual Nearby retires provider completion after leaving its section', async () => {
+  let release,armed=false;
+  const {app,W,A}=await nearbyLoadingFixture(24,'cold',{
+    fetch:url=>armed && /ref\/hotspot\/geo/.test(url)
+      ? new Promise(resolve=>{release=resolve;}) : []
+  });
+  try {
+    A.showSection('sec-quickBtn',{load:false});
+    armed=true;
+    const loading=A.loadQuickOuting('home');
+    await waitFor(()=>!!release,'held Nearby directory provider');
+    app.$('navBack').click();
+    const status=app.$('quickStatus').textContent;
+    release([{locId:'LF1561late',locName:'Synthetic late public patch',
+      lat:47.75,lng:-122.16,numSpeciesAllTime:200,latestObsDt:recentObsStamp()}]);
+    await loading;
+    assert.equal(app.$('menuPanel').hidden,false);
+    assert.equal(app.$('quickResults').querySelectorAll('.hscard').length,0,
+      'retired provider must not paint hidden Nearby cards');
+    assert.equal(app.$('quickStatus').textContent,status,'retired provider cannot update status');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release([]);A.cancelStalledWork();W.close();}
+});
+
+test('F1566 Nearby shell retires replaced navigation scope profile identity anchor and cancellation owners', async () => {
+  for(const change of ['back','refresh','scope','profile','identity','anchor','cancel']) {
+    const {app,W,A}=await nearbyLoadingFixture(24,'warm');
+    const raf=W.requestAnimationFrame,compute=W.BirdLogic.computeChaseViews;
+    let frames=[],projections=0,newer;
+    W.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+    W.BirdLogic.computeChaseViews=function(...args){projections++;return compute.apply(this,args);};
+    async function frame() {
+      const callbacks=frames;frames=[];
+      callbacks.forEach(callback=>callback(W.performance.now()));
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+    try {
+      A.showSection('sec-quickBtn',{load:false});
+      const loading=A.loadQuickOuting('home');
+      await frame();
+      assert.equal(projections,0);
+      if(change==='back') app.$('navBack').click();
+      if(change==='refresh') newer=A.loadQuickOuting('home');
+      if(change==='scope') W.localStorage.setItem('ebird_county_view:wa','US-WA-061');
+      if(change==='profile') W.localStorage.setItem(A.BC_PROFILE_PTR,'different-nearby-owner');
+      if(change==='identity') W.localStorage.setItem(A.IDENTITY_REV_KEY,String(A.identityRevision()+1));
+      if(change==='anchor') W.localStorage.setItem(A.homeKey('lat'),'47.76');
+      if(change==='cancel') A.cancelStalledWork();
+      app.$('quickStatus').textContent='New owner finding nearby patches';
+      app.$('quickBtn').disabled=true;
+      await frame();await loading;
+      assert.equal(projections,0,'retired '+change+' must not project');
+      assert.equal(app.$('quickStatus').textContent,'New owner finding nearby patches');
+      assert.equal(app.$('quickBtn').disabled,true,'old cleanup must not enable a new '+change+' owner');
+      if(newer) {
+        await frame();W.requestAnimationFrame=raf;await newer;
+        assert.ok(projections>0,'replacement owner completes');
+        assert.equal(app.$('quickBtn').disabled,false);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {
+      W.requestAnimationFrame=raf;W.BirdLogic.computeChaseViews=compute;
+      A.cancelStalledWork();W.close();
+    }
+  }
+});
+
+test('F1566 Nearby held storage and empty failed unreadable paths preserve owned output', async () => {
+  for(const path of ['held-storage','empty','provider-failure','unreadable','storage-failure']) {
+    let armed=false,release,key;
+    const {app,W,A,directory,key:cacheKey}=await nearbyLoadingFixture(24,
+      path==='empty'?'cold':'persisted',{
+        fetch:url=>/ref\/hotspot\/geo/.test(url) && path==='provider-failure'
+          ? {__status:404} : [],
+        beforeParse(W) {
+          let persistence;
+          Object.defineProperty(W,'BirdPersistence',{get:()=>persistence,set(value) {
+            persistence=value;
+            const create=value.create;
+            value.create=function(options) {
+              const read=options.text?.read;
+              if(read) options.text.read=function(stored,...args) {
+                if(armed && String(stored)===key) {
+                  armed=false;
+                  if(path==='storage-failure') return Promise.reject(new Error('synthetic Nearby read failure'));
+                  const raw=read.call(this,stored,...args);
+                  return new Promise(resolve=>{release=()=>resolve(raw);});
+                }
+                return read.call(this,stored,...args);
+              };
+              return create(options);
+            };
+          }});
+        }
+      });
+    key=A.bcReal(cacheKey);
+    try {
+      if(path==='unreadable') W.localStorage.setItem(key,'z:%%%unreadable');
+      armed=path==='held-storage'||path==='storage-failure';
+      A.showSection('sec-quickBtn',{load:false});
+      const loading=A.loadQuickOuting('home');
+      if(path==='held-storage') {
+        await waitFor(()=>!!release,'independent held Nearby storage');
+        assert.equal(app.$('navBack').disabled,false);
+        app.$('navBack').click();
+        const status=app.$('quickStatus').textContent;
+        release();await loading;
+        assert.equal(app.$('quickResults').querySelectorAll('.hscard').length,0);
+        assert.equal(app.$('quickStatus').textContent,status);
+      } else {
+        await loading;
+        const cards=[...app.$('quickResults').querySelectorAll('[data-hsloc]')];
+        if(path==='provider-failure') {
+          assert.deepEqual(cards.map(card=>card.dataset.hsloc).sort(),directory.map(row=>row.locId).sort());
+          assert.match(app.$('quickStatus').textContent,/Cached results shown.*could not reach eBird/);
+        } else {
+          assert.equal(cards.length,0);
+          assert.match(app.$('quickStatus').textContent,/No recently active/);
+        }
+        assert.equal(app.$('quickBtn').disabled,false);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {armed=false;if(release)release();A.cancelStalledWork();W.close();}
+  }
+});
+
+test('F1566 actual Nearby ignores held checklist-index presentation after navigation', async () => {
+  let fixture,armed=false,releases=[];
+  fixture=await nearbyLoadingFixture(24,'cold',{
+    fetch(url) {
+      if(/ref\/hotspot\/geo/.test(url))return fixture?.directory||[];
+      if(armed && /product\/lists\//.test(url))return new Promise(resolve=>{releases.push(resolve);});
+      return [];
+    }
+  });
+  const {app,W,A}=fixture;
+  try {
+    armed=true;A.showSection('sec-quickBtn',{load:false});
+    const loading=A.loadQuickOuting('home');
+    await waitFor(()=>releases.length>0,'actual Nearby held county checklist index');
+    assert.ok(app.$('quickResults').querySelector('.hscard'),'owned cards precede checklist evidence');
+    app.$('navBack').click();
+    const stale=[{subId:'S1566-outside',locId:'LF15610',
+      loc:{locId:'LF15610',lat:45.5,lng:-122.6,subnational1Code:'US-OR'},
+      subnational1Code:'US-OR',isoObsDate:recentObsStamp(),numSpecies:2}];
+    armed=false;releases.forEach(resolve=>resolve(stale));
+    await loading;
+    assert.equal(app.$('quickResults').querySelector('.patchChecklistWithheld'),null,
+      'retired checklist index cannot publish a notice into the hidden Nearby owner');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {armed=false;releases.forEach(resolve=>resolve([]));A.cancelStalledWork();W.close();}
+});
+
+test('F1566 actual Nearby re-entry restarts a retired autoload while its provider is held', async () => {
+  let fixture,release,armed=false,loads=0,loading=[];
+  fixture=await nearbyLoadingFixture(24,'cold',{
+    fetch:url=>/ref\/hotspot\/geo/.test(url)
+      ? armed ? new Promise(resolve=>{release=resolve;}) : fixture?.directory||[] : []
+  });
+  const {app,W,A}=fixture,loader=A.LOADERS.quickBtn.fn;
+  A.LOADERS.quickBtn.fn=function(...args) {
+    loads++;const pending=Promise.resolve(loader.apply(this,args));loading.push(pending);return pending;
+  };
+  try {
+    armed=true;A.showSection('sec-quickBtn');
+    await waitFor(()=>!!release,'first Nearby autoload provider');
+    app.$('navBack').click();
+    armed=false;A.showSection('sec-quickBtn');
+    await waitFor(()=>loads===2,'re-entry must restart the retired autoload');
+    release([]);
+    await Promise.all(loading);
+    assert.ok(app.$('quickResults').querySelector('.hscard'),'replacement autoload paints its own cards');
+    assert.equal(app.$('quickBtn').disabled,false,'re-entry controls must not remain disabled');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {armed=false;if(release)release([]);A.LOADERS.quickBtn.fn=loader;A.cancelStalledWork();W.close();}
+});
+
 test('F1561 actual Today baseline compares cold persisted and warm real-codec consumers', async () => {
   for(const count of [24,1892]) for(const mode of ['cold','persisted','warm']) {
     const {app,W,A,profile,rows,expected,snapshot,packed}=await todayLoadingFixture(count,mode);
@@ -2478,8 +2803,8 @@ test('F1533/F1586 separate cards expose saved Maps links and independent Home ed
     assert.equal(app.$('settingsTempHomeEditor').open,false,'Clear also cancels editing');
     A.openSavedLocationEditor('temp');
     assert.equal(app.$('tempHomePlace').value,'Island trip');
-    await waitFor(()=>/Temp Home:.*beyond/.test(app.$('savedLocationWarnings').textContent),'saved Temp warning');
-    assert.match(app.$('savedLocationWarnings').textContent,/Region stays unchanged/);
+    await waitFor(()=>/Temp Home: more than/.test(app.$('savedLocationWarnings').textContent),'saved Temp warning');
+    assert.match(app.$('savedLocationWarnings').textContent,/Selected region:.*\(unchanged\)/);
     app.$('tempHomeRestore').click();
     await app.$('tempHomeRestore')._tempHomeSave;
     assert.equal(A.tempHome(),null);
@@ -2732,6 +3057,227 @@ test('F1537 repeated Victoria lookup labels retain distinct points and identify 
   }
 });
 
+test('F1595 Home Here shows acquired location before region checking and never saves implicitly', async () => {
+  let releaseBoundary,releaseGPS,copied='';
+  const app=await boot({boundaryFetch:()=>new Promise(resolve=>{releaseBoundary=resolve;})});
+  const W=app.window,A=W.__app;
+  W.Capacitor={...W.Capacitor,Plugins:{...W.Capacitor?.Plugins,Geolocation:{
+    requestPermissions:async()=>({location:'granted'}),
+    getCurrentPosition:()=>new Promise(resolve=>{releaseGPS=resolve;})
+  }}};
+  Object.defineProperty(W.navigator,'clipboard',{configurable:true,value:{
+    writeText(text){copied=text;return Promise.resolve();}
+  }});
+  try {
+    app.$('dbgTimingsToggle').click();
+    const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope().cacheIdentity]);
+    A.openSavedLocationEditor('home');
+    app.$('homeCurrentLocation').click();
+    await waitFor(()=>releaseGPS && releaseBoundary,'independently held GPS and boundary');
+    assert.match(app.$('geocodeStatus').textContent,/Asking for your location/);
+    assert.equal(app.$('homeCandidateReview').hidden,true,'no candidate can precede GPS');
+    const gpsAt=W.performance.now();
+    releaseGPS({coords:{latitude:47.61,longitude:-122.33}});
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.equal(app.$('homeCandidateReview').hidden,false,'known GPS candidate must not wait for boundary');
+    assert.match(app.$('homeCandidateSummary').textContent,/Current location.*47\.61000/);
+    assert.equal(app.$('homeOutsideSave').hidden,false,'unknown distance requires explicit Save anyway');
+    assert.equal(app.$('homeDeviceSave').hidden,true);
+    assert.match(app.$('homeCandidateConsent').textContent,/Boundary check pending.*could not be verified/);
+    const map=app.$('homeCandidateMap').firstElementChild,link=app.$('homeCandidateSummary').querySelector('a');
+    assert.ok(map && link,'the known candidate has its map and Maps link');
+    assert.equal(app.$('homeCurrentLocation').disabled,false,'a completed location request can be retried');
+    assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope().cacheIdentity]),saved);
+    app.$('dbgCopy').click();await waitFor(()=>copied.includes('PHASE TIMINGS JSON'),'owned phase timings');
+    const initial=JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]).samples;
+    assert.ok(initial.some(row=>row.phase==='home.location-wait'));
+    assert.ok(initial.some(row=>row.phase==='home.candidate-review'));
+    assert.equal(initial.some(row=>row.phase==='home.boundary-wait'),false,'boundary is independently pending');
+    console.log('F1595 controlled candidate admission',JSON.stringify({
+      gpsReleaseToAssertionMs:W.performance.now()-gpsAt,boundaryStillHeld:true
+    }));
+    releaseBoundary({ok:true,json:async()=>JSON.parse(fs.readFileSync(wwwFixture('region-boundaries-wa.json'),'utf8'))});
+    await A.loadRegionBoundary('US-WA','US-WA');
+    await new Promise(setImmediate);
+    assert.equal(app.$('homeDeviceSave').hidden,false,'current boundary augments the same Home candidate');
+    assert.equal(app.$('homeOutsideSave').hidden,true);
+    assert.doesNotMatch(app.$('homeCandidateConsent').textContent,/pending|could not be verified/);
+    assert.equal(app.$('homeCandidateMap').firstElementChild,map,'distance assessment must not rebuild the same candidate map');
+    assert.equal(app.$('homeCandidateSummary').querySelector('a'),link,'distance assessment preserves the existing Maps link');
+    assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope().cacheIdentity]),saved);
+    copied='';app.$('dbgCopy').click();await waitFor(()=>copied.includes('PHASE TIMINGS JSON'),'settled boundary timing');
+    const timings=JSON.parse(copied.split('PHASE TIMINGS JSON\n')[1]);
+    assert.ok(timings.samples.some(row=>row.phase==='home.boundary-wait'));
+    assert.doesNotMatch(JSON.stringify(timings),/47\.61|122\.33|Current location/,'timings omit candidate data');
+    app.$('homeDeviceSave').click();
+    assert.equal(A.getHome().lat,47.61,'only explicit Save changes Home');
+    assert.equal(A.tempHome(),null);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {W.close();}
+});
+
+test('F1595 late Home Here boundary checks cannot revive or save retired candidates', async () => {
+  for(const action of ['save','clear','scope','radius','profile','navigate','reenter','home']) {
+    let releaseBoundary;
+    const app=await boot({location:{lat:47.61,lng:-122.33},
+      boundaryFetch:()=>new Promise(resolve=>{releaseBoundary=resolve;})});
+    const W=app.window,A=W.__app;
+    try {
+      A.openSavedLocationEditor('home');app.$('homeCurrentLocation').click();
+      await waitFor(()=>app.$('homePlace').value.includes('47.61000'),'known owned Home GPS result');
+      assert.equal(app.$('homeOutsideSave').hidden,false);
+      const staleSave=app.$('homeOutsideSave'), consent=app.$('homeCandidateConsent').textContent;
+      const keys=['lat','lng','place'].map(field=>A.bcReal(A.homeKey(field)));
+      if(action==='save')staleSave.click();
+      else if(action==='clear')app.$('clearHomeBtn').click();
+      else if(action==='scope')A.setCountyView('US-WA-061');
+      else if(action==='radius')W.localStorage.setItem(A.chaseMiKey(),'50');
+      else if(action==='profile')W.localStorage.setItem(A.BC_PROFILE_PTR,'F1595-new-owner');
+      else if(action==='home')W.localStorage.setItem(A.homeKey('lat'),'47.9');
+      else if(action==='reenter') {
+        A.showSection('menuPanel',{load:false});A.showSection('settingsPanel',{load:false});
+      }
+      else A.showSection('menuPanel',{load:false});
+      const values=keys.map(key=>W.localStorage.getItem(key)), status=app.$('geocodeStatus').textContent;
+      releaseBoundary({ok:true,json:async()=>JSON.parse(fs.readFileSync(wwwFixture('region-boundaries-wa.json'),'utf8'))});
+      await new Promise(resolve=>setTimeout(resolve,30));
+      assert.equal(app.$('homeCandidateConsent').textContent,consent,action+' rejects late review');
+      assert.equal(app.$('geocodeStatus').textContent,status,action+' retains its owned status');
+      staleSave.click();
+      assert.deepEqual(keys.map(key=>W.localStorage.getItem(key)),values,action+' rejects stale Save');
+      if(action==='save') {
+        assert.equal(A.getHome().lat,47.61,'explicit unknown-distance consent saves without waiting');
+        assert.equal(app.$('homeCandidateReview').hidden,true);
+        assert.match(status,/Saved Home with the reviewed warning/);
+      }
+      assert.equal(A.tempHome(),null);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {W.close();}
+  }
+});
+
+test('F1595 Home Here retries own their latest GPS result and retain GPS-error feedback', async () => {
+  for(const mode of ['retry','denied']) {
+    let releaseBoundary;
+    const requests=[];
+    const app=await boot({boundaryFetch:()=>new Promise(resolve=>{releaseBoundary=resolve;})});
+    const W=app.window,A=W.__app;
+    W.Capacitor={...W.Capacitor,Plugins:{...W.Capacitor?.Plugins,Geolocation:{
+      getCurrentPosition:()=>new Promise((resolve,reject)=>requests.push({resolve,reject}))
+    }}};
+    try {
+      const saved=JSON.stringify([A.getHome(),A.tempHome()]);
+      A.openSavedLocationEditor('home');app.$('homeCurrentLocation').click();
+      await waitFor(()=>requests.length===1,'first native GPS request');
+      if(mode==='denied') {
+        requests[0].reject({code:1,message:'Permission denied'});
+        await waitFor(()=>!app.$('homeCurrentLocation').disabled,'denied GPS settles controls');
+        assert.match(app.$('geocodeStatus').textContent,/Location is off/);
+        assert.equal(app.$('homeCandidateReview').hidden,true);
+      } else {
+        app.$('clearHomeBtn').click();A.openSavedLocationEditor('home');
+        app.$('homeCurrentLocation').click();await waitFor(()=>requests.length===2,'second native GPS request');
+        requests[1].resolve({coords:{latitude:47.8,longitude:-122.2}});
+        await waitFor(()=>app.$('homeCandidateSummary').textContent.includes('47.80000'),'latest GPS candidate');
+        const summary=app.$('homeCandidateSummary').textContent;
+        requests[0].resolve({coords:{latitude:47.61,longitude:-122.33}});
+        releaseBoundary({ok:true,json:async()=>JSON.parse(fs.readFileSync(wwwFixture('region-boundaries-wa.json'),'utf8'))});
+        await waitFor(()=>!app.$('homeDeviceSave').hidden,'latest candidate alone gains verified review');
+        assert.equal(app.$('homeCandidateSummary').textContent,summary);
+        assert.equal(app.$('homePlace').value,'47.80000, -122.20000');
+      }
+      assert.equal(JSON.stringify([A.getHome(),A.tempHome()]),saved);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {W.close();}
+  }
+});
+
+test('F1594 Settings combines unavailable region checks without claiming locations are out of range', async () => {
+  for(const withTemp of [true,false]) {
+    const app=await boot({report:'lower48',storage:withTemp?{ebird_temp_home_v1:JSON.stringify({
+      lat:48.45,lng:-123.4,label:'Synthetic trip base'
+    })}:undefined});
+    const A=app.window.__app;
+    try {
+      const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope().cacheIdentity]);
+      A.openSavedLocationEditor(withTemp?'temp':'home');
+      await waitFor(()=>app.$('savedLocationWarnings').querySelector('[role="alert"]'),'unavailable region notice');
+      const notices=[...app.$('savedLocationWarnings').querySelectorAll('[role="alert"]')];
+      assert.equal(notices.length,1,'equal uncertainty is explained once');
+      assert.equal(notices[0].querySelector('strong').textContent,'Region check unavailable');
+      assert.match(notices[0].textContent,withTemp?/Home and Temp Home are within/:/Home is within/);
+      assert.match(notices[0].textContent,new RegExp(A.chaseMaxMi()+' mi of '));
+      assert.ok(notices[0].textContent.includes(A.activeScope().label));
+      assert.match(notices[0].textContent,/This does not mean .* too far away/);
+      assert.doesNotMatch(notices[0].textContent,/Outside search range|Default Home/);
+      assert.doesNotMatch(app.$('settingsSavedLocations').textContent,/Nearby searches use/);
+      assert.match(app.$('savedLocationWarnings').lastElementChild.textContent,/Selected region:.*\(unchanged\).*Maps/);
+      assert.ok(app.$('savedLocationWarnings').lastElementChild.textContent.includes(A.activeScope().label));
+      for(const [id,label] of [['setHome','Edit Home'],['setTempHome',withTemp?'Edit Temp Home':'Set Temp Home']]) {
+        assert.ok(app.$(id).closest('.saved-location-heading'),'short action stays beside its named base');
+        assert.equal(app.$(id).getAttribute('aria-label'),label);
+        assert.equal(app.$(id).textContent,label.startsWith('Edit')?'Edit':'Set');
+      }
+      if(withTemp) {
+        assert.equal(app.$('tempHomeRestore').textContent,'Use Home');
+        assert.match(app.$('tempHomeRestore').getAttribute('aria-label'),/Clear Temp Home.*saved Home/);
+        assert.match(app.$('tempHomeGuidance').textContent,/Use Home clears Temp Home/);
+        assert.match(app.$('tempHomeRestore').getAttribute('aria-describedby'),/savedLocationWarnings/);
+      } else assert.equal(app.$('tempHomeRestore').hidden,true);
+      assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope().cacheIdentity]),saved);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1594 Settings distinguishes nearby boundary advice from confirmed out-of-range bases', async () => {
+  const app=await boot({storage:{
+    'ebird_home_lat:shared-v1':'47.61','ebird_home_lng:shared-v1':'-122.33',
+    'ebird_home_place:shared-v1':'Synthetic nearby Home',
+    ebird_temp_home_v1:JSON.stringify({lat:19.7,lng:-155.1,label:'Synthetic distant trip'})
+  }});
+  const A=app.window.__app;
+  try {
+    A.setCountyView('US-WA-061');
+    app.window.localStorage.setItem(A.chaseMiKey(),'40');
+    const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope().cacheIdentity]);
+    A.openSavedLocationEditor('temp');
+    await waitFor(()=>app.$('savedLocationWarnings').querySelector('[role="alert"]'),'mixed region checks');
+    const warning=app.$('savedLocationWarnings').querySelector('[role="alert"]');
+    const nearby=app.$('savedLocationWarnings').querySelector('[role="status"]');
+    assert.match(warning.textContent,/Outside search rangeTemp Home: more than 40 mi/);
+    assert.doesNotMatch(warning.textContent,/Home and Temp Home|unavailable/);
+    assert.match(nearby.textContent,/Near the region boundaryHome: outside .*within 40 mi/);
+    assert.equal(app.$('savedLocationWarnings').querySelectorAll('[role]').length,2);
+    assert.match(app.$('savedLocationWarnings').lastElementChild.textContent,/Selected region:.*\(unchanged\)/);
+    assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope().cacheIdentity]),saved);
+    app.$('tempHomeRestore').click();
+    await app.$('tempHomeRestore')._tempHomeSave;
+    assert.equal(A.tempHome(),null,'Use Home still explicitly clears only Temp Home');
+    assert.equal(A.getHome().lat,47.61);
+    assert.equal(A.activeScope().effectiveRegion,'US-WA-061');
+    assert.match(app.$('homeSettingsTitle').textContent,/Home \(Active\)/);
+    await waitFor(()=>!app.$('savedLocationWarnings').querySelector('[role="alert"]'),'old Temp warning removed');
+    assert.ok(app.$('savedLocationWarnings').querySelector('[role="status"]'));
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1594 Settings combines matching confirmed distance warnings without dropping either base', async () => {
+  const app=await boot({storage:{
+    'ebird_home_lat:shared-v1':'19.7','ebird_home_lng:shared-v1':'-155.1',
+    ebird_temp_home_v1:JSON.stringify({lat:19.8,lng:-155.2,label:'Synthetic distant trip'})
+  }});
+  try {
+    app.window.__app.openSavedLocationEditor('home');
+    await waitFor(()=>app.$('savedLocationWarnings').querySelector('[role="alert"]'),'matching distance warnings');
+    const notices=app.$('savedLocationWarnings').querySelectorAll('[role="alert"]');
+    assert.equal(notices.length,1);
+    assert.match(notices[0].textContent,/Outside search rangeHome and Temp Home: more than/);
+    assert.doesNotMatch(notices[0].textContent,/unavailable|does not mean/);
+  } finally {app.window.close();}
+});
+
 test('F1533 candidate distance uses exact selected boundary and Save rejects changed radius or scope', async () => {
   const app=await boot();
   const A=app.window.__app, W=app.window;
@@ -2760,7 +3306,7 @@ test('F1533 candidate distance uses exact selected boundary and Save rejects cha
     app.$('homeOutsideSave').click();
     assert.equal(A.getHome().lat,19.7);
     assert.equal(A.activeScope().effectiveRegion,'US-WA-033','Save cannot change selected region');
-    await waitFor(()=>/Default Home:.*beyond/.test(app.$('savedLocationWarnings').textContent),'persistent default warning');
+    await waitFor(()=>/Home: more than/.test(app.$('savedLocationWarnings').textContent),'persistent permanent warning');
   } finally {W.close();}
 });
 
@@ -13921,6 +14467,189 @@ test('F1381 Busy and Current geometry fixtures render off-season and restore the
   }finally{app.window.close();}
 });
 
+test('F1591 grouped and flat first-paint observers settle owned existing rows without inventing identities', async () => {
+  for (const grouped of [true, false]) {
+    const f = f890EvidenceFixture();
+    const sources = Array.from({length:8}, (_, i) => ({
+      ...f.row('S1591-'+i,i), userDisplayName:i===0?'Synthetic known observer':i===4?'   ':''
+    }));
+    const held = sources.map(() => f890Deferred());
+    held[7].promise=held[7].promise.then(()=>{throw new Error('Synthetic unavailable detail');});
+    const app = await boot({sample:false,
+      IntersectionObserver:class {observe() {} unobserve() {} disconnect() {}},
+      fetch:url => /api\.ebird\.org/.test(url)?[]:null});
+    try {
+      const A=app.window.__app;
+      installSpuhFixture(app);
+      A.showSection('sec-spLookupBtn',{load:false});
+      A.seedEbirdCache(A.speciesLookupPath('US-WA','verfly',A.SP_LOOKUP_BACK),sources);
+      A.seedChase('wa',{cv:{merged:sources.map(source=>f.normalized(source))}});
+      sources.forEach((source,i)=>A.seedChecklistView(source.subId,held[i].promise));
+      const firstPaint=new Map(), host=app.$('spLookupRecent');
+      const observer=new app.window.MutationObserver(()=>{
+        for(const row of host.querySelectorAll('.cklcard-sm[data-ev-sub]')) {
+          if(!firstPaint.has(row.dataset.evSub))firstPaint.set(row.dataset.evSub,
+            row.querySelector('.ckwho')?.textContent);
+        }
+      });
+      observer.observe(host,{childList:true,subtree:true});
+      await A.lookupSpecies('verfly','Vermilion Flycatcher');
+      const rows=await f890DisplayedRows(app,grouped);
+      observer.disconnect();
+      assert.equal(rows.length,8,'exercise all actual grouped/flat checklist consumers');
+      const nodes=sources.map(source=>rows.find(row=>row.dataset.evSub===source.subId));
+      const labels=nodes.map(row=>row.querySelector('.ckwho'));
+      sources.forEach((source,i)=>{
+        assert.equal(firstPaint.get(source.subId),i===0?source.userDisplayName:'Observer not loaded',
+          'actual first insertion must distinguish known and unresolved observers');
+        assert.equal(labels[i]?.textContent,i===0?source.userDisplayName:'Observer not loaded');
+      });
+      const work=Promise.all(nodes.map(row=>A.hydrateChecklistEvidence(row)));
+      const details=[
+        {userDisplayName:''},
+        {userDisplayName:'Synthetic <named> observer',numSpecies:11,durationHrs:0.5},
+        {userDisplayName:'Anonymous eBirder'},
+        {userDisplayName:''},
+        null,
+        {userDisplayName:'Wrong-location observer',locId:'L1591-WRONG',numSpecies:99},
+        {userDisplayName:'Name withheld'},
+        null
+      ];
+      held.forEach((slot,i)=>slot.resolve(details[i]&&{
+        subId:sources[i].subId,...details[i],obs:[{speciesCode:'verfly',mediaCounts:{P:1}}]
+      }));
+      await work;
+      const expected=[sources[0].userDisplayName,'Synthetic <named> observer',
+        'Anonymous eBirder','Observer unavailable','Observer unavailable','Observer unavailable',
+        'Name withheld','Observer unavailable'];
+      nodes.forEach((row,i)=>{
+        assert.equal(host.querySelector('.cklcard-sm[data-ev-sub="'+sources[i].subId+'"]'),row,
+          'settling must retain the actual checklist node');
+        assert.equal(row.querySelector('.ckwho'),labels[i],'settling must retain the observer slot');
+        assert.equal(labels[i].textContent,expected[i]);
+        assert.equal(row.querySelectorAll('.ckwho').length,1,'no duplicated observer');
+        assert.ok(row.querySelector('.ckdate a'),'the checklist action survives');
+        assert.ok(row.querySelector('.ckcount'),'the reported bird count survives');
+      });
+      assert.equal(labels[1].children.length,0,'observer metadata remains text, not markup');
+      assert.equal(nodes[1].querySelector('.cksp').textContent,'11sp');
+      assert.equal(nodes[1].querySelector('.ckduration').textContent,'30m');
+      assert.match(nodes[1].querySelector('.ckevid').textContent,/📷/);
+      assert.equal(app.state.fetches.filter(url=>/product\/checklist\/view\//.test(url)).length,0,
+        'controlled cached/inflight detail promises do not authorize extra transport');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1591 viewport checklist enrichment shares the existing concurrency bound and drops retired queued rows', async () => {
+  const observers=[], f=f890EvidenceFixture();
+  const sources=Array.from({length:9},(_,i)=>({...f.row('S1591-queue-'+i,i),userDisplayName:''}));
+  const held=new Map(sources.map(source=>[source.subId,f890Deferred()]));
+  const app=await boot({sample:false,IntersectionObserver:class {
+    constructor(callback,options){this.callback=callback;this.options=options;this.rows=new Set();observers.push(this);}
+    observe(row){this.rows.add(row);}
+    unobserve(row){this.rows.delete(row);}
+    disconnect(){this.rows.clear();}
+  },fetch:url=>/api\.ebird\.org/.test(url)?[]:null});
+  try {
+    const A=app.window.__app;
+    installSpuhFixture(app);
+    A.showSection('sec-spLookupBtn',{load:false});
+    A.seedEbirdCache(A.speciesLookupPath('US-WA','verfly',A.SP_LOOKUP_BACK),sources);
+    A.seedChase('wa',{cv:{merged:sources.map(source=>f.normalized(source))}});
+    sources.forEach(source=>A.seedChecklistView(source.subId,held.get(source.subId).promise));
+    await A.lookupSpecies('verfly','Vermilion Flycatcher');
+    const rows=await f890DisplayedRows(app,false);
+    const observer=observers.find(item=>item.options?.rootMargin==='250px 0px'
+      && rows.some(row=>item.rows.has(row)));
+    assert.ok(observer,'actual Stakeout viewport observer must own the rows');
+    assert.equal(rows.filter(row=>row.hasAttribute('data-ev-done')).length,0,
+      'rendering and Show more alone cannot eagerly fetch checklist metadata');
+    observer.callback(rows.map(target=>({target,isIntersecting:true})));
+    await Promise.resolve();
+    assert.equal(rows.filter(row=>row.hasAttribute('data-ev-done')).length,3,
+      'viewport rows must share the existing three-worker enrichment bound');
+    const admitted=rows.filter(row=>row.hasAttribute('data-ev-done'));
+    const offscreen=rows.find(row=>!row.hasAttribute('data-ev-done'));
+    observer.callback([{target:offscreen,isIntersecting:false}]);
+    admitted.forEach(row=>held.get(row.dataset.evSub).resolve({subId:row.dataset.evSub,
+      userDisplayName:'Synthetic bounded observer',obs:[]}));
+    await waitFor(()=>rows.filter(row=>row.hasAttribute('data-ev-done')).length===6,
+      'settled workers admit the next owned visible rows');
+    assert.equal(offscreen.hasAttribute('data-ev-done'),false,
+      'queued rows leaving the viewport cannot consume a detail request');
+    observer.callback([{target:offscreen,isIntersecting:true}]);
+    A.showMenu();
+    held.forEach(slot=>slot.resolve(null));
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.equal(rows.filter(row=>row.hasAttribute('data-ev-done')).length,6,
+      'retirement must drop queued rows before acquiring their detail');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1591 late checklist enrichment cannot update a retired navigation scope profile or work owner', async () => {
+  for(const retire of ['navigation','scope','profile','identity','cancel']) {
+    const f=f890EvidenceFixture(), source={...f.row('S1591-retire'),userDisplayName:''};
+    const held=f890Deferred();
+    const app=await boot({sample:false,
+      IntersectionObserver:class {observe() {} unobserve() {} disconnect() {}},
+      fetch:url=>/api\.ebird\.org/.test(url)?[]:null});
+    try {
+      const A=app.window.__app;
+      installSpuhFixture(app);
+      A.showSection('sec-spLookupBtn',{load:false});
+      A.seedEbirdCache(A.speciesLookupPath('US-WA','verfly',A.SP_LOOKUP_BACK),[source]);
+      A.seedChase('wa',{cv:{merged:[f.normalized(source)]}});
+      A.seedChecklistView(source.subId,held.promise);
+      await A.lookupSpecies('verfly','Vermilion Flycatcher');
+      const row=app.$('spLookupRecent').querySelector('.cklcard-sm[data-ev-sub]');
+      const work=A.hydrateChecklistEvidence(row), before=row.outerHTML;
+      if(retire==='navigation')A.showMenu();
+      if(retire==='scope')A.setCountyView('US-WA-033');
+      if(retire==='profile')A.bcSetProfile('2');
+      if(retire==='identity')app.window.localStorage.setItem(A.IDENTITY_REV_KEY,
+        String(A.identityRevision()+1));
+      if(retire==='cancel')A.cancelStalledWork();
+      held.resolve({subId:source.subId,userDisplayName:'Late retired observer',numSpecies:17,
+        durationHrs:2,comments:'Retired note',obs:[{speciesCode:'verfly',mediaCounts:{P:1}}]});
+      await work;
+      assert.equal(row.outerHTML,before,retire+': late detail cannot mutate a retired row');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1591 navigation re-entry resumes unfinished existing rows without reviving retired callbacks', async () => {
+  const f=f890EvidenceFixture(), source={...f.row('S1591-reentry'),userDisplayName:''};
+  const held=f890Deferred();
+  const app=await boot({sample:false,
+    IntersectionObserver:class {observe() {} unobserve() {} disconnect() {}},
+    fetch:url=>/api\.ebird\.org/.test(url)?[]:null});
+  try {
+    const A=app.window.__app;
+    installSpuhFixture(app);
+    A.showSection('sec-spLookupBtn',{load:false});
+    A.seedEbirdCache(A.speciesLookupPath('US-WA','verfly',A.SP_LOOKUP_BACK),[source]);
+    A.seedChase('wa',{cv:{merged:[f.normalized(source)]}});
+    A.seedChecklistView(source.subId,held.promise);
+    await A.lookupSpecies('verfly','Vermilion Flycatcher');
+    const row=app.$('spLookupRecent').querySelector('.cklcard-sm[data-ev-sub]');
+    const retired=A.hydrateChecklistEvidence(row);
+    A.showMenu();
+    A.showSection('sec-spLookupBtn',{load:false});
+    assert.equal(row.hasAttribute('data-ev-done'),false,
+      'navigation re-entry must make unfinished retained rows eligible again');
+    const current=A.hydrateChecklistEvidence(row);
+    held.resolve({subId:source.subId,userDisplayName:'Synthetic re-entry observer',obs:[]});
+    await Promise.all([retired,current]);
+    assert.equal(app.$('spLookupRecent').querySelector('.cklcard-sm[data-ev-sub]'),row);
+    assert.equal(row.querySelector('.ckwho').textContent,'Synthetic re-entry observer');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1378 exact available checklist facts survive first paint, redraws, progressive rows and saved reopening without detail transport', async () => {
   for (const packed of [false, true]) {
     const stamp = recentObsStamp(1);
@@ -13969,7 +14698,8 @@ test('F1378 exact available checklist facts survive first paint, redraws, progre
         for (const node of nodes) {
           const index = Number(node.dataset.evSub.split('-')[1]);
           if (index >= 12) {
-            assert.equal(node.querySelector('.ckwho'), null, 'missing/mismatched facts stay unknown');
+            assert.match(node.querySelector('.ckwho')?.textContent || '',
+              /^Observer (?:not loaded|unavailable)$/, 'missing/mismatched facts stay explicitly unknown');
             assert.equal(node.querySelector('.cksp'), null);
           } else {
             assert.equal(node.querySelector('.ckwho')?.textContent, 'Synthetic cached observer ' + index);
@@ -14045,7 +14775,7 @@ test('F1378 stale, wrong-location and wrong-submission cached metadata cannot su
     const nodes=app.$('spLookupRecent').querySelectorAll('.cklcard-sm[data-ev-sub]');
     assert.ok(nodes.length,'negative metadata controls must render actual checklist rows');
     for(const node of nodes){
-      assert.equal(node.querySelector('.ckwho'),null);
+      assert.match(node.querySelector('.ckwho')?.textContent || '',/^Observer (?:not loaded|unavailable)$/);
       assert.equal(node.querySelector('.cksp'),null);
       assert.ok(node.querySelector('.privateflag'));
     }
@@ -18358,8 +19088,9 @@ test('F1586 separate saved values and Home-first admission preserve orphan Temp 
       assert.equal(app.$('homeSavedSummary').textContent==='Not set',!home);
       assert.equal(app.$('tempHomeSavedSummary').textContent==='Not set',!temporary);
       if(temporary) assert.match(app.$('tempHomeSavedSummary').textContent,/Synthetic trip base/);
-      assert.match(app.$('savedLocationActive').textContent,
-        temporary?/use Temp Home/:home?/use Home/:/No active base/);
+      assert.equal(app.$('homeSettingsTitle').textContent,home && !temporary?'Home (Active)':'Home');
+      assert.equal(app.$('tempHomeSettingsTitle').textContent,temporary?'Temp Home (Active)':'Temp Home');
+      assert.equal(app.$('savedHomeRequired').hidden,home);
       assert.equal(app.$('setTempHome').disabled,!home);
       A.openSavedLocationEditor('home');
       assert.equal(app.$('settingsHomeEditor').open,true,'Home remains independently editable while Temp is active');
@@ -59566,9 +60297,8 @@ test('F456 Stakeout checklist facts are viewport-lazy and use the shared small t
     'Stakeout checklist details are not guarded by viewport visibility');
   assert.match(lazy, /rootMargin: '250px 0px'/,
     'Stakeout checklist details do not start just before a row reaches the viewport');
-  assert.match(lazy,
-    /unobserve\(entry\.target\)[\s\S]*hydrateChecklistEvidence\(entry\.target\)/,
-    'an intersecting Stakeout row is not handed to shared checklist hydration');
+  assert.match(lazy, /queueStakeoutChecklistFacts\(entry\.target\)/,
+    'an intersecting Stakeout row is not handed to bounded shared checklist hydration');
   assert.match(lazy, /_stakeoutChecklistObs\.observe\(row\)/,
     'rendered Stakeout checklist rows are not registered with the lazy loader');
 
@@ -88899,7 +89629,8 @@ test('F1385 F1533 aggregate helper jurisdictions remain distinct from unverified
       assert.equal(A.getHome(),null,'a device candidate must not save without approval');
       assert.equal(app.$('homeDeviceSave').hidden,true,slug+' device '+state+' has no exact aggregate boundary');
       assert.equal(app.$('homeOutsideSave').hidden,false);
-      assert.match(app.$('geocodeStatus').textContent,/could not be verified/);
+      assert.equal(app.$('homeCandidateReview').hidden,false);
+      assert.match(app.$('homeCandidateConsent').textContent,/could not be verified/);
       {
         app.click(app.$('homeOutsideSave'));
         assert.deepEqual(JSON.parse(JSON.stringify(A.getHome())),{lat:40,lng:-100});
