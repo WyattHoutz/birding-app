@@ -14874,7 +14874,9 @@ test('F1023 authorized private and public summary observers paint before details
       visible.forEach(node => {
         const source = rows.find(row => row.subId === node.dataset.evSub);
         assert.ok(source);
-        assert.equal(node.querySelector('.ckwho')?.textContent || '', source.userDisplayName);
+        assert.equal(node.querySelector('.ckwho')?.textContent,
+          source.userDisplayName || 'Observer not loaded',
+          'retain supplied attribution and explicitly label an unresolved observer');
         assert.equal(!!node.querySelector('.privateflag'), source.locationPrivate);
       });
       return visible.length;
