@@ -5518,14 +5518,6 @@ const AUDIT = `<script>
       catch(error) { out.push({label:'F1515 F1517 saved locations and region scroll',fixtureError:String(error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await settingsLocationsLayout(scan,'')); }
-      catch(error) { out.push({label:'F1594 compact Settings',fixtureError:String(error)}); }
-    }
-    if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await homeHereLayout(scan,'')); }
-      catch(error) { out.push({label:'F1595 Home Here',fixtureError:String(error)}); }
-    }
-    if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await birdReportLayout(scan,null,auditStage,preparePersonalFixture)); }
       catch(error) { out.push({label:'F1491 F1492 bird reports',fixtureError:String(error)}); }
     }
@@ -5540,14 +5532,6 @@ const AUDIT = `<script>
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { await stakeoutRegression(out); }
       catch (error) { out.push({label:'(Stakeout regression)', fixtureError:String(error)}); }
-    }
-    if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await checklistObserverLayout(scan)); }
-      catch(error) { out.push({label:'F1591 checklist observers',fixtureError:String(error.stack || error)}); }
-    }
-    if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
-      catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { await twitchRegression(out); }
@@ -5625,6 +5609,22 @@ const AUDIT = `<script>
       }
     }
     // The actual loader retires section work; manual legacy fixtures run first.
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await settingsLocationsLayout(scan,'')); }
+      catch(error) { out.push({label:'F1594 compact Settings',fixtureError:String(error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await homeHereLayout(scan,'')); }
+      catch(error) { out.push({label:'F1595 Home Here',fixtureError:String(error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await checklistObserverLayout(scan)); }
+      catch(error) { out.push({label:'F1591 checklist observers',fixtureError:String(error.stack || error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
+      catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
+    }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await todayLoadingLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1562 Today loading',fixtureError:String(error.stack || error)}); }
