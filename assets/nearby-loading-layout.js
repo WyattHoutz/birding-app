@@ -4,6 +4,7 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
   const A=window.__app, fetch=window.fetch, medium=window.HotspotCards.medium;
   const saved=new Map(Object.keys(localStorage).map(key=>[key,localStorage.getItem(key)]));
   const results=[],frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+  const stage=label=>fetch('/__audit-stage',{method:'POST',body:'F1566 Nearby '+label});
   let directory=[],hold=false,release,profile;
   function check(ok,message) {if(!ok)throw new Error('F1566 '+message);}
   async function until(predicate,message) {
@@ -28,8 +29,9 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
     await preparePersonalFixture(A,window,{yearList:[]},taxa);
     let control=0;
     for(const count of [24,1892]) for(const mode of ['cold','warm']) {
+      await stage(count+' '+mode);
       A.showSection('sec-quickBtn',{load:false});
-      localStorage.setItem(A.homeKey('lat'),String(47.75+(++control)*.001));
+      if(mode==='cold')localStorage.setItem(A.homeKey('lat'),String(47.75+(++control)*.001));
       const places=count<100?4:40,now=Date.now();
       directory=Array.from({length:places},(_,i)=>({
         locId:'LNEARBY'+i,locName:'Synthetic Nearby patch '+i,
@@ -79,6 +81,7 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
       window.HotspotCards.medium=medium;
     }
     localStorage.setItem(A.homeKey('lat'),'47.759');
+    await stage('held provider');
     A.showSection('sec-quickBtn',{load:false});
     hold=true;release=null;A.fgSchedReset(Date.now());
     const loading=A.loadQuickOuting('home');
@@ -96,6 +99,7 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
     const retired=scan('F1566 Nearby retired provider');
     retired.nearbyLoading={retiredProvider:true};
     results.push(retired);
+    await stage('complete');
     return results;
   } finally {
     if(release)release([]);

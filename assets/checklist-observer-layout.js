@@ -62,9 +62,11 @@ module.exports = async function checklistObserverLayout(scan) {
       const anchor=nodes[5];
       anchor.scrollIntoView({block:'center'});
       window.scrollBy(0,anchor.getBoundingClientRect().top
-        -document.getElementById('navbar').getBoundingClientRect().bottom-1);
+        -document.getElementById('navbar').getBoundingClientRect().bottom+.25);
       await frame();
       const top=anchor.getBoundingClientRect().top, started=performance.now();
+      const beforeReading={scrollY:window.scrollY,anchorTop:top,
+        navbarBottom:document.getElementById('navbar').getBoundingClientRect().bottom};
       const details=rows.map((row,i)=>({
         subId:row.subId,locId:row.locId,obsDt:row.obsDt,numSpecies:11,durationHrs:0.5,
         userDisplayName:i===0?row.userDisplayName:i===2?'Anonymous eBirder'
@@ -72,7 +74,9 @@ module.exports = async function checklistObserverLayout(scan) {
         comments:'Synthetic checklist note',
         obs:[{speciesCode:'verfly',mediaCounts:{P:1}}]
       }));
-      details.forEach(detail=>held.get(detail.subId)(detail));
+      details.forEach((detail,i)=>{if(i!==5)held.get(detail.subId)(detail);});
+      await frame();await frame();
+      held.get(details[5].subId)(details[5]);
       await A.hydrateChecklistEvidence(host,true);
       await A.hydrateChecklistEvidence(host,true);
       await until(()=>nodes.every(row=>row.querySelector('.cksp')),
@@ -91,9 +95,10 @@ module.exports = async function checklistObserverLayout(scan) {
         && row.querySelector('.ckdate a')&&row.querySelector('.ckcount')),
       'settlement lost or duplicated checklist facts/actions');
       const delta=anchor.getBoundingClientRect().top-top;
-      check(Math.abs(delta)<=1,'observer settlement moved the reading anchor: '+delta);
+      check(Math.abs(delta)<=1,'observer settlement moved the reading anchor: '+delta+' '+JSON.stringify({
+        before:beforeReading,after:{scrollY:window.scrollY,anchorTop:anchor.getBoundingClientRect().top}}));
       const settled=scan('F1591 '+(grouped?'grouped':'flat')+' settled observers');
-      settled.checklistObservers={grouped,state:'settled',cards:nodes.length,anchorDelta:delta,
+      settled.checklistObservers={grouped,state:'settled',cards:nodes.length,anchorDelta:delta,beforeReading,
         elapsedMs:performance.now()-started};
       results.push(settled);
       const warmStarted=performance.now();
@@ -122,7 +127,9 @@ module.exports = async function checklistObserverLayout(scan) {
       const warm=scan('F1591 '+(grouped?'grouped':'flat')+' warm observers');
       warm.checklistObservers={grouped,state:'warm',elapsedMs:performance.now()-warmStarted};
       results.push(warm);
+      await stage((grouped?'grouped':'flat')+' warm scanned');
     }
+    await stage('complete');
     return results;
   } finally {
     window.fetch=originalFetch;

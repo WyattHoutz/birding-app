@@ -14356,14 +14356,14 @@
               ? document.querySelector('section:not([hidden]) #spLookupRecent, '
                 + 'section:not([hidden]) #stakeHsResults') : null);
           var batch = checklistOwner && stakeout && stakeout._checklistReading;
-          if (batch && (batch.owner !== checklistOwner || batch.scrollY !== window.scrollY)) batch = null;
+          var viewport = [window.innerWidth, window.innerHeight, getUiScale()].join(':');
+          if (batch && (batch.owner !== checklistOwner || batch.scrollY !== window.scrollY
+              || batch.viewport !== viewport)) batch = null;
           var stakeoutReading = stakeout && (batch ? batch.reading : captureStakeoutReading(stakeout));
           if (checklistOwner && stakeout && !batch) {
-            batch = { owner: checklistOwner, reading: stakeoutReading, scrollY: window.scrollY };
+            batch = { owner: checklistOwner, reading: stakeoutReading, scrollY: window.scrollY,
+              viewport: viewport };
             stakeout._checklistReading = batch;
-            requestAnimationFrame(function () {
-              if (stakeout._checklistReading === batch) stakeout._checklistReading = null;
-            });
           }
           try { return update(value); }
           finally {
@@ -19108,7 +19108,8 @@
         function visibleHeight(row) {
           return Math.max(0, Math.min(row.bottom, window.innerHeight) - Math.max(row.top, visibleTop));
         }
-        if (anchor && anchor.top < visibleTop && candidates[1]
+        // Integer scroll offsets can leave a subpixel overlap at the navbar.
+        if (anchor && anchor.top < visibleTop - 1 && candidates[1]
             && visibleHeight(candidates[1]) > visibleHeight(anchor)) anchor = candidates[1];
         if (anchor) { state.anchor = anchor.id; state.top = anchor.top; }
         return state;
