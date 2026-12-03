@@ -14,6 +14,7 @@
  * results, which keeps the tests offline and deterministic.
  */
 const { test: nodeTest, after, afterEach } = require('node:test');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
@@ -963,6 +964,8 @@ test('F1553 retained codec timings are bounded opt-in sanitized elapsed phases',
 test('F1567 actual retained writer measures complete compressed progressive updates at small and large sizes', async () => {
   for(const count of [24,1892]) {
     let measuring=false;
+    // Concurrent readers serialize the same payload but are not writer work.
+    const writerWork=new AsyncLocalStorage();
     const writes=[];
     const {app,A}=await nativeBatchFixture({nativeCompression:true,fetch:()=>[],beforeParse(W) {
       let persistence;
@@ -972,7 +975,7 @@ test('F1567 actual retained writer measures complete compressed progressive upda
         value.create=function(options) {
           const write=options.text?.write;
           if(write) options.text.write=function(key,payload,...args) {
-            if(measuring && String(key).includes('ebird_surge_retained_v1:')) writes.push(payload);
+            if(measuring && writerWork.getStore() && String(key).includes('ebird_surge_retained_v1:')) writes.push(payload);
             return write.call(this,key,payload,...args);
           };
           return create(options);
@@ -980,7 +983,8 @@ test('F1567 actual retained writer measures complete compressed progressive upda
       }});
     }});
     const W=app.window,parse=W.JSON.parse,stringify=W.JSON.stringify,pack=W.BirdPersistence.packJson;
-    const copies=[],serializations=[],packs=[],marker='synthetic F1567 writer';
+    const copies=[],serializations=[],readerSerializations=[],packs=[],marker='synthetic F1567 writer';
+    let concurrentRead;
     const rows=Array.from({length:count},(_,i)=>({
       code:'batchbird20',name:'Batch bird 20',time:W.Date.now(),locId:'LBATCH'+i%40,
       lat:47.75,lng:-122.16,subnational1Code:'US-WA',
@@ -991,7 +995,7 @@ test('F1567 actual retained writer measures complete compressed progressive upda
       assert.equal(await A.saveSurgeRetainedPart('favorite',{state:'ok',rows}),true);
       W.JSON.parse=function(value,...args) {
         const started=W.performance.now(),result=parse.call(this,value,...args);
-        if(measuring && typeof value==='string' && value.includes(marker)) {
+        if(measuring && writerWork.getStore() && typeof value==='string' && value.includes(marker)) {
           copies.push({chars:value.length,ms:W.performance.now()-started});
         }
         return result;
@@ -1000,7 +1004,8 @@ test('F1567 actual retained writer measures complete compressed progressive upda
         const started=W.performance.now(),result=stringify.apply(this,args);
         if(measuring && typeof result==='string' && result.includes(marker)) {
           const stack=new W.Error().stack;
-          serializations.push({chars:result.length,ms:W.performance.now()-started,
+          (writerWork.getStore() ? serializations : readerSerializations).push({
+            chars:result.length,ms:W.performance.now()-started,
             origin:/at remember\b/.test(stack) ? 'remember' :
               /at (?:Object\.)?packJson\b/.test(stack) ? 'codec' :
                 /at zcPut\b/.test(stack) ? 'size-counter' : 'retained-copy'});
@@ -1008,18 +1013,27 @@ test('F1567 actual retained writer measures complete compressed progressive upda
         return result;
       };
       W.BirdPersistence.packJson=function(value,...args) {
-        const started=W.performance.now(),owned=measuring && !!value?.parts?.favorite;
+        const started=W.performance.now(),owned=measuring && writerWork.getStore() && !!value?.parts?.favorite;
         return pack.call(this,value,...args).then(result=>{
           if(owned) packs.push({chars:result.length,ms:W.performance.now()-started});
+          if(owned && count===1892 && !concurrentRead) {
+            concurrentRead=writerWork.exit(()=>Promise.all([
+              A.loadSurgeRetained(),A.loadSurgeRetainedAsync()
+            ]));
+          }
           return result;
         });
       };
       measuring=true;
       const started=W.performance.now(),settled=[];
-      const pending=[1,2,3,4].map(revision=>A.saveSurgeRetainedPart('mass',{
+      const pending=[1,2,3,4].map(revision=>writerWork.run(true,()=>A.saveSurgeRetainedPart('mass',{
         state:'ok',rows:[],revision
-      }).then(result=>{settled.push(W.performance.now()-started);return result;}));
+      }).then(result=>{settled.push(W.performance.now()-started);return result;})));
       assert.deepEqual(await Promise.all(pending),[true,true,true,true]);
+      if(concurrentRead) {
+        for(const value of await concurrentRead) assert.equal(value.favorite.rows.length,count);
+        assert.ok(readerSerializations.length>=3,'concurrent readers must actually serialize the shared payload outside the writer measurement');
+      }
       measuring=false;
       assert.equal(writes.length,4,'each admitted progressive update must remain durable; no coalescing');
       assert.equal(serializations.length,8,
@@ -1036,10 +1050,11 @@ test('F1567 actual retained writer measures complete compressed progressive upda
       assert.deepEqual(Array.from((await A.loadSurgeRetainedAsync()).favorite.rows[0].extra.complete),
         ['kept',0],'reader isolation must survive the writer optimization');
       console.log('F1567 retained writer measurement',JSON.stringify({count,
-        rawChars:JSON.stringify(rows).length,writes:writes.length,settled,copies,serializations,packs}));
+        rawChars:JSON.stringify(rows).length,writes:writes.length,settled,copies,serializations,
+        concurrentReaderSerializations:readerSerializations.length,packs}));
       assert.deepEqual(app.state.errors,[]);
     } finally {
-      measuring=false;W.JSON.parse=parse;W.JSON.stringify=stringify;W.BirdPersistence.packJson=pack;W.close();
+      measuring=false;W.JSON.parse=parse;W.JSON.stringify=stringify;W.BirdPersistence.packJson=pack;W.close();writerWork.disable();
     }
   }
 });
