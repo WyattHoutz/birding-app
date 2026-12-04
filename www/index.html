@@ -68,7 +68,7 @@
             s = JSON.stringify(JSON.parse(s), function (key, value) {
               if (value && typeof value === 'object'
                   && (key === '' && Array.isArray(value)
-                    || /^(?:rows|data|entries|observations|codes|seenCodes|watchCodes|personalList|watchlist|watch|favorites|exact|requestBody|responseBody)$/i.test(key))) {
+                    || /^(?:rows|data|entries|observations|codes|seenCodes|watchCodes|personalList|watchlist|watch|favorites|top100|exact|requestBody|responseBody)$/i.test(key))) {
                 return '[data content omitted]';
               }
               return value;
@@ -111,7 +111,7 @@
           /(\b(?:displayName|accountName|accountAlias|profileLabel|username|abaSid|profile|home|homePlace|homeAddress)\b\s*[:=]\s*)[^\n;]+/gi,
           '$1[identity/location redacted]');
         s = s.replace(
-          /(["'](?:rows|data|entries|observations|codes|seenCodes|watchCodes|personalSpeciesCodes|coordinates|personalList|watchlist|watch|favorites|exact)["']\s*:\s*)(?:\[[\s\S]*|\{[^{}]*\})/gi,
+          /(["'](?:rows|data|entries|observations|codes|seenCodes|watchCodes|personalSpeciesCodes|coordinates|personalList|watchlist|watch|favorites|top100|exact)["']\s*:\s*)(?:\[[\s\S]*|\{[^{}]*\})/gi,
           '$1"[personal data redacted]"');
         s = s.replace(/(\blatLng\s*[:=]\s*)[-+]?\d+(?:\.\d+)?\s*[,|:]\s*[-+]?\d+(?:\.\d+)?/gi,
           '$1[coordinates redacted]');
@@ -3051,7 +3051,8 @@
     .surgekind-favorite { background: #fff; color: #6B4400; border: 3px double #E69F00; }
     .surgebadge-sensitive, .surgekind-sensitive {
       background: #EAF7FF; color: #005B8F; border: 2px solid; border-color: var(--safe-blue); }
-    button.surge-leading-tag[data-surge-details] {
+    button.surge-leading-tag[data-surge-details],
+    button.surge-leading-tag[data-cascade-jump] {
       display: inline-flex; align-items: flex-end; justify-content: center;
       background: transparent; border: 0; padding: 0;
       min-height: 44px; min-width: 44px;
@@ -5111,12 +5112,14 @@
       <p id="birdGenNotifyNotice" class="hint" role="alert"></p>
       <p class="hint">Optional local notifications. Each profile opts in separately. Native background checks cover Celebrity and Crowd only; delivery is not guaranteed.</p>
       <details id="personalListBackup">
-        <summary>Personal lists: backup and restore</summary>
+        <summary>Personal lists and captured birds: backup and restore</summary>
         <p>Save an external JSON copy before erasing app data. Text left here or on the clipboard is not an independent backup.</p>
         <div class="row">
           <label><input id="personalBackupWatch" type="checkbox" checked /> WATCH</label>
           <label><input id="personalBackupFavorites" type="checkbox" checked /> Favorite patches</label>
+          <label><input id="personalBackupTop100" type="checkbox" checked /> Top100 captured birds</label>
         </div>
+        <p class="hint">Captured birds includes the retained birds beneath each Top100 birder, in every saved scope of this profile. Original identities and dates are preserved; rank arrows and My rank history are not included. Another profile cannot be silently reassigned.</p>
         <div class="row">
           <button id="personalBackupExport" type="button">Export current choices</button>
           <button id="personalBackupCopy" class="secondary" type="button">Copy JSON</button>
@@ -5127,7 +5130,7 @@
         <label for="personalBackupText">Editable backup JSON</label>
         <textarea id="personalBackupText" rows="8" spellcheck="false" autocapitalize="off"
           aria-describedby="personalBackupHelp"></textarea>
-        <p id="personalBackupHelp" class="hint">Preview before saving. Merge keeps existing choices; Replace needs separate confirmation.</p>
+        <p id="personalBackupHelp" class="hint">Preview before saving. Merge keeps existing choices and combines captured birds using their newest observation metadata. Replace needs separate confirmation. Restored birds still follow the normal recent-bird window.</p>
         <label for="personalBackupMode">Restore policy</label>
         <select id="personalBackupMode"><option value="merge">Merge (keep existing choices)</option>
           <option value="replace">Replace selected lists</option></select>
@@ -6069,7 +6072,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.21.0';
+      var APP_VERSION = '2.22.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -25069,8 +25072,8 @@
         if (record == null) return null;
         if (!record || record.version !== 1 || Array.isArray(record)
             || Object.keys(record).some(function (key) {
-              return ['version', 'watch', 'favorites'].indexOf(key) < 0;
-            }) || ['watch', 'favorites'].some(function (key) {
+              return ['version', 'watch', 'favorites', 'top100'].indexOf(key) < 0;
+            }) || ['watch', 'favorites', 'top100'].some(function (key) {
               return Object.hasOwn(record, key) && !Array.isArray(record[key]);
             })) throw new Error('Saved personal choices are unreadable; their storage was not replaced.');
         return record;
@@ -25233,10 +25236,43 @@
         showExcludedSheet('watch-save-failed', 'Watch not saved',
           'Review the retained choices and retry the change.', '<p>' + esc(message) + '</p>');
       }
+      function capturedBirdBackup(record, versions) {
+        if (record && Object.hasOwn(record, 'top100')) {
+          return PersonalListBackup.normalize('top100', record.top100);
+        }
+        var keys = new Set(bcVisibleKeys().filter(function (key) { return key.indexOf(RANKBIRDS_NS) === 0; }));
+        Object.keys(_rankBirdSession).forEach(function (key) {
+          if (_rankBirdSession[key].owner === gbifOwner()) keys.add(key);
+        });
+        Object.keys(_rankingDrafts).forEach(function (key) {
+          if (key.indexOf(RANKBIRDS_NS) === 0 && _rankingDrafts[key].owner === gbifOwner()) keys.add(key);
+        });
+        return PersonalListBackup.normalize('top100', Array.from(keys).sort().map(function (key) {
+          var observed = {}, saved = rankingHistoryProjection(key, observed);
+          if (versions) versions.push({ key: key, unchanged: observed.unchanged });
+          var session = _rankBirdSession[key];
+          return { owner: key.slice(RANKBIRDS_NS.length),
+            history: session && session.owner === gbifOwner() ? session.value : saved };
+        }));
+      }
+      function capturedBirdProfile(rows) {
+        if (rows.some(function (row) { return row.owner.split('|')[3] !== bcProfile(); })) {
+          throw new Error('Captured birds belong to another profile. Switch to the original profile; no owner was reassigned.');
+        }
+      }
+      function capturedBirdVersion() {
+        var prefix = gbifOwner() + '|' + RANKBIRDS_NS;
+        return JSON.stringify([bcVisibleKeys().filter(function (key) {
+            return key.indexOf(RANKBIRDS_NS) === 0;
+          }).sort(),
+          Object.keys(_rankingGenerations).filter(function (key) { return key.indexOf(prefix) === 0; })
+            .sort().map(function (key) { return [key, _rankingGenerations[key]]; })]);
+      }
       function initPersonalListBackup() {
         var text = $('personalBackupText'), status = $('personalBackupStatus'), reviewed = null, revision = 0;
         function selected() {
-          return { watch: $('personalBackupWatch').checked, favorites: $('personalBackupFavorites').checked };
+          return { watch: $('personalBackupWatch').checked, favorites: $('personalBackupFavorites').checked,
+            top100: $('personalBackupTop100').checked };
         }
         function current(kinds, versions, record, recordVersion) {
           if (arguments.length < 3) {
@@ -25247,6 +25283,13 @@
           Object.keys(kinds).forEach(function (kind) {
             if (!kinds[kind]) return;
             var key, observed, rows;
+            if (kind === 'top100') {
+              rows = capturedBirdBackup(record, versions);
+              capturedBirdProfile(rows);
+              lists[kind] = rows;
+              if (versions) versions.push({ key: PERSONAL_CHOICES_KEY, unchanged: recordVersion.unchanged });
+              return;
+            }
             if (record && Object.hasOwn(record, kind)) {
               key = PERSONAL_CHOICES_KEY; observed = recordVersion; rows = record[kind];
             } else {
@@ -25272,11 +25315,11 @@
           PersonalListBackup.kinds.forEach(function (kind) {
             if (Object.hasOwn(parsed, kind)) lists[kind] = PersonalListBackup.normalize(kind, parsed[kind]);
           });
-          return PersonalListBackup.encode(lists, {
-            watch: Object.hasOwn(lists, 'watch'), favorites: Object.hasOwn(lists, 'favorites')
-          });
+          var choice = {};
+          PersonalListBackup.kinds.forEach(function (kind) { choice[kind] = Object.hasOwn(lists, kind); });
+          return PersonalListBackup.encode(lists, choice);
         }
-        [text, $('personalBackupWatch'), $('personalBackupFavorites'), $('personalBackupMode')]
+        [text, $('personalBackupWatch'), $('personalBackupFavorites'), $('personalBackupTop100'), $('personalBackupMode')]
           .forEach(function (control) { control.addEventListener('input', invalidate); control.addEventListener('change', invalidate); });
         $('personalBackupExport').addEventListener('click', function () {
           invalidate();
@@ -25361,12 +25404,18 @@
           var profile = bcProfile(), owner = gbifOwner(), source = text.value, choice = selected(), mode = $('personalBackupMode').value;
           var generation = revision, selection = JSON.stringify(choice);
           var incoming;
-          try { incoming = PersonalListBackup.parse(source); }
+          try {
+            incoming = PersonalListBackup.parse(source);
+            PersonalListBackup.kinds.forEach(function (kind) {
+              if (Object.hasOwn(incoming, kind)) incoming[kind] = PersonalListBackup.normalize(kind, incoming[kind]);
+            });
+          }
           catch (error) { status.textContent = error.message; return; }
           PersonalListBackup.kinds.forEach(function (kind) { choice[kind] = choice[kind] && Object.hasOwn(incoming, kind); });
           var taxonomy = choice.watch && !_taxonomyModel ? checkTaxonomyEdition(false) : Promise.resolve(true);
           status.textContent = 'Validating the selected lists; nothing has been saved.';
-          Promise.all([taxonomy, drainPersonalChoiceWrites(owner)]).then(function () {
+          Promise.all([taxonomy, drainPersonalChoiceWrites(owner),
+            choice.top100 ? drainRankingHistoryWrites(owner) : Promise.resolve()]).then(function () {
             if (generation !== revision) return;
             if (owner !== gbifOwner() || profile !== bcProfile() || source !== text.value || selection !== JSON.stringify(selected())
                 || mode !== $('personalBackupMode').value
@@ -25381,16 +25430,26 @@
               }
               return bird;
             });
+            if (plan.next.top100) capturedBirdProfile(plan.next.top100);
             reviewed = { profile: profile, owner: owner, source: source, choice: choice, plan: plan,
               selection: selection, before: JSON.stringify(lists) };
             $('personalBackupPreview').textContent = Object.keys(plan.stats).map(function (kind) {
               var count = plan.stats[kind];
-              return (kind === 'watch' ? 'WATCH' : 'Favorite patches') + ': ' + count.before + ' saved, '
+              return (kind === 'watch' ? 'WATCH' : kind === 'favorites' ? 'Favorite patches' : 'Top100 captured birds') + ': ' + count.before + ' saved, '
                 + count.incoming + ' imported, ' + count.after + ' after ' + mode + '; '
                 + count.added + ' additions, ' + count.removed + ' removals, '
                 + count.duplicates + ' duplicate file entries, ' + count.conflicts
-                + (mode === 'merge' ? ' conflicts kept as existing metadata.' : ' metadata conflicts replaced.');
+                + (kind === 'top100' && mode === 'merge' ? ' conflicts combined using newest observation metadata.'
+                  : mode === 'merge' ? ' conflicts kept as existing metadata.' : ' metadata conflicts replaced.');
             }).join(' ');
+            if (plan.next.top100) {
+              $('personalBackupPreview').textContent += ' Destination profile: ' + (profile || 'default')
+                + '. Original scopes and identities (not reassigned): ' + plan.next.top100.map(function (row) {
+                  var scope = row.owner.split('|');
+                  return scope[0] + ' / ' + scope[1] + ' / ' + (scope[2] === 'spp' ? 'species' : 'checklists')
+                    + ' / identity revision ' + scope[4] + ' / ' + (scope.slice(5).join('|') || 'unnamed');
+                }).join('; ') + '.';
+            }
             $('personalBackupSave').disabled = false;
             status.textContent = 'Preview ready. Only listed selected categories will change.';
           }).catch(function (error) {
@@ -25411,8 +25470,8 @@
             }
             if (review.plan.mode === 'replace' && !confirmAction('personal-lists-replace',
               'Replace ' + Object.keys(review.plan.next).map(function (kind) {
-                return (kind === 'watch' ? 'WATCH' : 'Favorite patches') + ' with '
-                  + review.plan.next[kind].length + ' entries';
+                return (kind === 'watch' ? 'WATCH' : kind === 'favorites' ? 'Favorite patches' : 'Top100 captured birds') + ' with '
+                  + review.plan.stats[kind].after + ' entries';
               }).join(' and ') + '? Existing selected choices, including intentional empty lists, will be replaced.')) {
               status.textContent = 'Replacement canceled. Nothing was saved.'; return;
             }
@@ -25420,6 +25479,7 @@
             started = true;
             status.textContent = 'Saving selected lists; waiting for storage readback.';
             await drainPersonalChoiceWrites(review.owner);
+            if (review.choice.top100) await drainRankingHistoryWrites(review.owner);
             if (!window.document || review.owner !== gbifOwner() || reviewRevision !== revision) return;
             var observed = {}, before = personalChoicesRecord(observed), versions = [];
             var lists = current(review.choice, versions, before, observed);
@@ -25430,10 +25490,12 @@
             }
             var record = Object.assign({}, before || { version: 1 }, review.plan.next);
             var mutation = _personalChoiceMutation + 1;
+            var historyVersion = review.choice.top100 ? capturedBirdVersion() : null;
             receipt = savePersonalChoiceValue(PERSONAL_CHOICES_KEY, record, observed.unchanged, function (generation) {
               return reviewRevision === revision && review.owner === gbifOwner()
                 && generation === _personalChoiceMutation && review.source === text.value
                 && review.selection === JSON.stringify(selected()) && review.plan.mode === $('personalBackupMode').value
+                && (!review.choice.top100 || capturedBirdVersion() === historyVersion)
                 && versions.every(function (version) {
                   return version.key === PERSONAL_CHOICES_KEY || version.unchanged();
                 });
@@ -25448,6 +25510,11 @@
                 : 'Saving failed and saved state could not be verified. Retain your external backup.');
             }
             invalidate();
+            if (review.choice.top100) {
+              Object.keys(_rankBirdSession).forEach(function (key) {
+                if (_rankBirdSession[key].owner === review.owner) delete _rankBirdSession[key];
+              });
+            }
             clearChaseCache(true); _autoLoaded = {};
             renderWatch(); updateMyYear(); renderFavs();
             status.textContent = 'Selected lists saved and read back successfully. Unselected data is unchanged.';
@@ -33354,8 +33421,13 @@
         }
         function paint(hs, freshness) {
           if (!current()) return Promise.resolve(null);
+          var withheld = getReport().isRarityTracker
+            ? (hs || []).length - publicEvidenceRows(hs || [], scopeOwner).length : 0;
+          var coverage = withheld ? ' \u00b7 ' + withheld
+            + ' outside or unverifiable in ' + scopeOwner.label + ' withheld; local scan, not area-wide' : '';
           var top = buildQuickOuting(hs || [],
             [{ name: a.name, lat: a.lat, lng: a.lng }], scopeOwner);
+          freshness = (freshness || '') + coverage;
           results.setAttribute('data-quick-context', cacheKey);
           if (!top.length) {
             _quickPaintRows = [];
@@ -33363,7 +33435,9 @@
             _quickPaintFreshness = freshness || '';
             results.innerHTML = '';
             map.innerHTML = '';
-            st.textContent = freshness || ('No recently active eBird hotspots in the '
+            st.textContent = withheld ? 'No verified in-area hotspots from the '
+              + QUICK_OUTING_SCAN_KM + '-km scan near ' + a.label + '.' + freshness
+              : freshness || ('No recently active eBird hotspots in the '
               + QUICK_OUTING_SCAN_KM + '-km scan near '
               + a.label + '.');
             return Promise.resolve(top);
@@ -39535,6 +39609,12 @@
     if (session && session.owner === gbifOwner() && !_logoutWriteBlocked)
       return JSON.parse(JSON.stringify(session.value));
     try {
+      var record = personalChoicesRecord();
+      if (record && Object.hasOwn(record, 'top100')) {
+        var context = record.top100.find(function (row) { return row.owner === owner; });
+        return context ? JSON.parse(JSON.stringify(context.history))
+          : { schema: 1, lastReadAt: '', people: Object.create(null) };
+      }
       var saved = rankingHistoryProjection(key);
       if (saved && saved.schema === 1 && saved.people && !Array.isArray(saved.people)
           && typeof saved.people === 'object') {
@@ -39590,10 +39670,31 @@
     var key = RANKBIRDS_NS + owner;
     var session = { owner: gbifOwner(), value: JSON.parse(JSON.stringify(history)) };
     _rankBirdSession[key] = session;
-    saveRankingHistory(key, history, 'Captured bird').then(function (saved) {
+    saveCapturedBirdHistory(owner, history).then(function (saved) {
       if (saved && _rankBirdSession[key] === session) delete _rankBirdSession[key];
     });
     return true;
+  }
+  function saveCapturedBirdHistory(owner, history) {
+    try {
+      var record = personalChoicesRecord();
+      if (record && Object.hasOwn(record, 'top100')) {
+        var rows = record.top100.filter(function (row) { return row.owner !== owner; });
+        rows.push({ owner: owner, history: history });
+        var key = RANKBIRDS_NS + owner, active = gbifOwner();
+        _rankingHistoryWrites[key] = { owner: active, status: 'pending' };
+        return setPersonalChoiceList('top100', '', rows).then(function (saved) {
+          if (active === gbifOwner()) _rankingHistoryWrites[key] = { owner: active, status: saved ? 'verified' : 'failed' };
+          return saved;
+        });
+      }
+      return saveRankingHistory(RANKBIRDS_NS + owner, history, 'Captured bird');
+    } catch (error) {
+      _rankingHistoryWrites[RANKBIRDS_NS + owner] = { owner: gbifOwner(), status: 'failed' };
+      dbg('warn', 'Captured bird history could not be saved; the displayed update is not durable: '
+        + (error && error.name || 'Error'));
+      return Promise.resolve(false);
+    }
   }
   function rankRecentBirds(row, owner, codeIndex) {
     var current = lastNewParse(row && row.recent), result = [], seen = Object.create(null);
@@ -51576,7 +51677,27 @@
             return (error.region ? error.region + ': ' : '') + error.stage + ' — ' + error.reason;
           }).join('; ') };
       }
-      function surgeSourceProgress(states, pendingSources, outcome, sourceState) {
+      function surgeCategoryInventory(inputs, rows) {
+        var represented = {};
+        (rows || []).forEach(function (row) {
+          var kinds = new Set([row.kind].concat((row.reasons || []).map(function (reason) { return reason.kind; })));
+          kinds.forEach(function (kind) { represented[kind] = (represented[kind] || 0) + 1; });
+        });
+        return '<div data-birdgen-category-inventory><h3>Category inventory: '
+          + esc(activeScope().label) + '</h3><p>Current Full publication, before display filters. '
+          + 'Input candidates are not guaranteed eligible alerts or a complete regional census. '
+          + 'Combined cards can represent several categories; counts must not be added together. '
+          + 'Loaded source status alone does not establish qualifying candidates.</p><ul>'
+          + Object.keys(SURGE_KINDS).sort(function (a, b) {
+            return SURGE_KINDS[a].priority - SURGE_KINDS[b].priority;
+          }).map(function (kind) {
+            return '<li data-inventory-kind="' + kind + '" data-input-count="' + (inputs[kind] || 0)
+              + '" data-represented-count="' + (represented[kind] || 0) + '"><strong>'
+              + esc(SURGE_KINDS[kind].word) + '</strong>: ' + (inputs[kind] || 0)
+              + ' input candidates; ' + (represented[kind] || 0) + ' represented alerts after combining.</li>';
+          }).join('') + '</ul></div>';
+      }
+      function surgeSourceProgress(states, pendingSources, outcome, sourceState, inventory) {
         var groups = surgeSourceSummary(states, pendingSources);
         var unresolved = ['mass','ppte'].filter(function (key) {
           var health = surgeLoadingHealth(key, states, pendingSources, sourceState);
@@ -51665,7 +51786,7 @@
                     + (health.errors.length || key === 'mass' && sensitiveHistoryStatus() ? 'Retry' : 'Refresh') + '</button>' : '')
                 + '</li>';
             }).join('');
-          }).join('') + '</ul></details>'
+          }).join('') + '</ul>' + (inventory || '') + '</details>'
           + '</div>';
       }
 
@@ -54706,10 +54827,16 @@
         if (sourceState && sourceState.ppteCoverage) {
           diagnostics.push(sourceState.ppteCoverage);
         }
-        var sourceProgress = surgeSourceProgress(sourceStates, sourceState && sourceState.pendingSources,
-          sourceState && sourceState.outcome, sourceState);
-        _surgeSourcePresentation = sourceProgress;
-        updateBirdGenSourceDialog(false);
+        function publishSourceInventory(rows) {
+          var inputs = { mega:megaRows.length, twitch:twitchRows.length, need:needs.length,
+            crowd:events.length, cascade:cascadePairs.length,
+            hotspot:convergence.length, patch:topPatches.length, favorite:favoriteRows.length,
+            mass:massRows.length, ppte:ppteRows.length, foy:annualFirsts.length };
+          migrationRows.forEach(function (row) { inputs[row.kind] = (inputs[row.kind] || 0) + 1; });
+          _surgeSourcePresentation = surgeSourceProgress(sourceStates, sourceState && sourceState.pendingSources,
+            sourceState && sourceState.outcome, sourceState, surgeCategoryInventory(inputs, rows));
+          updateBirdGenSourceDialog(false);
+        }
         box.setAttribute('aria-label', 'Bird Gen alerts');
         var coverage = sourceState && sourceState.massCoverage;
         if (coverage) diagnostics.push(coverage);
@@ -54731,6 +54858,7 @@
             && !twitchRows.length
             && !annualFirsts.length
             && !migrationRows.length) {
+          publishSourceInventory([]);
           traceCascadeDecision('merge', {
             present: false, winningKind: '', reasons: [],
             cascadePair: false, beforeSpeciesMerge: false,
@@ -55218,6 +55346,7 @@
         var birdAlertCount = rows.filter(function (row) {
           return row.kind !== 'migration';
         }).length;
+        publishSourceInventory(rows);
         var isSeen = seenResolver();
         rows.forEach(function (row) {
           row.seenState = (row.kind === 'hotspot' || row.kind === 'patch'
@@ -57646,6 +57775,7 @@
         if (!getReport().isRarityTracker || !item) return null;
         var supported = {
           destBtn: 'Nearby your Home, Here or Find anchor; not area-wide',
+          quickBtn: 'Local patches near Home, Here or Find; not area-wide',
           surgeBtn: 'Nearby public-hotspot alerts; not area-wide; some alert sources unavailable',
           favResults: 'Your saved places; reports belong to each hotspot',
           refreshBtn: 'Selected-area rarity reports, not a complete sightings feed',
@@ -57655,7 +57785,6 @@
         if (supported[item.at]) return { available: true, label: supported[item.at] };
         var unavailable = {
           excBtn: 'Day-trip reachability and matching county feeds',
-          quickBtn: 'A matching local candidate set',
           coldBtn: 'Matching county history and baselines',
           hotBtn: 'Matching county checklists and historical coverage',
           tripBtn: 'Matching local trip-planning data',

@@ -5981,7 +5981,7 @@ server.listen(0, '127.0.0.1', () => {
     let bad = 0;
     if (process.env.AUDIT_FOCUS === 'nearby-loading') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===6 && report.every(r=>r.nearbyLoading
+      process.exit(report.length===8 && report.every(r=>r.nearbyLoading
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }

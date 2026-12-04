@@ -88,6 +88,17 @@ async function alertLocationLayout(scan, mutation, view) {
       }
       categoryFits(card);
       wordsFit(card,'F1514 actual '+view);
+      const tag = card.querySelector('button.surge-leading-tag[data-cascade-jump]');
+      check(tag,'F1590 '+view+' must retain the semantic Cascade category action');
+      const tagStyle = getComputedStyle(tag), tagBox = tag.getBoundingClientRect();
+      const tagBadge = tag.querySelector('.surgebadge').getBoundingClientRect();
+      check(tagStyle.backgroundColor === 'rgba(0, 0, 0, 0)'
+        && tagStyle.backgroundImage === 'none' && parseFloat(tagStyle.borderTopWidth) === 0,
+      'F1590 '+view+' Cascade action must not paint filled outer bars: '+tagStyle.backgroundColor);
+      check(tagBox.width >= 44 && tagBox.height >= 44
+        && tagBadge.left >= tagBox.left-.5 && tagBadge.right <= tagBox.right+.5
+        && Math.abs(tagBadge.bottom-tagBox.bottom) <= 1,
+      'F1590 '+view+' outlined label must remain bottom-aligned inside its full touch target');
       const thumb = card.querySelector('.surgetickthumb');
       const badge = thumb && thumb.querySelector('.surgetickcount');
       check(badge && badge.textContent === String(count)+'\u2714',
@@ -171,7 +182,17 @@ async function alertLocationLayout(scan, mutation, view) {
       A.recentBirdGenViews.cascade = definition;
       A.showSection('sec-surgeBtn',{load:false});
     }
-    return {measurements};
+    A.showInfoSheet('bird-gen-feed',{});
+    const inventory=document.querySelector('[data-birdgen-category-inventory]');
+    check(inventory && inventory.querySelectorAll('[data-inventory-kind]').length===13,
+      'F1592 actual information sheet must expose all categories');
+    inventory.closest('details').open=true;await paint();
+    const inventoryLayout=scan('F1592 same-publication category inventory');
+    check(inventoryLayout.over<=.5 && inventoryLayout.docScrollW<=innerWidth+.5
+      && !['items','small','clipped','midword','crushed'].some(key=>(inventoryLayout[key]||[]).length),
+      'F1592 source/category inventory must remain readable: '+JSON.stringify(inventoryLayout));
+    A.hideSheet();
+    return {measurements,categoryInventory:{categories:13,width:inventoryLayout.vw}};
   });
   return results;
   } finally {

@@ -5647,6 +5647,265 @@ test('F1274 grouped Settings preserves mounted controls, recovery and one-step b
   } finally { app.window.close(); }
 });
 
+test('F1596 Settings exports and restores a favorite saved with county metadata', async () => {
+  const app = await boot();
+  try {
+    const A = app.window.__app;
+    const favorite = {
+      locId: 'L1596001', locName: 'Synthetic county favorite', lat: 47.5, lng: -122.2,
+      co: 'US-WA-061', county: 'US-WA-061', state: 'US-WA', country: 'US',
+      subnational2Code: 'US-WA-061', subnational1Code: 'US-WA', countryCode: 'US',
+    };
+    assert.equal(A.addFav(favorite), true);
+    await A.drainPersonalChoiceWrites();
+    const saved = JSON.parse(JSON.stringify(A.getFavs()));
+    assert.equal(saved[0].co, favorite.co, 'actual saved choices carry county metadata');
+    let shared;
+    app.window.Capacitor = { Plugins: { FullReport: {
+      sharePersonalLists: ({text}) => {
+        shared = JSON.parse(text);
+        return Promise.resolve({completed: false});
+      },
+    } } };
+    app.click(app.$('personalBackupExportFile'));
+    assert.doesNotMatch(app.$('personalBackupStatus').textContent, /unsupported|not an object/,
+      'the export must accept the favorite shape produced by Add to favorites');
+    await waitFor(() => shared, 'native sharing receives the county favorite');
+    assert.deepEqual(shared.favorites, saved, 'export preserves county ownership metadata');
+    assert.deepEqual(JSON.parse(JSON.stringify(A.getFavs())), saved, 'export does not mutate saved choices');
+    await A.setFavs([]);
+    app.$('personalBackupWatch').checked = false;
+    app.$('personalBackupText').value = JSON.stringify(shared);
+    app.click(app.$('personalBackupReview'));
+    await waitFor(() => !app.$('personalBackupSave').disabled, 'county favorite restore preview');
+    assert.equal(A.getFavs().length, 0, 'preview does not save');
+    app.click(app.$('personalBackupSave'));
+    await waitFor(() => !app.$('personalBackupSave').hasAttribute('aria-busy'), 'verified favorite restore');
+    assert.match(app.$('personalBackupStatus').textContent, /saved and read back successfully/);
+    assert.deepEqual(JSON.parse(JSON.stringify(A.getFavs())), saved, 'restore retains county ownership');
+  } finally { app.window.close(); }
+});
+
+test('F947 Settings round-trips multiple captured birds through the actual Top100 reader and later capture', async () => {
+  let offset = 0;
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [Clock.now()])); }
+    static now() { return Date.now() + offset; }
+  }
+  const source = await boot({ sample: false, Date: Clock });
+  let destination, cold;
+  try {
+    const S = source.window.__app, period = 'AAAA', region = 'US-WA';
+    const capture = async (app, species, metric = 'spp', ago = 1000) => {
+      const A = app.window.__app, at = new Clock(Clock.now() - ago);
+      const date = new Clock(Clock.now() - 86400000).toLocaleDateString('en-US',
+        { month: 'short', day: 'numeric', year: 'numeric' });
+      const data = { region, period, metric, profile: A.bcProfile(), ownerRevision: A.identityRevision(),
+        readAt: at.toISOString(), rows: [{ rank: 1, name: 'Synthetic Birder', profileId: 'Synthetic947',
+          species: 100, checklists: 200, recent: species + ' (' + date + ')' }] };
+      assert.equal(A.recordRankBirdHistory(data, region, period, metric, ''), true);
+      await A.drainRankingHistoryWrites(); await A.drainPersonalChoiceWrites();
+      return data;
+    };
+    await capture(source, 'American Robin', 'spp', 5000);
+    await capture(source, 'Snowy Owl', 'spp', 4000);
+    await capture(source, 'Ruff', 'cl', 3000);
+    let shared;
+    source.window.Capacitor = { Plugins: { FullReport: {
+      sharePersonalLists: ({ text }) => { shared = JSON.parse(text); return Promise.resolve({ completed: false }); }
+    } } };
+    source.$('personalBackupWatch').checked = false;
+    source.$('personalBackupFavorites').checked = false;
+    source.click(source.$('personalBackupExportFile'));
+    await waitFor(() => shared, 'captured-bird native export');
+    assert.equal(shared.version, 2);
+    assert.equal(shared.top100.length, 2, 'both species and checklist contexts are included');
+    assert.equal(shared.top100.find(c => c.owner.includes('|spp|')).history.people.Synthetic947.length, 2);
+    assert.doesNotMatch(JSON.stringify(shared), /TESTKEY|ebird_api_key|watch|favorites/);
+    const owner = S.rankingHistoryOwner(region, period, 'spp', ''), legacyKey = 'bc_rankbirds_v1:' + owner;
+    destination = await boot({ sample: false, Date: Clock, storage: {
+      ebird_watchlist_v1: '[{"code":"amerob","name":"Synthetic unchanged choice"}]',
+      'bcp:2:bc_rankbirds_v1:US-WA|AAAA|spp|2|0|': JSON.stringify(shared.top100[0].history),
+    } });
+    const A = destination.window.__app, store = destination.window.localStorage;
+    await capture(destination, 'Northern Harrier', 'spp', 2500);
+    const originalSet = destination.window.Storage.prototype.setItem;
+    destination.window.Storage.prototype.setItem = function (key, value) {
+      if (key === legacyKey) return;
+      return originalSet.call(this, key, value);
+    };
+    try { await capture(destination, 'American Robin', 'spp', 2000); }
+    finally { destination.window.Storage.prototype.setItem = originalSet; }
+    assert.equal(A.rankBirdHistoryRead(owner).people.Synthetic947.length, 2, 'failed capture remains in the session');
+    const legacy = store.getItem(legacyKey), watch = store.getItem('ebird_watchlist_v1');
+    const foreignKey = 'bcp:2:bc_rankbirds_v1:US-WA|AAAA|spp|2|0|', foreign = store.getItem(foreignKey);
+    destination.$('personalBackupWatch').checked = false;
+    destination.$('personalBackupFavorites').checked = false;
+    destination.$('personalBackupText').value = JSON.stringify(shared);
+    destination.click(destination.$('personalBackupReview'));
+    await waitFor(() => !destination.$('personalBackupSave').disabled, 'captured-bird merge preview');
+    assert.match(destination.$('personalBackupPreview').textContent, /Top100 captured birds: 2 saved, 3 imported, 4 after merge/);
+    assert.match(destination.$('personalBackupPreview').textContent, /US-WA \/ AAAA \/ species/);
+    assert.match(destination.$('personalBackupPreview').textContent, /checklists/);
+    assert.equal(store.getItem('ebird_personal_choices_v1'), null, 'preview does not write');
+    let writes = 0;
+    destination.window.Storage.prototype.setItem = function (key, value) {
+      if (key === 'ebird_personal_choices_v1') writes++;
+      return originalSet.call(this, key, value);
+    };
+    try {
+      destination.click(destination.$('personalBackupSave'));
+      await waitFor(() => !destination.$('personalBackupSave').hasAttribute('aria-busy'), 'captured-bird readback');
+    } finally { destination.window.Storage.prototype.setItem = originalSet; }
+    assert.match(destination.$('personalBackupStatus').textContent, /saved and read back successfully/);
+    assert.equal(writes, 1, 'all captured contexts restore in one acknowledged write');
+    assert.equal(store.getItem(legacyKey), legacy, 'legacy history is not overwritten');
+    assert.equal(store.getItem('ebird_watchlist_v1'), watch, 'unselected WATCH bytes are unchanged');
+    assert.equal(store.getItem(foreignKey), foreign, 'other profile bytes are unchanged');
+    assert.equal(A.rankBirdHistoryRead(owner).people.Synthetic947.length, 3, 'restore invalidates the stale two-bird session');
+    assert.equal(A.rankRecentBirds({ profileId: 'Synthetic947', recent: '' }, owner).length, 3,
+      'the real Top100 consumer sees all restored birds');
+    const data = await capture(destination, 'Great Egret', 'spp', 500);
+    assert.equal(A.rankBirdHistoryRead(owner).people.Synthetic947.length, 4, 'ordinary capture appends after consolidation');
+    A.renderRankings(data, region, 'https://ebird.org/top100', '');
+    assert.equal(destination.document.querySelectorAll('.rankbirdline').length, 4);
+    destination.click(destination.$('personalBackupExport'));
+    const exported = JSON.parse(destination.$('personalBackupText').value);
+    assert.equal(exported.top100.find(c => c.owner === owner).history.people.Synthetic947.length, 4);
+    cold = await boot({ sample: false, Date: Clock, storage: {
+      ebird_personal_choices_v1: store.getItem('ebird_personal_choices_v1'),
+      [legacyKey]: legacy,
+    } });
+    assert.equal(cold.window.__app.rankRecentBirds({ profileId: 'Synthetic947', recent: '' }, owner).length, 4,
+      'a cold reader uses the restored store rather than stale legacy history');
+    offset += 10 * 86400000;
+    await capture(destination, 'Ruff', 'spp', 100);
+    assert.deepEqual(Array.from(A.rankBirdHistoryRead(owner).people.Synthetic947, b => b.species), ['Ruff'],
+      'normal acquisition still prunes expired captured birds');
+    assert.deepEqual(source.state.errors, []);
+    assert.deepEqual(destination.state.errors, []);
+    assert.deepEqual(cold.state.errors, []);
+  } finally { source.window.close(); destination?.window.close(); cold?.window.close(); }
+});
+
+test('F947 Settings guards captured-history ownership, stale previews, malformed files and rejected writes', async () => {
+  const app = await boot({ sample: false });
+  const A = app.window.__app, W = app.window, store = W.localStorage;
+  const originalSet = W.Storage.prototype.setItem;
+  try {
+    const at = new Date(Date.now() - 60000).toISOString();
+    const context = { owner: A.rankingHistoryOwner('US-WA', 'AAAA', 'spp', ''),
+      history: { schema: 1, lastReadAt: at, people: { Synthetic947: [
+        { species: 'American Robin', date: at.slice(0, 10), firstObservedAt: at, lastObservedAt: at },
+        { species: 'Snowy Owl', date: at.slice(0, 10), firstObservedAt: at, lastObservedAt: at }
+      ] } } };
+    const file = top100 => JSON.stringify({ format: 'birdchaser-personal-lists', version: 2, top100 });
+    app.$('personalBackupWatch').checked = false; app.$('personalBackupFavorites').checked = false;
+    const review = async () => {
+      app.$('personalBackupText').value = file([context]);
+      app.click(app.$('personalBackupReview'));
+      await waitFor(() => !app.$('personalBackupSave').disabled, 'valid captured-bird review');
+    };
+    const wrong = structuredClone(context);
+    wrong.owner = wrong.owner.replace('|spp||', '|spp|2|');
+    app.$('personalBackupText').value = file([wrong]);
+    app.click(app.$('personalBackupReview'));
+    await waitFor(() => /another profile/.test(app.$('personalBackupStatus').textContent), 'reject mismatched history profile');
+    assert.equal(store.getItem('ebird_personal_choices_v1'), null);
+    const invalid = structuredClone(context);
+    invalid.history.people.Synthetic947[1].date = 'invalid';
+    app.$('personalBackupText').value = file([context, invalid]);
+    app.click(app.$('personalBackupReview'));
+    assert.match(app.$('personalBackupStatus').textContent, /invalid bird identity/);
+    assert.equal(store.getItem('ebird_personal_choices_v1'), null, 'a late malformed record cannot partially restore');
+    for (const silent of [false, true]) {
+      await review();
+      W.Storage.prototype.setItem = function (key, value) {
+        if (key === 'ebird_personal_choices_v1') {
+          if (silent) return;
+          throw new W.DOMException('Synthetic quota', 'QuotaExceededError');
+        }
+        return originalSet.call(this, key, value);
+      };
+      app.click(app.$('personalBackupSave'));
+      await waitFor(() => !app.$('personalBackupSave').hasAttribute('aria-busy'), 'rejected captured-bird write');
+      assert.match(app.$('personalBackupStatus').textContent, /Saving failed; existing choices were retained/);
+      assert.equal(store.getItem('ebird_personal_choices_v1'), null);
+      assert.equal(Object.keys(A.rankBirdHistoryRead(context.owner).people).length, 0);
+      W.Storage.prototype.setItem = originalSet;
+    }
+    await review();
+    await A.saveRankingHistory('bc_rankbirds_v1:' + context.owner, context.history, 'Synthetic captured bird');
+    app.click(app.$('personalBackupSave'));
+    assert.match(app.$('personalBackupStatus').textContent, /saved choices changed/);
+    assert.equal(store.getItem('ebird_personal_choices_v1'), null);
+    await review();
+    A.bcSetProfile('2');
+    app.click(app.$('personalBackupSave'));
+    assert.match(app.$('personalBackupStatus').textContent, /Profile.*changed/);
+    assert.equal(store.getItem('bcp:2:ebird_personal_choices_v1'), null);
+  } finally { W.Storage.prototype.setItem = originalSet; W.close(); }
+});
+
+test('F947 native combined backup waits for readback, rolls back corruption and refuses captures arriving during encoding', async () => {
+  for (const action of ['save', 'corrupt', 'capture', 'selection']) {
+    const key = 'ebird_personal_choices_v1', initial = personalChoicePersistenceFixture();
+    const app = await boot({ sample: false, nativeCompression: true, storage: { [key]: JSON.stringify(initial) } });
+    const W = app.window, A = W.__app, proto = W.Storage.prototype, set = proto.setItem;
+    const at = new Date(Date.now() - 60000).toISOString();
+    const owner = A.rankingHistoryOwner('US-WA', 'AAAA', 'spp', '');
+    const history = { schema: 1, lastReadAt: at, people: { Synthetic947: [
+      { species: 'American Robin', date: at.slice(0, 10), firstObservedAt: at, lastObservedAt: at },
+      { species: 'Snowy Owl', date: at.slice(0, 10), firstObservedAt: at, lastObservedAt: at }
+    ] } };
+    const packing = holdPersonalSnapshotEncoding(W, candidate => Array.isArray(candidate.top100));
+    let receipt, corrupted = false;
+    try {
+      await seedSeen(app, ['amerob'], ['American Robin']);
+      const importedWatch = [{ code: 'amerob', name: 'American Robin' }];
+      const favorite = { id: 'L947001', locId: 'L947001', locName: 'Synthetic imported patch',
+        lat: 47.5, lng: -122.2, region: 'US-WA' };
+      app.$('personalBackupText').value = JSON.stringify({ format: 'birdchaser-personal-lists', version: 2,
+        watch: importedWatch, favorites: [favorite], top100: [{ owner, history }] });
+      app.click(app.$('personalBackupReview'));
+      await waitFor(() => !app.$('personalBackupSave').disabled, 'combined captured-bird review');
+      const before = W.localStorage.getItem(key);
+      app.click(app.$('personalBackupSave'));
+      await waitFor(packing.ready, 'native combined backup encoding');
+      receipt = app.$('personalBackupSave')._choiceReceipt;
+      assert.equal(W.localStorage.getItem(key), before);
+      assert.equal(Object.keys(A.rankBirdHistoryRead(owner).people).length, 0, 'pending history remains hidden');
+      assert.deepEqual(JSON.parse(JSON.stringify(A.getFavs())), initial.favorites);
+      if (action === 'capture') await A.saveRankingHistory('bc_rankbirds_v1:' + owner, history, 'Late captured bird');
+      if (action === 'selection') app.$('personalBackupTop100').checked = false;
+      proto.setItem = function (k, raw) {
+        if (action === 'corrupt' && k === key && !corrupted) {
+          corrupted = true;
+          return set.call(this, k, '{"version":1,"top100":[]}');
+        }
+        return set.call(this, k, raw);
+      };
+      packing.release(); await receipt; await A.drainPersonalChoiceWrites(); await new Promise(setImmediate);
+      if (action === 'save') {
+        assert.match(app.$('personalBackupStatus').textContent, /saved and read back successfully/);
+        assert.equal(A.rankRecentBirds({ profileId: 'Synthetic947', recent: '' }, owner).length, 2);
+        assert.equal(A.getFavs().length, initial.favorites.length + 1);
+        assert.equal(A.getWatchlist().length, initial.watch.length + 1);
+      } else {
+        assert.doesNotMatch(app.$('personalBackupStatus').textContent, /saved and read back successfully/);
+        assert.deepEqual(readPersistedFixture(W, key), initial, 'a rejected combined restore retains every original category');
+        if (action === 'corrupt') assert.equal(corrupted, true);
+        if (action === 'capture') assert.equal(A.rankBirdHistoryRead(owner).people.Synthetic947.length, 2,
+          'a capture arriving during encoding is not hidden behind a stale consolidated restore');
+      }
+      assert.deepEqual(app.state.errors, []);
+    } finally {
+      proto.setItem = set; packing.restore(); packing.release();
+      await Promise.allSettled([receipt].filter(Boolean)); await A.drainPersonalChoiceWrites(); W.close();
+    }
+  }
+});
+
 test('F1370/F1416 menu copyright replaces About button while Settings retains version and source credits', async () => {
   const app = await boot();
   try {
@@ -5737,6 +5996,41 @@ test('F1359 F1360 F1361 real Bird Gen key, contents and live source status repla
     assert.equal(app.$('birdGenSourceStatus').querySelector('details').open, false);
     assert.equal(app.state.fetches.length, reads, 'inspection and navigation must not reacquire sources');
   } finally { app.window.close(); }
+});
+
+test('F1592 actual source sheet distinguishes category inputs from combined alerts without fetching or forcing cards', async()=>{
+  const app=await boot({sample:false}),A=app.window.__app;
+  try {
+    await seedSeen(app,[]);
+    A.showSection('sec-surgeBtn',{load:false});
+    const stamp=recentObsStamp(0);
+    const event={code:'amerob',name:'American Robin',latest:stamp,latestStr:stamp,
+      locId:'LF1592',loc:'Synthetic public marsh',locName:'Synthetic public marsh',
+      distMi:1,observers:5,checklists:5,reports:5};
+    A.renderSurge([event,event],[],[],[event],[],
+      {observations:'ok',leaderboard:'ok',suppressNotifications:true});
+    const reads=app.state.fetches.length,root=surgeSourceRoot(app,false);
+    const inventory=()=>root.querySelector('[data-birdgen-category-inventory]');
+    const counts=kind=>{
+      const row=inventory().querySelector('[data-inventory-kind="'+kind+'"]');
+      return [+row.dataset.inputCount,+row.dataset.representedCount];
+    };
+    assert.ok(inventory(),'the actual source information sheet must expose the inventory');
+    assert.equal(inventory().querySelectorAll('[data-inventory-kind]').length,13);
+    assert.deepEqual(counts('crowd'),[2,1],'merged Crowd reasons still represent one actual card');
+    assert.deepEqual(counts('need'),[1,1],'a combined card retains its secondary category evidence');
+    assert.equal(app.$('surgeFeed').children.length,1,'diagnostics must not manufacture separate category cards');
+    assert.match(inventory().textContent,/not guaranteed eligible alerts.*complete regional census/);
+    assert.match(inventory().textContent,/counts must not be added/);
+    assert.doesNotMatch(inventory().textContent,/Synthetic public marsh|LF1592|American Robin/);
+    root.querySelector('details').open=true;
+    A.renderSurge([],[],[],[],[],{observations:'loading',leaderboard:'loading',suppressNotifications:true});
+    assert.deepEqual(counts('crowd'),[0,0],'a new empty/loading publication must not retain old counts');
+    assert.equal(root.querySelector('details').open,true);
+    assert.match(root.querySelector('[data-source-status="observations"]').textContent,/Loading/);
+    assert.equal(app.state.fetches.length,reads,'inspecting counts must not acquire sources');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
 });
 
 test('F1366 actual Logout confirms once, removes only active personal data and reopens account setup after reload', async () => {
@@ -5967,7 +6261,7 @@ test('F1266 actual Settings exports and restores selected personal choices witho
     const exported = JSON.parse(app.$('personalBackupText').value);
     assert.deepEqual(exported.watch, [{ code: 'amerob', name: 'American Robin' }]);
     assert.deepEqual(exported.favorites, [favorite, otherRegion]);
-    assert.deepEqual(Object.keys(exported).sort(), ['favorites', 'format', 'version', 'watch']);
+    assert.deepEqual(Object.keys(exported).sort(), ['favorites', 'format', 'top100', 'version', 'watch']);
     let shared;
     app.window.Capacitor = { Plugins: { FullReport: {
       sharePersonalLists: options => { shared = options.text; return Promise.resolve({ completed: false }); }
@@ -89406,6 +89700,64 @@ test('F1382 aggregate weather uses approved Home and rejects a late previous-are
     assert.equal(app.$('wxStatus').textContent,before);
     assert.equal(app.state.fetches.some(url=>/SYNTHETIC/.test(url)),false,'late point lookup must not launch another area\'s forecast');
   }finally{if(release)release({});app.window.close();}
+});
+
+test('F1597 Major Regions Nearby uses the approved local base without changing listing ownership', async()=>{
+  for(const slug of ['aba','lower48']) for(const canadian of [false,true]) {
+    const lat=canadian?49.25:47.75,lng=canadian?-123.1:-122.16;
+    const directory=[
+      {locId:'LF1597inside',locName:'Synthetic local public patch',lat,lng,
+        subnational1Code:canadian?'CA-BC':'US-WA',countryCode:canadian?'CA':'US',
+        numSpeciesAllTime:200,latestObsDt:recentObsStamp()},
+      {locId:'LF1597outside',locName:'Synthetic outside-area patch',lat:19.4,lng:-99.1,
+        subnational1Code:'MX-CMX',countryCode:'MX',numSpeciesAllTime:300,latestObsDt:recentObsStamp()},
+      {locId:'LF1597unknown',locName:'Synthetic unverifiable patch',numSpeciesAllTime:100}
+    ];
+    const app=await boot({report:slug,sample:false,home:false,
+      storage:{'ebird_home_lat:shared-v1':String(lat),'ebird_home_lng:shared-v1':String(lng),
+        ebird_personal_period_v1:canadian?'all':'current'},
+      fetch:url=>/ref\/hotspot\/geo/.test(url)?directory:[]});
+    const A=app.window.__app;
+    try {
+      await seedSeen(app,['amerob'],['American Robin']);
+      const owner=JSON.stringify(A.activeScope()),home=JSON.stringify(A.getHome());
+      const personal=JSON.stringify(A.getReportSeen());
+      assert.match(app.document.querySelector('[data-at="quickBtn"] .tilesub').textContent,/local.*not area-wide/i);
+      const before=app.state.fetches.length;
+      app.open(/Nearby Patches/);
+      assert.equal(app.$('sec-quickBtn').querySelector('[data-aggregate-capability]'),null,
+        'the actual Major Regions Nearby entry must enable its local acquisition consumer');
+      await waitFor(()=>!app.$('quickBtn').disabled
+        && /32-km scan/.test(app.$('quickStatus').textContent),'bounded aggregate Nearby result');
+      const rows=[...app.$('quickResults').querySelectorAll('[data-hsloc]')].map(row=>row.dataset.hsloc);
+      assert.deepEqual(rows,canadian&&slug==='lower48'?[]:['LF1597inside']);
+      assert.match(app.$('quickStatus').textContent,/outside or unverifiable.*withheld; local scan, not area-wide/);
+      if(canadian&&slug==='lower48')assert.match(app.$('quickStatus').textContent,/No verified in-area hotspots/);
+      const requests=app.state.fetches.slice(before).filter(url=>/api\.ebird/.test(url));
+      const scans=requests.filter(url=>/ref\/hotspot\/geo/.test(url));
+      assert.equal(scans.length,1,'one bounded directory, not a country/county crawl');
+      const q=new URL(scans[0]).searchParams;
+      assert.equal(q.get('lat'),String(lat));assert.equal(q.get('lng'),String(lng));
+      assert.equal(q.get('dist'),'32');
+      assert.equal(requests.some(url=>/data\/obs\/US\/|ref\/hotspot\/US\b/.test(url)),false);
+      assert.equal(JSON.stringify(A.activeScope()),owner);
+      assert.equal(JSON.stringify(A.getHome()),home);
+      assert.equal(JSON.stringify(A.getReportSeen()),personal);
+      assert.equal(A.getReportSlug(),slug);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {A.cancelStalledWork();app.window.close();}
+  }
+});
+
+test('F1597 aggregate Nearby missing base requests an anchor without falling back to the US', async()=>{
+  const app=await boot({report:'aba',home:false,sample:false,fetch:()=>[]});
+  try {
+    const before=app.state.fetches.length;
+    app.open(/Nearby Patches/);
+    await waitFor(()=>/Set Home/.test(app.$('quickStatus').textContent),'missing approved anchor');
+    assert.equal(app.state.fetches.slice(before).some(url=>/ref\/hotspot\/geo/.test(url)),false);
+    assert.equal(app.window.__app.getReportSlug(),'aba');
+  } finally {app.window.close();}
 });
 
 test('F1382 aggregate Today uses only three bounded local feeds and preserves selected-area Home', async()=>{

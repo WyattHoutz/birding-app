@@ -99,6 +99,22 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
     const retired=scan('F1566 Nearby retired provider');
     retired.nearbyLoading={retiredProvider:true};
     results.push(retired);
+    for(const slug of ['aba','lower48']) {
+      A.cancelStalledWork();A.setActiveReport(slug);
+      localStorage.setItem(A.homeKey('lat'),'49.25');
+      localStorage.setItem(A.homeKey('lng'),'-123.1');
+      directory=[{locId:'LF1597layout',locName:'Representative Canadian Public Wildlife Observation Area',
+        lat:49.25,lng:-123.1,subnational1Code:'CA-BC',countryCode:'CA',
+        numSpeciesAllTime:200,latestObsDt:A.todayStr()+' 07:00'}];
+      A.showSection('sec-quickBtn',{load:false});A.fgSchedReset(Date.now());
+      await A.loadQuickOuting('home');
+      const expected=slug==='aba'?1:0;
+      check(document.querySelectorAll('#quickResults [data-hsloc]').length===expected,
+        'F1597 Canadian anchor must retain ABA membership and withhold Lower 48 outsiders');
+      const local=scan('F1597 '+slug+' bounded local Nearby');
+      local.nearbyLoading={majorRegion:slug,cards:expected};
+      results.push(local);
+    }
     await stage('complete');
     return results;
   } finally {
