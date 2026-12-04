@@ -5,10 +5,10 @@ module.exports = async function checklistObserverLayout(scan) {
   const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
   const stage=label=>originalFetch('/__audit-stage',{method:'POST',body:'F1591 '+label});
   function check(ok,message) {if(!ok)throw new Error('F1591 '+message);}
-  async function until(predicate,message) {
+  async function until(predicate,message,diagnostics) {
     const deadline=performance.now()+15000;
     while(!predicate()) {
-      check(performance.now()<deadline,message);
+      if(performance.now()>=deadline)check(false,message+(diagnostics?' '+JSON.stringify(diagnostics()):''));
       await frame();
     }
   }
@@ -67,6 +67,22 @@ module.exports = async function checklistObserverLayout(scan) {
       const top=anchor.getBoundingClientRect().top, started=performance.now();
       const beforeReading={scrollY:window.scrollY,anchorTop:top,
         navbarBottom:document.getElementById('navbar').getBoundingClientRect().bottom};
+      function readingDiagnostics() {
+        const batch=host._checklistReading;
+        return {scrollY:window.scrollY,anchorTop:anchor.getBoundingClientRect().top,
+          navbarBottom:document.getElementById('navbar').getBoundingClientRect().bottom,
+          sectionHidden:host.closest('section')?.hidden,
+          activeSections:[...document.querySelectorAll('section:not([hidden])')].map(section=>section.id),
+          batch:batch&&{scrollY:batch.scrollY,viewport:batch.viewport,
+            anchor:batch.reading.anchor,top:batch.reading.top},
+          rows:nodes.map(row=>({id:row.dataset.evSub,
+            top:row.getBoundingClientRect().top,bottom:row.getBoundingClientRect().bottom,
+            connected:row.isConnected,hidden:row.hidden,
+            owner:row.dataset.evOwner,settled:row.dataset.evSettled,
+            pending:row.dataset.evPending,observer:row.querySelector('.ckwho')?.textContent,
+            species:row.querySelector('.cksp')?.textContent}))};
+      }
+      const beforeDiagnostics=readingDiagnostics();
       const details=rows.map((row,i)=>({
         subId:row.subId,locId:row.locId,obsDt:row.obsDt,numSpecies:11,durationHrs:0.5,
         userDisplayName:i===0?row.userDisplayName:i===2?'Anonymous eBirder'
@@ -80,7 +96,7 @@ module.exports = async function checklistObserverLayout(scan) {
       await A.hydrateChecklistEvidence(host,true);
       await A.hydrateChecklistEvidence(host,true);
       await until(()=>nodes.every(row=>row.querySelector('.cksp')),
-        'owned held details must settle all visible checklist rows');
+        'owned held details must settle all visible checklist rows',readingDiagnostics);
       await frame();
       check(nodes.every((row,i)=>host.querySelector('.cklcard-sm[data-ev-sub="'+rows[i].subId+'"]')===row),
         'metadata settlement replaced an existing checklist');
@@ -96,7 +112,7 @@ module.exports = async function checklistObserverLayout(scan) {
       'settlement lost or duplicated checklist facts/actions');
       const delta=anchor.getBoundingClientRect().top-top;
       check(Math.abs(delta)<=1,'observer settlement moved the reading anchor: '+delta+' '+JSON.stringify({
-        before:beforeReading,after:{scrollY:window.scrollY,anchorTop:anchor.getBoundingClientRect().top}}));
+        grouped,before:beforeReading,beforeDiagnostics,after:readingDiagnostics()}));
       const settled=scan('F1591 '+(grouped?'grouped':'flat')+' settled observers');
       settled.checklistObservers={grouped,state:'settled',cards:nodes.length,anchorDelta:delta,beforeReading,
         elapsedMs:performance.now()-started};
