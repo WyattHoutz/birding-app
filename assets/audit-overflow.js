@@ -1353,6 +1353,18 @@ const AUDIT = `<script>
     }
     auditStage('run started');
     var A = window.__app, out = [];
+    if (${process.env.AUDIT_FOCUS === 'setup-acquisition'}) {
+      try {
+        A.applyCapturedIdentity({status:'ok',displayName:'Sample Birder',profileId:'representative-owner'});
+        await preparePersonalFixture(A,window,window.__SEED_BIRDLIST__.seenByReport.wa);
+        auditStage('F1599 quiet then forced setup acquisition');
+        await setupAcquisitionRegression(out);
+      } catch(error) {
+        out.push({label:'F1599 setup acquisition',fixtureError:String(error.stack || error)});
+      }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'nearby-loading'}) {
       try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
       catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
@@ -4488,7 +4500,7 @@ const AUDIT = `<script>
   async function setupAcquisitionRegression(out) {
     var A = window.__app, scope = A.activeScope(), owner = A.personalListOwner(scope);
     var key = A.personalListKey(owner), saved = localStorage.getItem(key);
-    var originalFetch = window.fetch, release, request;
+    var originalFetch = window.fetch, release, request, requestCount=0, quietFailure;
     function require(condition, message) {
       if (!condition) throw new Error('F1067/F1068 ' + message);
     }
@@ -4518,19 +4530,23 @@ const AUDIT = `<script>
       localStorage.setItem(A.homeKey('lat'),'47.75');
       localStorage.setItem(A.homeKey('lng'),'-122.16');
       localStorage.removeItem(key);
+      var heldResponse = new Promise(function(resolve){release=resolve;});
       window.fetch = function (url) {
         if (/\\/lifelist\\//.test(String(url))) {
-          return new Promise(function (resolve) { release = resolve; });
+          requestCount++;
+          return heldResponse;
         }
         return originalFetch.apply(this,arguments);
       };
+      A.ensurePersonalList(scope,true,null,{quiet:true,allowBrowser:false})
+        .catch(function(error){quietFailure=error;});
       openSeen();
       request = A.ensurePersonalList(scope,true);
       var requestFailure;
       request.catch(function (error) { requestFailure = error; });
-      for (var turn=0;turn<120&&!release&&!requestFailure;turn++)
+      for (var turn=0;turn<120&&!requestCount&&!requestFailure;turn++)
         await new Promise(requestAnimationFrame);
-      require(!!release,'the exact-list read did not start'
+      require(requestCount>0,'the exact-list read did not start'
         + (requestFailure ? ': ' + requestFailure.message : ''));
       localStorage.removeItem('ebird_seen_setup_skipped');
       record('setup','pending',false);
@@ -4545,6 +4561,8 @@ const AUDIT = `<script>
         rejected = true;
       }
       require(rejected,'the failed exact-list read unexpectedly succeeded');
+      require(requestCount>=2 && quietFailure && /503/.test(quietFailure.message),
+        'quiet read and queued forced read must both observe the server failure');
       record('setup','fallback',true);
       main();
       record('main','fallback',true);
@@ -4562,6 +4580,7 @@ const AUDIT = `<script>
       record('setup','saved',false);
       main();
     } finally {
+      if(release)release({ok:false,status:503});
       window.fetch = originalFetch;
       if (saved) localStorage.setItem(key,saved);
       else localStorage.removeItem(key);
@@ -5508,7 +5527,7 @@ const AUDIT = `<script>
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition'].includes(process.env.AUDIT_FOCUS)}) {
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
@@ -5979,6 +5998,12 @@ server.listen(0, '127.0.0.1', () => {
     server.close();
     if (!report) { console.error('audit never reported (page did not run)'); process.exit(3); }
     let bad = 0;
+    if (process.env.AUDIT_FOCUS === 'setup-acquisition') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===6 && report.every(r=>r.setupAcquisition
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
     if (process.env.AUDIT_FOCUS === 'nearby-loading') {
       console.log(JSON.stringify(report,null,2));
       process.exit(report.length===8 && report.every(r=>r.nearbyLoading
