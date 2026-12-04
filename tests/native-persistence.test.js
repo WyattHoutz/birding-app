@@ -244,3 +244,55 @@ test('F247 production Swift codec, physical backends and trace receipts interope
       }
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
+
+test('F947 actual Swift sharing admission accepts current JavaScript backups and rejects mismatched envelopes',
+  {skip:process.platform!=='darwin'},()=>{
+    const bridge=fs.readFileSync(path.join(root,'native','ios','ViewController.swift'),'utf8').replace(/\r\n/g,'\n');
+    const start=bridge.indexOf('enum PersonalListShareFormat {');
+    const end=bridge.indexOf('\n\n@objc(FullReportPlugin)',start);
+    assert.ok(start>=0&&end>start,'extract the production native envelope admission, not a test copy');
+    const production=bridge.slice(start,end),backup=require('../www/personal-list-backup.js');
+    const valid=[
+      backup.encode({watch:[]},{watch:true}),
+      backup.encode({favorites:[]},{favorites:true}),
+      backup.encode({top100:[]},{top100:true}),
+      backup.encode({top100:[{owner:'US-WA|AAAA|spp||0|Synthetic Owner',
+        history:{schema:1,lastReadAt:'',people:{}}}]},{top100:true}),
+      backup.encode({watch:[],favorites:[],top100:[]},{watch:true,favorites:true,top100:true})
+    ];
+    const envelope={format:'birdchaser-personal-lists',version:2,top100:[]};
+    const invalid=[
+      {...envelope,version:1},{...envelope,version:3},{...envelope,version:true},
+      {...envelope,format:'other'},{format:envelope.format,version:2,watch:[]},
+      {...envelope,top100:{}},{...envelope,top100:[1]},{...envelope,watch:null},
+      {...envelope,watch:'not an array'},{...envelope,extra:[]},
+      {format:envelope.format,version:1}
+    ].map(value=>JSON.stringify(value)).concat(['not JSON','null','[]']);
+    const cases=valid.map(text=>({text,accept:true})).concat(invalid.map(text=>({text,accept:false})));
+    const directory=fs.mkdtempSync(path.join(os.tmpdir(),'bird-personal-share-'));
+    try {
+      const harness=cases.map((row,index)=>{
+        const encoded=Buffer.from(row.text).toString('base64');
+        return `if PersonalListShareFormat.accepts(Data(base64Encoded:"${encoded}")!) != ${row.accept} { fatalError("ASSERTION: personal backup envelope ${index}") }`;
+      }).join('\n')+'\nprint("native personal backup OK")\n';
+      function execute(source,name) {
+        const file=path.join(directory,name+'.swift');
+        fs.writeFileSync(file,'import Foundation\n'+source+'\n'+harness);
+        return spawnSync('swift',[file],{encoding:'utf8',timeout:120000});
+      }
+      const forward=execute(production,'forward');
+      assert.equal(forward.status,0,forward.stdout+forward.stderr);
+      assert.match(forward.stdout,/native personal backup OK/);
+      for(const [name,before,after] of [
+        ['legacy-only','header.version == 2 && hasTop100','false'],
+        ['unknown-keys','value.keys.allSatisfy({ (["format", "version"] + categories).contains($0) })','true'],
+        ['category-types','categories.allSatisfy({ !value.keys.contains($0) || value[$0] is [[String: Any]] })','true']
+      ]) {
+        assert.ok(production.includes(before),'native mutation must apply: '+name);
+        const changed=execute(production.replace(before,after),name);
+        assert.notEqual(changed.status,0,'native mutation survived: '+name);
+        assert.match(changed.stdout+changed.stderr,/ASSERTION: personal backup envelope/,
+          'native mutation must fail an intended semantic assertion: '+name);
+      }
+    } finally {fs.rmSync(directory,{recursive:true,force:true});}
+  });

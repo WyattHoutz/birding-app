@@ -62,12 +62,20 @@ test('F1266 native personal-list sharing uses a dedicated JSON file and cleans u
   assert.match(source, /CAPPluginMethod\(name: "sharePersonalLists"/);
   const method = source.slice(source.indexOf('@objc public func sharePersonalLists'),
     source.indexOf('@objc public func shareDiagnosticPackage'));
-  assert.match(method, /JSONSerialization\.jsonObject/);
-  assert.match(method, /"birdchaser-personal-lists"/);
+  assert.match(source, /JSONSerialization\.jsonObject/);
+  assert.match(source, /"birdchaser-personal-lists"/);
   assert.match(method, /data\.write\(to: url, options: \.atomic\)/);
   assert.match(method, /\.json"/);
   assert.match(method, /UIActivityViewController\(activityItems: \[url\]/);
   assert.match(method, /guard let presenter[\s\S]*?removeItem\(at: url\)[\s\S]*?call\.reject/);
   assert.match(method, /completionWithItemsHandler[\s\S]*?removeItem\(at: url\)[\s\S]*?"completed": completed/);
   assert.doesNotMatch(method, /base64Encoded|application\/zip|localStorage|UserDefaults/);
+});
+
+test('F947 actual iPhone personal-list share bridge delegates versioned envelope admission', () => {
+  const source=fs.readFileSync(path.join(ROOT,'native','ios','ViewController.swift'),'utf8');
+  const method=source.slice(source.indexOf('@objc public func sharePersonalLists'),
+    source.indexOf('@objc public func shareDiagnosticPackage'));
+  assert.match(method,/PersonalListShareFormat\.accepts\(data\)/,
+    'the actual native share method must use the versioned schema admission tested on macOS');
 });

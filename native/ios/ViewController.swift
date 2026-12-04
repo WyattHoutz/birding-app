@@ -11,6 +11,27 @@ class ViewController: CAPBridgeViewController {
     }
 }
 
+enum PersonalListShareFormat {
+    private struct Header: Decodable {
+        let format: String
+        let version: Int
+    }
+
+    static func accepts(_ data: Data) -> Bool {
+        guard let header = try? JSONDecoder().decode(Header.self, from: data),
+              header.format == "birdchaser-personal-lists",
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        let categories = ["watch", "favorites", "top100"]
+        let hasTop100 = value.keys.contains("top100")
+        return (header.version == 1 && !hasTop100 || header.version == 2 && hasTop100)
+            && value.keys.allSatisfy({ (["format", "version"] + categories).contains($0) })
+            && categories.contains(where: { value.keys.contains($0) })
+            && categories.allSatisfy({ !value.keys.contains($0) || value[$0] is [[String: Any]] })
+    }
+}
+
 @objc(FullReportPlugin)
 public final class FullReportPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "FullReportPlugin"
@@ -220,11 +241,7 @@ public final class FullReportPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func sharePersonalLists(_ call: CAPPluginCall) {
         guard let text = call.getString("text"), let data = text.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              value["format"] as? String == "birdchaser-personal-lists",
-              value["version"] as? Int == 1,
-              value.keys.allSatisfy({ ["format", "version", "watch", "favorites"].contains($0) }),
-              value["watch"] is [[String: Any]] || value["favorites"] is [[String: Any]] else {
+              PersonalListShareFormat.accepts(data) else {
             call.reject("The personal-list JSON format is missing or unsupported.")
             return
         }
