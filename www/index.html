@@ -34841,7 +34841,7 @@
         var controller = new AbortController(), started = Date.now(), timer, cancel;
         var job = { cancel: function (superseded) { cancel(superseded); }, superseded: false };
         _keyValidation = job;
-        status.innerHTML = setupActivityHtml('Checking the API key with eBird',
+        status.innerHTML = setupActivityHtml('Please wait. Checking the API key with eBird',
           'Validation is separate from capture. No key is saved until eBird accepts it.')
           + '<button type="button" class="secondary" data-key-validation-cancel>Cancel check</button>';
         var elapsed = status.querySelector('#setupActivityElapsed');

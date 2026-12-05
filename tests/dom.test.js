@@ -8846,11 +8846,15 @@ function personalReturnVisibility(app) {
 
 test('F1292 quiet personal return revalidates one exact source and updates shared membership without navigation', async () => {
   const app = await setupOwnedSeenApp(['stable']);
-  let release;
+  let release, checklistReads = 0;
   try {
     const A = app.window.__app, clock = f1142Clock(app, new Date(Date.now() + 2000).toISOString());
     const visibility = personalReturnVisibility(app), calls = [], originalFetch = app.window.fetch;
     app.window.fetch = (url, options) => {
+      if (isChecklistRankRead(url)) {
+        checklistReads++;
+        return Promise.resolve({ok:true,status:200,text:async()=>personalChecklistFixture(url)});
+      }
       calls.push(String(url));
       if (!/\/lifelist\//.test(url)) return originalFetch(url, options);
       return new Promise(resolve => { release = () => resolve({
@@ -8879,6 +8883,7 @@ test('F1292 quiet personal return revalidates one exact source and updates share
     const owner = A.personalListOwner();
     assert.equal(readPersistedFixture(app.window, A.personalListKey(owner)).rows.length, 2);
     assert.equal(calls.length, 1, 'quiet synchronization cannot reacquire unrelated provider inputs');
+    assert.equal(checklistReads,1,'verified quiet publication offers one separate checklist refresh');
     await A.preparePersonalList(A.activeScope(), false);
     assert.equal(calls.length, 1, 'normal reuse does not renew or reacquire the checked source');
     clock.now += 1000;
@@ -8892,6 +8897,7 @@ test('F1292 quiet personal return revalidates one exact source and updates share
     await unchanged;
     assert.notEqual(A.personalListEvidence().savedAt, at, 'unchanged source is verified again');
     assert.equal(calls.length, 2, 'one exact-source read per completed background/foreground pair');
+    assert.equal(checklistReads,1,'nearby quiet publications retain the checklist opportunity bound');
     assert.equal(A.personalListEvidence().count, 2);
     assert.deepEqual(app.state.errors, []);
   } finally { if (release) release(); app.window.close(); }
@@ -8899,6 +8905,7 @@ test('F1292 quiet personal return revalidates one exact source and updates share
 
 test('F1292 quiet personal return retains exact session verification and avoids rechecking work completed while hidden', async () => {
   const app = await setupOwnedSeenApp(['stable']);
+  let checklistReads = 0;
   try {
     const A = app.window.__app;
     app.window.localStorage.setItem(A.IDENTITY_META_KEY, JSON.stringify({
@@ -8907,6 +8914,10 @@ test('F1292 quiet personal return retains exact session verification and avoids 
     const clock = f1142Clock(app, new Date(Date.now() + 2000).toISOString());
     const visibility = personalReturnVisibility(app), calls = [], originalFetch = app.window.fetch;
     app.window.fetch = (url, options) => {
+      if (isChecklistRankRead(url)) {
+        checklistReads++;
+        return Promise.resolve({ok:true,status:200,text:async()=>personalChecklistFixture(url)});
+      }
       calls.push(String(url));
       if (/\/lifelist\//.test(url)) return Promise.resolve({
         ok: true, status: 200, url: String(url),
@@ -8938,6 +8949,7 @@ test('F1292 quiet personal return retains exact session verification and avoids 
     visibility(false);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls.length, 8, 'return cannot immediately reacquire a source verified during the absence');
+    assert.equal(checklistReads,1,'independent checklist refresh stays bounded across hidden publication');
     assert.equal(A.personalListEvidence().savedAt, acquired, 'skipping a redundant return does not renew acquisition age');
     assert.deepEqual(app.state.errors, []);
   } finally { app.window.close(); }
@@ -17295,6 +17307,7 @@ for (const source of ['foy', 'mass']) test('F1550 personal completion preserves 
   const app = await boot({sample:false, storage:{
     ebird_favs:JSON.stringify([{id:'f1550',locId:'L1550',locName:'Personal repaint control',region:'US-WA'}])
   }, fetch:url => {
+    if (isChecklistRankRead(url)) return personalChecklistFixture(url);
     if (/bird-list\?/.test(url)) return '<html>anubis_challenge</html>';
     if (/\/lifelist\//.test(url)) return ownedPersonalListFixture({codes:['amerob']});
     if (/data\/obs\/L1550/.test(url)) return [{
@@ -17338,7 +17351,8 @@ for (const source of ['foy', 'mass']) test('F1550 personal completion preserves 
     app.click(app.$('surgeResults').querySelector('[data-count-kind="' + source + '"]'));
     const retry = A.retrySurgeSources([source]);
     await waitFor(() => injected,'actual held native retry');
-    const unrelated = () => app.state.fetches.filter(url => !/lifelist|bird-list\?|ref\/hotspot\/|\/historic\//.test(url)).length;
+    const unrelated = () => app.state.fetches.filter(url => !isChecklistRankRead(url)
+      && !/lifelist|bird-list\?|ref\/hotspot\/|\/historic\//.test(url)).length;
     const before = unrelated();
     await A.preparePersonalList(A.activeScope(),true,null,{allowBrowser:false});
     assert.equal(A.personalListEvidence().complete,true);
@@ -28989,10 +29003,14 @@ test('F838 exact session lists require explicit profile binding and retain last-
     }});
   const A=app.window.__app;
   assert.equal(await A.checkTaxonomyEdition(true),true);
-  let id='fixtureA', reads=0;
+  let id='fixtureA', reads=0, checklistReads=0;
   let list=ownedPersonalListFixture().replace(/<header>[\s\S]*?<\/header>/,'');
   const profile=fs.readFileSync(path.join(__dirname,'fixtures','personal-profile-shell.html'),'utf8');
   app.window.fetch=async url => {
+    if (isChecklistRankRead(url)) {
+      checklistReads++;
+      return {ok:true,status:200,text:async()=>personalChecklistFixture(url)};
+    }
     reads++;
     const isProfile=url.endsWith('/profile');
     return {ok:true,url:isProfile ? 'https://ebird.org/profile/'+id : url,
@@ -29006,6 +29024,7 @@ test('F838 exact session lists require explicit profile binding and retain last-
   reads=0;
   await A.ensurePersonalList(A.activeScope(),true);
   assert.equal(reads,4,'one initial page plus profile/list/profile qualification');
+  assert.equal(checklistReads,1,'only verified personal publication offers checklist freshness');
   assert.equal(A.personalListEvidence().complete,true);
   const saved=app.window.localStorage.getItem(A.personalListKey(A.personalListOwner()));
   assert.deepEqual(readPersistedFixture(app.window,A.personalListKey(A.personalListOwner())).codes,['stable']);
@@ -30147,6 +30166,19 @@ function dualRankFixture(metric, rows, region = 'US-WA', period = '2026') {
         + '<div class="StatsIcon-stat-count">' + (kind === 'species' ? row.species : row.checklists)
         + '</div></div>').join('')
       + '<span class="ResultsStats-details-detail">' + (row.recent || '') + '</span>').join('');
+}
+
+function isChecklistRankRead(url) {
+  const parsed = new URL(url,'https://birdchaser.test');
+  return parsed.origin === 'https://ebird.org' && parsed.pathname === '/top100'
+    && parsed.searchParams.get('rankedBy') === 'cl';
+}
+function personalChecklistFixture(url) {
+  const query = new URL(url).searchParams;
+  assert.equal(query.get('locInfo.regionCode'),'US-WA','checklist refresh keeps the exact selected area');
+  assert.equal(query.get('maxResults'),'500','checklist refresh keeps the bounded request');
+  return dualRankFixture('cl',[{rank:1,name:'Sample Observer',profileId:'fixture-account',
+    species:1,checklists:8}],'US-WA',query.get('year'));
 }
 
 test('F877 Recent on/off retains panel, both metrics and source coverage through acquisition', async () => {
