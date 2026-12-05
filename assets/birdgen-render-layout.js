@@ -264,7 +264,11 @@ module.exports = async function birdGenRenderLayout(scan) {
     await frames();
     var source=document.getElementById(jumpView==='full'?'surgeFeed':'recentBirdGenRows');
     var controls=Array.from(source.querySelectorAll('button[data-cascade-code="amerob"]'));
-    require(controls.length===3,'Cascade needs separate tag, image and trophy in '+jumpView);
+    var expectedActions=jumpView==='full'?3:2;
+    require(controls.length===expectedActions,
+      'Cascade needs tag/image in Recent and tag/image/trophy in Full: '+jumpView);
+    if(jumpView==='recent') require(!source.querySelector('.surgekindwrap'),
+      'compact Recent must not restore the Full trophy column');
     for(var control of controls) {
       control.scrollIntoView({block:'center'});
       await frames();
@@ -285,7 +289,7 @@ module.exports = async function birdGenRenderLayout(scan) {
       'Cascade '+jumpView+' focus must be visible below the sticky navigation: '
       +JSON.stringify({target:destinationBox && destinationBox.toJSON(),stickyBottom:stickyBottom}));
     result=scan('F1589 '+jumpView+' exact expanded Cascade destination');
-    result.birdGenCascade={view:jumpView,actions:3,focused:true,expanded:true,
+    result.birdGenCascade={view:jumpView,actions:controls.length,focused:true,expanded:true,
       targetTop:destinationBox.top,stickyBottom:stickyBottom};
     results.push(result);
     document.getElementById('navBack').click();
