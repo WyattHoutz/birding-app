@@ -14358,13 +14358,20 @@
             : el && el.id === 'loadBar'
               ? document.querySelector('section:not([hidden]) #spLookupRecent, '
                 + 'section:not([hidden]) #stakeHsResults') : null);
-          var batch = checklistOwner && stakeout && stakeout._checklistReading;
+          var stakeoutOwner = checklistOwner;
+          if (!stakeoutOwner && stakeout) {
+            var firstChecklist = stakeout.querySelector('.cklcard-sm[data-ev-owner]');
+            if (firstChecklist && stakeoutChecklistCurrent(firstChecklist)) {
+              stakeoutOwner = firstChecklist.getAttribute('data-ev-owner');
+            }
+          }
+          var batch = stakeoutOwner && stakeout && stakeout._checklistReading;
           var viewport = [window.innerWidth, window.innerHeight, getUiScale()].join(':');
-          if (batch && (batch.owner !== checklistOwner || batch.scrollY !== window.scrollY
+          if (batch && (batch.owner !== stakeoutOwner || batch.scrollY !== window.scrollY
               || batch.viewport !== viewport)) batch = null;
           var stakeoutReading = stakeout && (batch ? batch.reading : captureStakeoutReading(stakeout));
-          if (checklistOwner && stakeout && !batch) {
-            batch = { owner: checklistOwner, reading: stakeoutReading, scrollY: window.scrollY,
+          if (stakeoutOwner && stakeout && !batch) {
+            batch = { owner: stakeoutOwner, reading: stakeoutReading, scrollY: window.scrollY,
               viewport: viewport };
             stakeout._checklistReading = batch;
           }
@@ -16999,6 +17006,7 @@
       var _spLookupSavedAt = 0;
       var _spLookupShowingSaved = false;
       var _spLookupEvidence = null;
+      var _spLookupTaxonomyPromise = null;
       var ICONIC_MIN_VISIBLE = 3;
       var _spLookupIconicRadius = null;
 
@@ -17762,7 +17770,8 @@
           // Admit primary sightings before independent taxonomy/rarity work,
           // including after the asynchronous saved-result read.
           loadStakeoutPersonalLists(refreshScope, current);
-          if (!refresh) renderSpuhStakeoutNav(code, name, generation, sourceSpuhCode);
+          if (!refresh) _spLookupTaxonomyPromise =
+            renderSpuhStakeoutNav(code, name, generation, sourceSpuhCode);
           if (!refresh) hydrateStakeoutEvidence(_spLookupEvidence, generation);
           stateRbaRecords(false).then(function (result) {
             return stakeoutRarityEvidenceRows(result && result.rows || [], code, name);
@@ -67561,6 +67570,14 @@
         setSpeciesLookupWithinChase: setSpeciesLookupWithinChase,
         renderSpeciesLookup: renderSpeciesLookup,
         speciesLookupDetails: speciesLookupDetails,
+        speciesLookupSupportingEvidence: function () {
+          return _spLookupEvidence && {
+            taxonomyPromise: _spLookupTaxonomyPromise,
+            historyPromise: _spLookupEvidence.historyPromise,
+            wikiPromise: _spLookupEvidence.wikiPromise,
+            rarityPromise: _spLookupEvidence.rarityPromise
+          };
+        },
         setSpeciesLookupGrouped: setSpeciesLookupGrouped,
         setSpeciesLookupNotes: setSpeciesLookupNotes,
         loadStakeoutPlaceHistory: loadStakeoutPlaceHistory,

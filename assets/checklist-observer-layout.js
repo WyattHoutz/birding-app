@@ -3,6 +3,13 @@
 module.exports = async function checklistObserverLayout(scan) {
   const A=window.__app, originalFetch=window.fetch, results=[];
   const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+  async function settleSupportingEvidence() {
+    const evidence=A.speciesLookupSupportingEvidence();
+    check(evidence&&evidence.rarityPromise&&evidence.wikiPromise&&evidence.taxonomyPromise,
+      'lookup must start owned supporting evidence before retaining checklist nodes');
+    await Promise.all([evidence.taxonomyPromise,
+      evidence.historyPromise,evidence.wikiPromise,evidence.rarityPromise]);
+  }
   const stage=label=>originalFetch('/__audit-stage',{method:'POST',body:'F1591 '+label});
   function check(ok,message) {if(!ok)throw new Error('F1591 '+message);}
   async function until(predicate,message,diagnostics) {
@@ -41,6 +48,7 @@ module.exports = async function checklistObserverLayout(scan) {
         cv:{merged:window.BirdLogic.mergeSnapshot([{kind:'notable',src:'synthetic',rows}])}});
       A.seedEbirdCache(A.speciesLookupPath('US-WA','verfly',A.SP_LOOKUP_BACK),rows);
       await A.lookupSpecies('verfly','Vermilion Flycatcher');
+      await settleSupportingEvidence();
       A.setSpeciesLookupWithinChase(false);A.setSpeciesLookupGrouped(grouped);
       const host=document.getElementById('spLookupRecent');
       for(let i=0;i<12;i++) {
@@ -92,6 +100,8 @@ module.exports = async function checklistObserverLayout(scan) {
       }));
       details.forEach((detail,i)=>{if(i!==5)held.get(detail.subId)(detail);});
       await frame();await frame();
+      for(let n=1;n<=12;n++)A.progressStage('Synthetic independent source '.repeat(n),n);
+      A.progressEnd();
       held.get(details[5].subId)(details[5]);
       await A.hydrateChecklistEvidence(host,true);
       await A.hydrateChecklistEvidence(host,true);
@@ -117,6 +127,12 @@ module.exports = async function checklistObserverLayout(scan) {
       settled.checklistObservers={grouped,state:'settled',cards:nodes.length,anchorDelta:delta,beforeReading,
         elapsedMs:performance.now()-started};
       results.push(settled);
+      window.scrollBy(0,40);
+      const scrolledTop=anchor.getBoundingClientRect().top;
+      A.progressStage('Synthetic independent source after reader scroll',1);
+      A.progressEnd();
+      check(Math.abs(anchor.getBoundingClientRect().top-scrolledTop)<=1,
+        'independent progress must respect a reader scroll instead of restoring the old batch');
       const warmStarted=performance.now();
       await stage((grouped?'grouped':'flat')+' warm entry');
       const warmPaint=new Map(), observer=new MutationObserver(()=>{
@@ -127,6 +143,7 @@ module.exports = async function checklistObserverLayout(scan) {
       });
       observer.observe(host,{childList:true,subtree:true});
       await A.lookupSpecies('verfly','Vermilion Flycatcher');
+      await settleSupportingEvidence();
       await stage((grouped?'grouped':'flat')+' warm expansion');
       A.setSpeciesLookupWithinChase(false);A.setSpeciesLookupGrouped(grouped);
       for(let i=0;i<12;i++) {
