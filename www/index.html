@@ -6072,7 +6072,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.22.0';
+      var APP_VERSION = '2.22.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -28932,6 +28932,13 @@
           var dests = rerankFromAnchor(c.cv.destinations.map(toDest));
           var useFallback = p.stateCode === 'US-HI'
             && dests.length < minRows;
+          var directDays = 7;
+          if (!useFallback && p.stateCode) {
+            // Initial hydration must share the final direct scan's lookback.
+            dests = dests.map(function (d) {
+              return Object.assign({}, d, { speciesDays: directDays });
+            });
+          }
           paint(dests, useFallback);
           if (!useFallback && p.stateCode) {
             directPending = true;
@@ -28962,7 +28969,7 @@
                 var cv = computeChaseRows(
                   directProfile, p.slug, merged.rows, merged.codes, [], scope);
                 var projected = rerankFromAnchor(cv.destinations.map(function (cluster) {
-                  return Object.assign(toDest(cluster), { speciesDays: 7 });
+                  return Object.assign(toDest(cluster), { speciesDays: directDays });
                 }));
                 var source = cachedChaseForScope(), evidence = personalListEvidence(scope);
                 var references = [source, source && source.rows, source && source.cv,
@@ -29003,7 +29010,7 @@
                     return h.distMi <= round && completed.indexOf(h.locId) < 0;
                   });
                   return Promise.all(batch.map(function (h) {
-                    return locRecentSpecies(h.locId, 7, work, scope, h).then(function (rows) {
+                    return locRecentSpecies(h.locId, directDays, work, scope, h).then(function (rows) {
                       if (!scopeCurrent(scope) || !workCurrent(work)
                           || !ownsStatus()) return;
                       directRows[h.locId] = rows;

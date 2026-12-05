@@ -160,6 +160,7 @@ async function todayLoadingFixture(count, mode, options = {}) {
     'distinct locations must survive clustering up to the existing ten-destination selection');
   for(let i=0;i<placeCount;i++) {
     A.seedEbirdCache('data/obs/LF1561'+i+'/recent?back=3',[]);
+    A.seedEbirdCache('data/obs/LF1561'+i+'/recent?back=7',[]);
   }
   let packed='';
   if(mode==='persisted') {
@@ -4488,6 +4489,85 @@ test('F1532 cold provincial patches paint before a held direct scan without laun
     assert.equal(app.state.fetches.filter(url=>/data\/obs\/L1532COLD1\/recent/.test(url)).length,1,
       'direct cards reuse their seven-day source rather than buying a three-day read');
     assert.equal(app.$('destResults').querySelector('[data-hsdays]').getAttribute('data-hsdays'),'7');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.__app.cancelStalledWork();if(release)release();app.window.close();}
+});
+
+for (const count of [2,10]) test('F1606 populated Today '+count+' cards share the direct scan window without duplicate hotspot reads', async () => {
+  const places = Array.from({length:count},(_,i)=>({
+    locId:'L1606'+i,locName:'Synthetic overlap patch '+i,
+    lat:47.75,lng:-122.16+i*.016,subnational2Code:'US-WA-033',
+    subnational1Code:'US-WA',countryCode:'US',numSpeciesAllTime:200
+  }));
+  const taxa = places.map((_,i)=>({code:'overlapnew'+i,name:'Overlap New Bird '+i}))
+    .concat([{code:'overlapold',name:'Overlap Older Bird'}]);
+  const recent = places.map((place,i)=>({...place,speciesCode:'overlapnew'+i,
+    comName:'Overlap New Bird '+i,obsDt:recentObsStamp(0),subId:'S1606NEW'+i,
+    howMany:1,locationPrivate:false}));
+  const older = {...recent[0],speciesCode:'overlapold',comName:'Overlap Older Bird',
+    obsDt:recentObsStamp(5),subId:'S1606OLDER'};
+  let release, app;
+  app = await boot({sample:false,fetch:url=>{
+    if (/ref\/hotspot\/US-WA/.test(url)) return places;
+    const location = places.find(place=>url.includes('/'+place.locId+'/recent?'));
+    if (location) {
+      const days = Number(new URL(url).searchParams.get('back'));
+      const rows = recent.filter(row=>row.locId===location.locId)
+        .concat(days===7 && location===places[0] ? [older] : []);
+      if (location===places[count-1] && days===7) return new Promise(resolve=>{release=()=>resolve(rows);});
+      return rows;
+    }
+    return [];
+  }});
+  try {
+    const W=app.window,A=W.__app;
+    await seedSeen(app,[],null,taxa);
+    const profile=A.chaseAcquisitionProfile(),feeds=W.BirdLogic.planFeeds(profile);
+    const feed=feeds.find(row=>row.kind==='recent');
+    assert.ok(feed);
+    const raw=Object.fromEntries(feeds.map(row=>[row.file,row===feed ? recent : []]));
+    const cv=A.computeChaseRows(profile,profile.slug,raw,taxa.map(row=>row.code));
+    assert.equal(cv.destinations.length,count,'the control starts with populated cards');
+    const now=W.Date.now(),codes=taxa.map(row=>row.code);
+    A.seedChase(profile.slug,{profile,t:now,rows:raw,cv,codes,speciesCodes:codes,
+      feedStates:Object.fromEntries(feeds.map(row=>[row.file,'ok'])),
+      feedTimes:Object.fromEntries(feeds.map(row=>[row.file,now])),
+      fetchBaseKey:A.chaseFetchBaseKey(profile),
+      geoNotableKm:W.BirdLogic.geoNotableDistKm(profile),rarity:false});
+    const started=W.performance.now();
+    A.showSection('sec-destBtn',{load:false});
+    A.fgSchedReset(W.Date.now());
+    await A.loadDestinations();
+    const firstCardsMs=W.performance.now()-started;
+    await waitFor(()=>release,'the overlapping direct request to remain pending');
+    const before = [...app.$('destResults').querySelectorAll('[data-hsloc]')];
+    assert.equal(before.length,count,'all initial cards stay available during acquisition');
+    release();release=null;
+    await waitFor(()=>app.$('destStatus').getAttribute('aria-busy')==='false',
+      'complete direct evidence');
+    await waitFor(()=>[...app.$('destResults').querySelectorAll('[data-hsloc]')]
+      .every(card=>card.hasAttribute('data-unseen-n')),'settled complete card evidence');
+    const requests=app.state.fetches.filter(url=>/data\/obs\/L1606\d+\/recent\?/.test(url));
+    console.log('F1606 populated Today acquisition',JSON.stringify({
+      requests:requests.length,
+      windows:requests.map(url=>Number(new URL(url).searchParams.get('back'))),
+      cards:app.$('destResults').querySelectorAll('[data-hsloc]').length,
+      firstCardsMs,settledMs:W.performance.now()-started
+    }));
+    assert.equal(requests.length,count,'each overlapping hotspot needs one shared acquisition');
+    assert.deepEqual(requests.map(url=>new URL(url).pathname.split('/').at(-2)).sort(),
+      places.map(place=>place.locId).sort(),'every distinct hotspot is still acquired');
+    assert.ok(requests.every(url=>new URL(url).searchParams.get('back')==='7'),
+      'initial Today hydration uses the same truthful window as its final direct cards');
+    assert.match(app.$('destResults').textContent,/Overlap New Bird/);
+    assert.match(app.$('destResults').textContent,/Overlap Older Bird/);
+    assert.match(app.$('destResults').textContent,/last 7 days/);
+    assert.equal(app.$('destResults').querySelectorAll('[data-hsloc]').length,count);
+    for (let i=0;i<count;i++) {
+      const card=app.$('destResults').querySelector('[data-hsloc="'+places[i].locId+'"]');
+      assert.ok(card.textContent.includes('Overlap New Bird '+i),
+        'each acquired hotspot retains its own bird');
+    }
     assert.deepEqual(app.state.errors,[]);
   } finally {app.window.__app.cancelStalledWork();if(release)release();app.window.close();}
 });

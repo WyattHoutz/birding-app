@@ -55,7 +55,10 @@ module.exports = async function todayLoadingLayout(scan, preparePersonalFixture,
       feedStates:Object.fromEntries(feeds.map(feed=>[feed.file,'ok'])),
       feedTimes:Object.fromEntries(feeds.map(feed=>[feed.file,now])),
       fetchBaseKey:A.chaseFetchBaseKey(profile),geoNotableKm:window.BirdLogic.geoNotableDistKm(profile)});
-    for(let i=0;i<40;i++) A.seedEbirdCache('data/obs/LTODAY'+i+'/recent?back=3',[]);
+    for(let i=0;i<40;i++) {
+      A.seedEbirdCache('data/obs/LTODAY'+i+'/recent?back=3',[]);
+      A.seedEbirdCache('data/obs/LTODAY'+i+'/recent?back=7',[]);
+    }
     window.fetch=function(request,options) {
       if(/api\.ebird\.org/.test(String(request))) {
         return Promise.resolve({ok:true,status:200,json:async()=>[],text:async()=>'[]'});
