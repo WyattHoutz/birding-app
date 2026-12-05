@@ -38879,6 +38879,14 @@
       }
       async function writeRankCache(k, data, current) {
         var c = rankCacheEntries();
+        if (data.metric === 'cl') {
+          var matchedKey = k + '|matched-checklists';
+          if (matchedChecklistCount(data) != null) delete c[matchedKey];
+          else if (c[k] && matchedChecklistCount(c[k].data) != null) {
+            // Keep the original snapshot/date, not a newly stamped substitute me.
+            c[matchedKey] = c[k];
+          }
+        }
         c[k] = { date: todayStr(), data: data };
         var keys = Object.keys(c).sort(function (a, b) {
           if (a === k) return -1;
@@ -59929,6 +59937,11 @@
       // section behind a line of text, and at 0.37 calls/s that is not a
       // rounding error. A missing rank simply is not shown, because "—" where
       // a number belongs reads as a failure rather than as "not looked up".
+      function matchedChecklistCount(data) {
+        var value = data && data.me && data.me.checklists;
+        return value != null && typeof value === 'number' && Number.isFinite(value) && value >= 0
+          ? value : null;
+      }
       function cachedRankEntry(region, metric) {
         try {
           var c = rankCacheEntries();
@@ -59942,6 +59955,8 @@
             if (e.data.profile !== bcProfile()) return;
             if (e.data.ownerRevision !== identityRevision()) return;
             if (e.data.me && !sameDisplayName(e.data.me.name)) return;
+            if (metric === 'cl' && (matchedChecklistCount(e.data) == null
+                || best && String(best.readAt || '') > String(e.data.readAt || ''))) return;
             best = e.data;
           });
           return best;

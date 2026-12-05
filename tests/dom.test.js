@@ -29434,7 +29434,7 @@ test('F1496 ladder and live Info follow the selected leaderboard without borrowi
 });
 
 test('F1558 successful personal reads refresh checklist-only evidence with unchanged species and bounded retries', async () => {
-  let total = 6, reads = [], offset = 0, fail = false, release;
+  let total = 6, reads = [], offset = 0, fail = false, unmatched = false, release;
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [Clock.now()])); }
     static now() { return Date.now() + offset; }
@@ -29448,7 +29448,7 @@ test('F1558 successful personal reads refresh checklist-only evidence with uncha
         const q = new URL(url).searchParams;
         reads.push(q.get('rankedBy'));
         if (fail) return {ok:false,status:503,text:async()=>''};
-        const result = dualRankFixture(q.get('rankedBy'),[{name:'Sample Observer',
+        const result = dualRankFixture(q.get('rankedBy'),[{name:unmatched?'Another observer':'Sample Observer',
           profileId:'fixture-profile',rank:1,species:1,checklists:total}], 'US-WA',q.get('year'));
         return release ? new Promise(resolve => { release.resolve = () => resolve(result); }) : result;
       }
@@ -29474,6 +29474,20 @@ test('F1558 successful personal reads refresh checklist-only evidence with uncha
     await A.ensurePersonalList(A.activeScope(),false);
     A.headerIdentityRefresh(); A.renderMenuIdentity();
     assert.equal(reads.length,1,'cached personal read and rendering never reacquire');
+    const matched = await A.unpackJson(app.window.localStorage.getItem(A.RANK_CACHE_KEY));
+    const evidence = Object.values(matched).find(e=>e.data.metric==='cl');
+    offset += 15*60000+1; unmatched = true;
+    await A.ensurePersonalList(A.activeScope(),true);
+    await waitFor(()=>reads.length===2,'unmatched refresh acquired');
+    await waitFor(async()=>Object.values(await A.unpackJson(app.window.localStorage.getItem(A.RANK_CACHE_KEY)))
+      .some(e=>e.data.metric==='cl' && !e.data.me),'unmatched board persisted normally');
+    await A.loadRankCache(true); A.headerIdentityRefresh();
+    assert.equal(app.$('hdrChecklistJump').textContent,'8cl.','unmatched board retains last matched count after reload');
+    const retained = Object.values(await A.unpackJson(app.window.localStorage.getItem(A.RANK_CACHE_KEY)))
+      .find(e=>e.data.metric==='cl' && e.data.me?.name==='Sample Observer');
+    assert.equal(retained.date,evidence.date,'retention cannot restamp the source date');
+    assert.equal(retained.data.readAt,evidence.data.readAt,'retention cannot restamp the source read');
+    unmatched = false;
     offset += 15*60000+1; fail = true;
     await A.ensurePersonalList(A.activeScope(),true);
     await waitFor(()=>JSON.stringify(app.window.__dbg.buf).includes('Checklist refresh:'),'failed board settles explicitly');
@@ -29486,11 +29500,18 @@ test('F1558 successful personal reads refresh checklist-only evidence with uncha
     await waitFor(()=>app.$('hdrChecklistJump').textContent === '0cl.','verified zero is not unavailable');
     const pair = await A.fetchRankPair({region:'US-WA'},A.personalBoardPeriod(),'Sample Observer',true,null,['cl']);
     assert.match(pair.coverage,/Checklists board verified/,'singleton completion has the actual metric');
+    unmatched = true;
+    await A.fetchRankPair({region:'US-WA'},A.personalBoardPeriod(),'Sample Observer',true,null,['cl']);
+    A.headerIdentityRefresh();
+    assert.equal(app.$('hdrChecklistJump').textContent,'0cl.','unmatched publication cannot erase a verified zero');
+    offset += 24*60*60000;
+    A.headerIdentityRefresh();
+    assert.equal(app.$('hdrChecklistJump').textContent,'—cl.','retained evidence expires with its original source day');
   } finally {app.window.close();}
 });
 
 test('F1558 personal publication joins an already owned live checklist board instead of superseding it', async () => {
-  let release, reads = 0;
+  let release, reads = 0, unmatched = false;
   const options = {sample:false,online:false,indexedDB:new IDBFactory(),
     storage:{ebird_display_name:'Sample Observer'},fetch(url) {
       if (/ref\/taxonomy\/versions/.test(url)) return [{authorityVer:2024,latest:true}];
@@ -29499,7 +29520,7 @@ test('F1558 personal publication joins an already owned live checklist board ins
       if (/top100/.test(url)) {
         reads++;
         const q = new URL(url).searchParams;
-        const board = dualRankFixture(q.get('rankedBy'),[{name:'Sample Observer',
+        const board = dualRankFixture(q.get('rankedBy'),[{name:unmatched?'Another observer':'Sample Observer',
           profileId:'fixture-profile',rank:1,species:1,checklists:8}], 'US-WA',q.get('year'));
         return new Promise(resolve=>{release=()=>resolve(board);});
       }
@@ -29517,6 +29538,15 @@ test('F1558 personal publication joins an already owned live checklist board ins
     assert.equal(reads,1,'fresh personal publication joins the owned board');
     release(); await pending;
     await waitFor(()=>app.$('hdrChecklistJump').textContent === '8cl.','joined publication repaints');
+    unmatched = true; release = null;
+    const next = A.fetchRankPair({region:'US-WA',max:500},A.personalBoardPeriod(),'Sample Observer',true,null,['cl']);
+    await waitFor(()=>typeof release === 'function','unmatched general board held');
+    release();
+    const result = await next;
+    assert.equal(result.boards.cl.me,null,'general board remains honestly unmatched');
+    assert.equal(result.boards.cl.rows[0].name,'Another observer','general ranking rows remain available');
+    await A.loadRankCache(true); A.headerIdentityRefresh();
+    assert.equal(app.$('hdrChecklistJump').textContent,'8cl.','general acquisition also retains matched count');
   } finally {app.window.close();}
 });
 
