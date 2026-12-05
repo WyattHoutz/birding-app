@@ -33462,16 +33462,16 @@ test('the Go birding anchor covers six sections, and rank from it', async () => 
   const doc = app.window.document, A = app.window.__app;
 
   // Quick outing NAVIGATES between anchors (it is the destination); the other
-  // five RE-RANK in place. Different verbs, same three options in the same
-  // order — that is what makes it one template rather than six menus.
+  // six RE-RANK in place. Different verbs, same three options in the same
+  // order.
   //
   // F241 grew the shared switch; F596 adds it to Iconic Patches.
   // the switch on "add the control for find/here/home to the near misses and
-  // common misses" — five reranking sections now offer Here / Home / Find…
+  // common misses"; F1627 adds Recent checklists.
   const rows = [...doc.querySelectorAll('.modeswitch[data-modes="anchor"]')];
-  assert.equal(rows.length, 5,
-    'Today\u2019s, Day trip, Near misses, Nemesis and Iconic Patches '
-    + 'each carry the switch');
+  assert.deepEqual(rows.map(row=>row.closest('section').id).sort(),[
+    'iconicPanel','sec-allUnseenBtn','sec-destBtn','sec-easyBtn','sec-excBtn','sec-recentBtn'
+  ].sort(),'each intended in-place consumer carries the switch');
   for (const r of rows) {
     const chips = [...r.querySelectorAll('.modebtn')].map((b) => b.getAttribute('data-anchor'));
     assert.deepEqual(chips, ['here', 'home', 'find'],
@@ -33480,7 +33480,7 @@ test('the Go birding anchor covers six sections, and rank from it', async () => 
   const quick = [...doc.querySelectorAll('.modeswitch[data-modes="quick"] .modebtn')]
     .map((b) => (b.getAttribute('data-goto') || '').replace('quick:', ''));
   assert.deepEqual(quick, ['here', 'home', 'find'],
-    'and Quick outing still offers exactly those, so the six agree');
+    'and Quick outing still offers exactly those');
 
   // The single choke point for the THREE sections that re-rank an already
   // fetched CANDIDATE SET (Today's patches, Half-day/Full-day, Closest unseen
@@ -57792,6 +57792,153 @@ test('a checklist headline cannot widen the card, however long the name', () => 
   });
   assert.ok(/\u2026/.test(long), 'and a very long name is truncated with an ellipsis');
 });
+test('F1627 Recent checklists Here Home and Find control distances filters and map without changing saved scope', async () => {
+  for (const temporary of [false, true]) {
+    const rows = [
+      {subId:'SF1627HOME',isoObsDate:recentObsStamp(1),numSpecies:12,
+        subnational1Code:'US-WA',locId:'LF1627HOME',
+        loc:{name:'Home park',latitude:47.751,longitude:-122.16}},
+      {subId:'SF1627NORTH',isoObsDate:recentObsStamp(2),numSpecies:24,
+        subnational1Code:'US-WA',locId:'LF1627NORTH',
+        loc:{name:'North park',latitude:48.99,longitude:-122.16}}
+    ];
+    const app = await boot({location:{lat:48.99,lng:-122.16},
+      storage:temporary ? {ebird_temp_home_v1:JSON.stringify({
+        lat:47.8,lng:-122.16,label:'Saved trip'})} : {},
+      fetch(url) {
+        if (/product\/lists\/US-WA-033/.test(url)) return rows;
+        if (/api\.ebird/.test(url)) return [];
+        return null;
+      }});
+    try {
+      const A = app.window.__app, section = app.$('recentBtn').closest('section');
+      const positions = new WeakMap(), originalMarker = app.window.L.marker;
+      app.window.L.marker = function (...args) {
+        const marker = originalMarker.apply(this,args);
+        marker.on('add', () => positions.set(marker.getElement(),marker.getLatLng()));
+        return marker;
+      };
+      A.showSection('sec-recentBtn',{load:false});
+      const button = mode => section.querySelector(`[data-anchor="${mode}"]`);
+      assert.deepEqual(arr(section.querySelectorAll('[data-anchor]')).map(b=>b.dataset.anchor),
+        ['here','home','find']);
+      const saved = JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]);
+      const ids = () => arr(app.$('recentResults').querySelectorAll('[data-recent-sub]'))
+        .map(row=>row.dataset.recentSub);
+      function mapOrigin(lat) {
+        const pin = app.$('recentMap').querySelector('.pinbubble.home')?.closest('.leaflet-marker-icon');
+        assert.ok(pin,'chosen origin has a real map marker');
+        assert.equal(positions.get(pin)?.lat,lat,'map origin follows the selected control');
+      }
+      await A.loadRecentChecklists();
+      app.click(section.querySelector('[data-sort="distance"]'));
+      assert.deepEqual(ids(),['SF1627HOME','SF1627NORTH']);
+      mapOrigin(temporary ? 47.8 : 47.75);
+      assert.match(button('home').textContent,temporary ? /Temp home/ : /Home/);
+      app.click(button('here'));
+      await waitFor(()=>A.anchorPoint()?.lat===48.99 && !app.$('recentBtn').disabled,
+        'Recent checklists reranked from Here');
+      assert.deepEqual(ids(),['SF1627NORTH','SF1627HOME'],'distance ordering follows Here');
+      assert.equal(button('here').getAttribute('aria-pressed'),'true');
+      mapOrigin(48.99);
+      app.click(section.querySelector('[data-distance="chase"]'));
+      assert.deepEqual(ids(),['SF1627NORTH'],'chase filter measures from Here, not Home');
+      app.click(button('home'));
+      await waitFor(()=>A.anchorPoint()?.lat===(temporary ? 47.8 : 47.75)
+        && !app.$('recentBtn').disabled,
+        'Recent checklists restored saved base');
+      assert.deepEqual(ids(),['SF1627HOME'],'chase filtering returns to the saved base');
+      mapOrigin(temporary ? 47.8 : 47.75);
+      app.click(button('find'));
+      app.$('anchorFind').value = '48.95, -122.16';
+      app.click(app.$('anchorFindGo'));
+      await waitFor(()=>A.anchorPoint()?.lat===48.95 && !app.$('recentBtn').disabled,
+        'Recent checklists reranked from Find');
+      assert.deepEqual(ids(),['SF1627NORTH'],'chase filtering follows Find');
+      mapOrigin(48.95);
+      assert.equal(button('find').getAttribute('aria-pressed'),'true');
+      assert.match(app.$('recentRegionLabel').textContent,/from/);
+      assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved,
+        'location controls must not change Home, Temp or listing ownership');
+      assert.equal(app.document.querySelector('.scoutinline'),null,
+        'Recent checklists does not acquire an unrelated inline scouting feed');
+      assert.ok(!app.state.fetches.some(url=>/data\/obs\/geo|ref\/hotspot\/geo/.test(url)),
+        'the selector must not imply a new geo-checklist source');
+    } finally { app.window.close(); }
+  }
+});
+
+test('F1627 Recent checklists rejects old-location feed completion while Here is unresolved', async () => {
+  const held = [];
+  let hold = true;
+  const rows = [{
+    subId:'SF1627HELD',isoObsDate:recentObsStamp(1),numSpecies:3,subnational1Code:'US-WA',
+    locId:'LF1627HELD',loc:{name:'Held park',latitude:48.99,longitude:-122.16}
+  }];
+  const app = await boot({fetch(url) {
+    if (/product\/lists\//.test(url)) return hold
+      ? new Promise(resolve=>held.push(resolve)) : rows;
+    if (/api\.ebird/.test(url)) return [];
+    return null;
+  }});
+  try {
+    const A = app.window.__app;
+    A.showSection('sec-recentBtn',{load:false});
+    let gps;
+    Object.defineProperty(app.window.navigator,'geolocation',{configurable:true,
+      value:{getCurrentPosition(ok) { gps=ok; }}});
+    const pending = A.loadRecentChecklists();
+    await waitFor(()=>held.length,'held original-location checklist feed');
+    app.click(app.$('recentBtn').closest('section').querySelector('[data-anchor="here"]'));
+    await waitFor(()=>gps,'pending Here resolution');
+    hold = false;
+    held.splice(0).forEach(resolve=>resolve(rows));
+    await pending;
+    assert.equal(app.$('recentResults').children.length,0,
+      'old-location callbacks must not publish during a new location choice');
+    gps({coords:{latitude:48.99,longitude:-122.16}});
+    await waitFor(()=>app.$('recentResults').querySelector('[data-recent-sub="SF1627HELD"]')
+      && !app.$('recentBtn').disabled,
+      'resolved Here can reuse supported county feeds');
+  } finally { app.window.close(); }
+});
+
+test('F1627 Recent checklists retains its origin on Find cancellation and explains denied Here', async () => {
+  let release;
+  const denied = new Error('User denied Geolocation'); denied.code=1;
+  const app = await boot({location:denied,fetch(url) {
+    if (/photon/.test(url)) return new Promise(resolve=>{ release=resolve; });
+    if (/api\.ebird/.test(url)) return [];
+    return null;
+  }});
+  try {
+    const A=app.window.__app;
+    A.showSection('sec-recentBtn',{load:false});
+    const section=app.$('recentBtn').closest('section');
+    const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]);
+    const selected=()=>arr(section.querySelectorAll('[data-anchor][aria-pressed="true"]'))
+      .map(button=>button.dataset.anchor);
+    const before=selected(), origin=JSON.stringify(A.anchorPoint());
+    assert.equal(before.length,1,'one initial ranking origin is selected');
+    app.click(section.querySelector('[data-anchor="find"]'));
+    app.$('anchorFind').value='Cancelled place'; app.click(app.$('anchorFindGo'));
+    await waitFor(()=>release,'held Recent checklists Find');
+    app.click(app.document.querySelector('.sheetclose'));
+    release({features:[{geometry:{coordinates:[-122.16,48.99]},
+      properties:{name:'Cancelled place',countrycode:'US',state:'Washington'}}]});
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.deepEqual(selected(),before,'Find cancellation preserves the prior selected origin');
+    assert.equal(JSON.stringify(A.anchorPoint()),origin);
+    app.click(section.querySelector('[data-anchor="here"]'));
+    await waitFor(()=>/Location unavailable/.test(app.document.body.textContent)
+      && section.querySelector('[data-anchor="home"]').getAttribute('aria-pressed')==='true',
+      'denied Here has an explicit recovery explanation');
+    assert.equal(section.querySelector('[data-anchor="home"]').getAttribute('aria-pressed'),'true');
+    await waitFor(()=>!app.$('recentBtn').disabled,'denied Here fallback loader settled');
+    assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
+  } finally { app.window.close(); }
+});
+
 test('F424 Recent checklists is a distinct, progressively updated report', async () => {
   const app = await boot();
   const doc = app.window.document;

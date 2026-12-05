@@ -457,10 +457,11 @@
       "summary": "Recent checklists returned by the selected county feeds, with filters for unseen birds and chase distance.",
       "inputs": [
         "the same cached per-county product/lists feeds used by Big days and Convoys",
-        "the active Home location for distance ordering"
+        "the chosen distance origin (Here/Home/Find in the app; saved Home in the report)"
       ],
       "how": [
         "Rows paint as each county feed settles and remain in one list while later counties append.",
+        "In the app, Here/Home/Find changes distance ordering, chase-distance filtering and the map origin without changing saved Home/Temp, the selected personal list or the county feeds. The archived report stays Home-based.",
         "Unseen / All filters by whether a checklist contains a proven target for the exact selected personal list. Unknown history never qualifies as unseen. The first use checks checklist details and caches the result. All distances / Within chase distance filters by the active chase-radius setting. Distance, Recent and Species count reorder the same retained checklist rows.",
         "Numbered map pins follow the selected order. Rows without coordinates remain in All distances and are omitted from the map; they cannot match the chase-distance filter."
       ],

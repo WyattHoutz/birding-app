@@ -4723,6 +4723,7 @@
 
     <section class="panel">
       <h2>📋 Recent checklists <span class="dim" id="recentRegionLabel"></span></h2>
+      <div class="row modeswitch" data-modes="anchor" data-current="anchor:home"></div>
       <div id="recentSort"></div>
       <div id="recentFilters"></div>
       <div class="row">
@@ -6067,7 +6068,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.23.0';
+      var APP_VERSION = '2.24.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -29604,6 +29605,9 @@
       var _recentChecklistDistanceFilter = 'all';
       var _recentChecklistUnseenBySub = {};
       var _recentChecklistFilterGeneration = 0;
+      function recentChecklistLocationIdentity() {
+        return JSON.stringify([quickOrigin, anchorPoint()]);
+      }
       function recentChecklistSort(mode) {
         _recentChecklistSort = mode === 'distance' || mode === 'species'
           ? mode : 'recent';
@@ -29669,7 +29673,7 @@
       function recentChecklistVisibleRows() {
         if (_recentChecklistOwner && !scopeCurrent(_recentChecklistOwner)) return [];
         var rows = BL.recentChecklistRows(
-          checklistScopeEvidence(_recentChecklistRows).rows, activeSavedBase(), _recentChecklistSort);
+          checklistScopeEvidence(_recentChecklistRows).rows, anchorPoint(), _recentChecklistSort);
         if (_recentChecklistDistanceFilter === 'chase') {
           rows = rows.filter(function (row) {
             return row._distMi != null && row._distMi <= CHASE_MAX_MI;
@@ -29685,6 +29689,7 @@
       }
       function recentChecklistFilter(species, distance) {
         var scope = activeScope(), generation = ++_recentChecklistFilterGeneration;
+        var location = recentChecklistLocationIdentity();
         if (species === 'all' || species === 'unseen') {
           _recentChecklistSpeciesFilter = species;
         }
@@ -29702,16 +29707,18 @@
         var st = $('recentStatus');
         if (st) st.textContent = 'Checking recent checklists for unseen birds…';
         var rows = BL.recentChecklistRows(
-          checklistScopeEvidence(_recentChecklistRows, scope).rows, activeSavedBase(), _recentChecklistSort);
+          checklistScopeEvidence(_recentChecklistRows, scope).rows, anchorPoint(), _recentChecklistSort);
         return loadRecentChecklistUnseen(rows, scope, generation).then(function () {
-          if (generation !== _recentChecklistFilterGeneration || !scopeCurrent(scope)) return;
+          if (generation !== _recentChecklistFilterGeneration || !scopeCurrent(scope)
+              || location !== recentChecklistLocationIdentity()) return;
           paintRecentChecklists();
           var visible = recentChecklistVisibleRows().length;
           if (st) st.textContent = visible + ' checklist'
             + (visible === 1 ? '' : 's') + ' with unseen birds'
             + (checklistScopeEvidence(_recentChecklistRows, scope).incomplete ? ' · coverage incomplete' : '');
         }).catch(function (e) {
-          if (generation !== _recentChecklistFilterGeneration || !scopeCurrent(scope)) return;
+          if (generation !== _recentChecklistFilterGeneration || !scopeCurrent(scope)
+              || location !== recentChecklistLocationIdentity()) return;
           if (st) st.textContent = 'Could not determine unseen birds: ' + netErr(e);
         });
       }
@@ -29777,7 +29784,7 @@
               num: i + 1
             });
           });
-          if (points.length) renderMap($('recentMap'), points, activeSavedBase(), false);
+          if (points.length) renderMap($('recentMap'), points, anchorPoint(), false);
           else clearMap($('recentMap'));
           return rows;
         }
@@ -29809,7 +29816,7 @@
                 num: i + 1
               });
             });
-            if (points.length) renderMap($('recentMap'), points, activeSavedBase(), false);
+            if (points.length) renderMap($('recentMap'), points, anchorPoint(), false);
             else clearMap($('recentMap'));
             if (_recentChecklistDetails) {
               showRecentChecklistDetails(list.parentNode);
@@ -29822,7 +29829,11 @@
         var host = root || $('recentResults');
         if (!host) return Promise.resolve();
         var scope = activeScope();
-        function current() { return _recentChecklistDetails && scopeCurrent(scope) && host.isConnected; }
+        var location = recentChecklistLocationIdentity();
+        function current() {
+          return _recentChecklistDetails && scopeCurrent(scope) && host.isConnected
+            && location === recentChecklistLocationIdentity();
+        }
         return markBirdiestUnseen(host, current).then(function () {
           if (!current()) return;
           [].forEach.call(host.querySelectorAll('.cklneed'), function (slot) {
@@ -29937,7 +29948,9 @@
           el.innerHTML = '<div class="status">Recent checklists come from the report\u2019s counties — not applicable to the <b>' + esc(getReport().label) + '</b> rarity tracker. Pick a region report.</div>';
           st.textContent = ''; return;
         }
-        if ($('recentRegionLabel')) $('recentRegionLabel').textContent = '· ' + countyLabelStr();
+        var anchor = anchorPoint();
+        if ($('recentRegionLabel')) $('recentRegionLabel').textContent = '· ' + countyLabelStr()
+          + (anchor ? ' · from ' + (anchor.label || savedBaseLabel()) : '');
         if (btn) btn.disabled = true;
         var detailBtn = $('recentDetailsBtn');
         if (detailBtn) {
@@ -29946,8 +29959,12 @@
         }
         renderRecentChecklistSort();
         var generation = ++_recentChecklistGeneration, scope = activeScope();
+        var location = recentChecklistLocationIdentity();
         scopeTransitionOwner('recentBtn', scope);
-        function current() { return generation === _recentChecklistGeneration && scopeCurrent(scope); }
+        function current() {
+          return generation === _recentChecklistGeneration && scopeCurrent(scope)
+            && location === recentChecklistLocationIdentity();
+        }
         ++_recentChecklistFilterGeneration;
         _recentChecklistRows = [];
         _recentChecklistUnseenBySub = {};
@@ -58003,7 +58020,7 @@
         hotBtn:     { fn: function () { return runHotspotScan({ force: takeForce() }); }, needsKey: true, needsHome: true, reachability: true, scopeTransition: 'observations' },
         coldBtn:    { fn: function () { return runHotspotScan({ force: takeForce() }); }, needsKey: true, needsHome: true, reachability: true, scopeTransition: 'observations' },
         cklBtn:     { fn: loadChecklists,   needsKey: true, scopeTransition: 'observations' },
-        recentBtn:  { fn: loadRecentChecklists, needsKey: true, scopeTransition: 'observations' },
+        recentBtn:  { fn: loadRecentChecklists, needsKey: true, needsAnchor: true, scopeTransition: 'observations' },
         convoyBtn:  { fn: loadConvoys,      needsKey: true, scopeTransition: 'observations' },
         favResults: { fn: loadFavs, needsKey: false, scopeTransition: 'observations' },
         easyBtn:    { fn: loadEasyMisses,  needsKey: true, retryOnFailure: true, personalTargets: true, scopeTransition: 'year-list' },
@@ -65348,7 +65365,9 @@
               // ones this report fetched; scouting is what actually goes and
               // looks at the place you named. Fires here, on submit, not on
               // every keystroke.
-              if (!open || open.id !== 'sec-destBtn') autoScoutForAnchor(found);
+              if (!open || (open.id !== 'sec-destBtn' && open.id !== 'sec-recentBtn')) {
+                autoScoutForAnchor(found);
+              }
             }).catch(function (e) {
               if (findGeneration !== _anchorResolveGeneration || !$('anchorFindMsg')) return;
               $('anchorFindMsg').textContent = (e && e.message) || String(e);

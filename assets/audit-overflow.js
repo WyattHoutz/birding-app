@@ -1426,6 +1426,12 @@ const AUDIT = `<script>
       finish(out);
       return;
     }
+    if (${process.env.AUDIT_FOCUS === 'recent-checklists'}) {
+      try { out.push(recentChecklistLocationLayout(scan)); }
+      catch(error) { out.push({label:'F1627 checklist locations',fixtureError:String(error)}); }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'bird-reports'}) {
       try {
         out.push(...await birdReportLayout(scan,null,auditStage,preparePersonalFixture));
@@ -3926,6 +3932,29 @@ const AUDIT = `<script>
     result.twitchReading = true;
     if (errors.length) result.fixtureError = errors.join('; ');
   }
+  function recentChecklistLocationLayout(scan) {
+    var A = window.__app;
+    function require(value, message) { if (!value) throw new Error(message); }
+    A.showSection('sec-recentBtn', {load:false});
+    var recentAnchor = document.querySelector('#sec-recentBtn .modeswitch[data-modes="anchor"]');
+    require(recentAnchor, 'F1627 Recent checklists location selector missing');
+    var buttons = Array.from(recentAnchor.querySelectorAll('[data-anchor]'));
+    require(buttons.map(function (button) { return button.dataset.anchor; }).join(',')
+      === 'here,home,find', 'F1627 Recent checklists location options changed');
+    buttons.forEach(function (button) {
+      var rect = button.getBoundingClientRect(), range = document.createRange();
+      range.selectNodeContents(button.querySelector('.mbtxt'));
+      require(rect.width > 0 && rect.height >= 30 && button.scrollWidth <= button.clientWidth + 1,
+        'F1627 location control is hidden, undersized or clipped');
+      require(Array.from(range.getClientRects()).every(function (line) {
+        return line.left >= rect.left - 1 && line.right <= rect.right + 1
+          && line.top >= rect.top - 1 && line.bottom <= rect.bottom + 1;
+      }), 'F1627 location label extends outside its button');
+    });
+    var result = scan('(F1627 Recent checklist locations)');
+    result.recentChecklistLocations = true;
+    return result;
+  }
   async function approvedReleaseRegression(out) {
     var A = window.__app;
     function require(value, message) { if (!value) throw new Error(message); }
@@ -3969,7 +3998,7 @@ const AUDIT = `<script>
     var referencePadding = ['paddingTop','paddingRight','paddingBottom','paddingLeft']
       .map(function (side) { return parseFloat(referencePillStyle[side]); });
     out.push(scan('(F1051 populated Common birds)'));
-    A.showSection('sec-recentBtn', {load:false});
+    out.push(recentChecklistLocationLayout(scan));
     A.renderRecentChecklistBatch([
       {subId:'SF1074NEAR',isoObsDate:'2026-10-23 08:00',numSpecies:30,subnational1Code:'US-WA',
         locId:'LF1074NEAR',loc:{name:'Public nearby park',latitude:47.751,longitude:-122.16}},
@@ -5579,7 +5608,7 @@ const AUDIT = `<script>
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
@@ -6050,6 +6079,12 @@ server.listen(0, '127.0.0.1', () => {
     server.close();
     if (!report) { console.error('audit never reported (page did not run)'); process.exit(3); }
     let bad = 0;
+    if (process.env.AUDIT_FOCUS === 'recent-checklists') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===1 && report.every(r=>r.recentChecklistLocations
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
     if (process.env.AUDIT_FOCUS === 'setup-acquisition') {
       console.log(JSON.stringify(report,null,2));
       process.exit(report.length===8 && report.every(r=>r.setupAcquisition
