@@ -78,6 +78,10 @@ async function alertLocationLayout(scan, mutation, view) {
   await record('F1514 F1526 outlined Cascade count and checkmark on the image', async () => {
     const measurements = [], definition = A.recentBirdGenViews.cascade;
     function measure(card, count, view) {
+      if (mutation === 'cascade-recent-trophy' && view === 'recent') {
+        card.querySelector(':scope > .name').appendChild(
+          document.querySelector('#surgeFeed [data-alert-kind="cascade"] .surgekindwrap').cloneNode(true));
+      }
       if (mutation === 'cascade-recent-crushed' && view === 'recent') {
         const heading = card.querySelector('.name');
         heading.style.gridTemplateColumns = 'calc(42px * var(--s)) minmax(0, 1fr) max-content';
@@ -88,6 +92,21 @@ async function alertLocationLayout(scan, mutation, view) {
       }
       categoryFits(card);
       wordsFit(card,'F1514 actual '+view);
+      if (view === 'recent') {
+        check(!card.querySelector('.surgekindwrap,.surgekindtile'),
+          'F1605 compact Recent must omit the extra right-hand trophy');
+        const heading = card.querySelector(':scope > .name');
+        const age = heading.querySelector(':scope > button.recent-birdgen-time');
+        check(age && /ago/.test(age.textContent),
+          'F1605 compact Recent must retain its independent truthful age action');
+        const ageBox = age.getBoundingClientRect(), headingBox = heading.getBoundingClientRect();
+        check(ageBox.width >= 44 && ageBox.height >= 44
+          && ageBox.left >= headingBox.left-.5 && ageBox.right <= headingBox.right+.5,
+          'F1605 age action must fit the compact heading with its full touch target');
+      } else {
+        check(card.querySelector('.surgekindwrap .surgekindtile'),
+          'F1605 Full and full-view fallback must retain the trophy');
+      }
       const tag = card.querySelector('button.surge-leading-tag[data-cascade-jump]');
       check(tag,'F1590 '+view+' must retain the semantic Cascade category action');
       const tagStyle = getComputedStyle(tag), tagBox = tag.getBoundingClientRect();

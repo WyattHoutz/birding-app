@@ -18262,7 +18262,7 @@ test('F1419 all alert kinds have independent compact views and working full-view
       const compact = A.birdGenAlertView(source,'recent');
       assert.equal(compact.view,'recent',kind+' must use its explicit Recent definition');
       assert.equal(compact.row.querySelector('template,.sub'),null,kind);
-      assert.equal(!!compact.row.querySelector('.surgekindwrap'),kind==='cascade',kind+' keeps only the Cascade jump actions');
+      assert.equal(compact.row.querySelector('.surgekindwrap'),null,kind+' compact view omits the full icon column');
       assert.equal(compact.row.querySelector('.surgealerttitle').textContent,expected,kind);
       assert.ok(compact.row.querySelector('.recent-birdgen-time'),kind);
       assert.equal(source.outerHTML,before,kind+' compact rendering must not mutate the full view');
@@ -20066,7 +20066,43 @@ function cascadeJumpFixture(app) {
   return {A,taxa,groups,index,feed,paint,button,card};
 }
 
-test('F1589 Full and Recent tag image and trophy independently open the exact expanded Ticks card once', async () => {
+test('F1605 compact Recent omits the extra Cascade trophy but keeps age and independent destinations', async () => {
+  const app=await boot({sample:false});
+  try {
+    const {A,feed,paint,button}=cascadeJumpFixture(app);
+    await seedSeen(app,[]);paint();feed();A.showMenu();
+    const full=app.$('surgeFeed').querySelector('[data-alert-kind="cascade"]');
+    const original=full.innerHTML;
+    const recent=app.$('recentBirdGenRows').querySelector('[data-recent-kind="cascade"]');
+    assert.equal(recent.querySelector('.surgekindwrap'),null,
+      'compact Recent must not restore the extra right-hand trophy column');
+    const age=recent.querySelector(':scope > .name > button.recent-birdgen-time');
+    assert.ok(age,'truthful age must remain an independent full-feed action');
+    assert.match(age.textContent,/ago/);
+    assert.match(age.getAttribute('aria-label'),/Open full CASCADE alert/);
+    assert.ok(button('recent','tag'));
+    assert.ok(button('recent','image'));
+    assert.equal(full.innerHTML,original,'projecting Recent must not mutate Full');
+    assert.ok(button('full','trophy'),'Full retains the separate trophy action');
+    const definition=A.recentBirdGenViews.cascade;
+    delete A.recentBirdGenViews.cascade;
+    try {
+      A.updateRecentBirdGen();
+      const fallback=app.$('recentBirdGenRows').querySelector('[data-recent-view="full"]');
+      assert.ok(fallback.querySelector('.surgekindwrap .surgekindtile'),
+        'full-view fallback must preserve the Full trophy');
+    } finally {A.recentBirdGenViews.cascade=definition;A.updateRecentBirdGen();}
+    app.$('recentBirdGenRows').querySelector('[data-recent-kind="cascade"] button.recent-birdgen-time').click();
+    assert.equal(app.$('sec-surgeBtn').hidden,false);
+    assert.equal(app.$('sec-spLookupBtn').hidden,true,
+      'the full-feed age action must not invoke the source bird-name destination');
+    app.$('navBack').click();
+    assert.equal(app.$('menuPanel').hidden,false);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1589 F1605 Full tag image trophy and compact Recent tag image independently open exact Ticks once', async () => {
   const app=await boot({sample:false});
   try {
     const {A,feed,paint,button,card}=cascadeJumpFixture(app),W=app.window;
@@ -20076,7 +20112,7 @@ test('F1589 Full and Recent tag image and trophy independently open the exact ex
     app.$('lastNewResults').addEventListener('focusin',()=>focuses++);
     const boards=()=>app.state.fetches.filter(url=>/top100/.test(url)).length;
     const before=boards();
-    for(const view of ['full','recent']) for(const part of ['tag','image','trophy'])
+    for(const view of ['full','recent']) for(const part of view==='full'?['tag','image','trophy']:['tag','image'])
       for(const activation of ['click','Enter',' ']) {
         if(view==='full') A.showSection('sec-surgeBtn',{load:false});
         else A.showMenu();
@@ -26001,6 +26037,120 @@ test('F1067 setup resumes its step without persisting an unverified key draft', 
   } finally { resumed.window.close(); }
 });
 
+test('F1603 delayed key validation shows elapsed phase, cancels a held response and retries without accepting stale success', async () => {
+  for (const outcome of ['cancel','step','profile','reject','offline']) {
+    const app = await boot({report:null,key:null,home:false,sample:false});
+    try {
+      const A = app.window.__app;
+      app.click(app.$('setupSkip'));
+      const input = app.$('setupApiKey');
+      input.value = 'SYNTHETIC-F1603';
+      input.dispatchEvent(new app.window.Event('input'));
+      let settle, signal;
+      app.window.fetch = (url, options) => {
+        signal = options.signal;
+        return new Promise((resolve,reject) => {settle = outcome === 'offline' ? reject : resolve;});
+      };
+      app.click(app.$('setupVerifyKey'));
+      await waitFor(()=>typeof settle === 'function','validation request starts');
+      const status = app.$('setupActionStatus');
+      assert.match(status.textContent,/Validation is separate from capture/);
+      assert.match(status.textContent,/No key is saved/);
+      await new Promise(resolve=>setTimeout(resolve,1100));
+      assert.notEqual(status.querySelector('#setupActivityElapsed').textContent,'0s','elapsed updates');
+      assert.equal(app.window.localStorage.getItem('ebird_api_key'),null);
+      if (outcome === 'cancel') {
+        app.click(status.querySelector('[data-key-validation-cancel]'));
+        await waitFor(()=>!app.$('setupVerifyKey').disabled,'cancel restores retry');
+        assert.equal(signal.aborted,true);
+        assert.match(status.textContent,/cancelled/i);
+        settle({ok:true,status:200});
+      } else if (outcome === 'step') {
+        app.click(app.$('setupBack')); settle({ok:true,status:200});
+      } else if (outcome === 'profile') {
+        A.bcSetProfile('2'); settle({ok:true,status:200});
+      } else {
+        settle(outcome === 'offline' ? new Error('Synthetic offline') : {ok:false,status:403});
+        await waitFor(()=>!app.$('setupVerifyKey').disabled,'failed validation restores retry');
+        assert.match(status.textContent,outcome === 'offline' ? /Could not reach eBird/ : /rejected this key/);
+      }
+      await new Promise(setImmediate);
+      assert.equal(app.window.localStorage.getItem('ebird_api_key'),null,'late or failed validation cannot save');
+      if (outcome === 'cancel') {
+        app.window.fetch = async()=>({ok:true,status:200});
+        app.click(app.$('setupVerifyKey'));
+        await waitFor(()=>app.$('appSheet').dataset.infoId === 'setup-key-verified','verified retry confirms');
+        assert.equal(app.window.localStorage.getItem('ebird_api_key'),'SYNTHETIC-F1603');
+        assert.equal(app.$('setupSheetBody').dataset.setupStep,'key','confirmation still precedes Continue');
+      }
+    } finally {app.window.close();}
+  }
+});
+
+test('F1603 automatic capture and Settings share cancellable validation without changing saved credentials', async () => {
+  for (const mode of ['capture','settings']) {
+    const app = await boot({report:null,key:null,home:false,sample:false});
+    try {
+      const A = app.window.__app;
+      let settle, signal;
+      const savedKey = mode === 'settings' ? 'SYNTHETIC-PREVIOUS-F1603' : null;
+      if (savedKey) app.window.localStorage.setItem('ebird_api_key',savedKey);
+      const original = app.window.fetch;
+      app.window.fetch = (url,options)=>{
+        if (!/ref\/region\/info\/US-WA/.test(url)) return original(url,options);
+        signal = options.signal;
+        return new Promise(resolve=>{settle=resolve;});
+      };
+      if (mode === 'settings') {
+        app.click(app.$('setupSheetClose'));
+        app.open(/Settings/);
+        app.$('apiKey').value = 'SYNTHETIC-F1603-SETTINGS';
+        app.click(app.$('keyTestBtn'));
+      } else {
+        app.click(app.$('setupSkip'));
+        const handlers = {};
+        app.window.Capacitor = {Plugins:{CapgoInAppBrowser:{
+          clearAllBrowsingData:async()=>{},
+          addListener(name,fn){handlers[name]=fn;return {remove(){}};},
+          openWebView:async()=>({id:'F1603capture'}),
+          hide(){},show(){},close(){},
+          executeScript(){
+            setTimeout(()=>handlers.messageFromWebview({id:'F1603capture',detail:{
+              __ebird:true,kind:'apiKey',requestId:'1',ok:true,
+              data:{key:'SYNTHETIC-F1603-CAPTURE',sourceUrl:'https://ebird.org/api/keygen'}
+            }}),0);
+            return Promise.resolve();
+          }
+        }}};
+        app.click(app.$('setupGetKey'));
+        await waitFor(()=>handlers.browserPageLoaded,'capture browser opens');
+        handlers.browserPageLoaded({id:'F1603capture'});
+      }
+      await waitFor(()=>typeof settle === 'function',mode+' validation starts');
+      const status = app.$(mode === 'capture'?'setupActionStatus':'keyStatus');
+      if (mode === 'settings') {
+        const oldSettle = settle, oldSignal = signal;
+        settle = null;
+        app.click(app.$('keyTestBtn'));
+        await waitFor(()=>typeof settle === 'function','replacement validation starts');
+        await new Promise(setImmediate);
+        assert.equal(oldSignal.aborted,true,'replacement retires the first validation');
+        oldSettle({ok:true,status:200});
+        await new Promise(setImmediate);
+        assert.ok(status.querySelector('[data-key-validation-cancel]'),'obsolete cancellation cannot erase the new controls');
+      }
+      assert.match(status.textContent,/Elapsed this visit/);
+      app.click(status.querySelector('[data-key-validation-cancel]'));
+      await waitFor(()=>/cancelled/i.test(status.textContent),mode+' cancel feedback');
+      assert.equal(signal.aborted,true);
+      settle({ok:true,status:200});
+      await new Promise(setImmediate);
+      assert.equal(app.window.localStorage.getItem('ebird_api_key'),savedKey);
+      if (mode === 'capture') assert.equal(app.$('setupGetKey').disabled,false);
+    } finally {app.window.close();}
+  }
+});
+
 test('F1067 F1084 key rejection stays actionable and verified success advances to required Home', async () => {
   const app = await boot({ report: null, key: null, home: false, sample: false });
   try {
@@ -28056,7 +28206,7 @@ test('F676 F1382 aggregate menus retain destinations with honest per-tool capabi
     const aggregate = await boot({ report: slug });
     const shown = ids(aggregate);
     assert.deepEqual(shown,standard,slug + ' preserves authored destination order');
-    assert.match(aggregate.document.querySelector('[data-at="easyBtn"] .tilesub').textContent,/Unavailable/);
+    assert.match(aggregate.document.querySelector('[data-at="easyBtn"] .tilesub').textContent,/Local.*not area-wide/);
     assert.match(aggregate.document.querySelector('[data-at="destBtn"] .tilesub').textContent,/Nearby.*not area-wide/);
     assert.equal(aggregate.window.__app.scopeCode(),slug,'machine scope stays separate from display');
     const label=slug==='aba'?'ABA Area':'Lower 48';
@@ -29281,6 +29431,132 @@ test('F1496 ladder and live Info follow the selected leaderboard without borrowi
     assert.equal(panel().querySelector('.current .rankclimb-number').textContent,'#6');
     assert.equal(reads(),initialReads,'switching and opening Info cannot acquire another leaderboard');
   } finally {app.window.close();}
+});
+
+test('F1558 successful personal reads refresh checklist-only evidence with unchanged species and bounded retries', async () => {
+  let total = 6, reads = [], offset = 0, fail = false, release;
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [Clock.now()])); }
+    static now() { return Date.now() + offset; }
+  }
+  const options = {sample:false, online:false, Date:Clock, indexedDB:new IDBFactory(),
+    storage:{ebird_display_name:'Sample Observer'}, fetch(url) {
+      if (/ref\/taxonomy\/versions/.test(url)) return [{authorityVer:2024,latest:true}];
+      if (/ref\/taxonomy\/ebird/.test(url)) return syntheticEditionRows('2024.0');
+      if (/ebird\.org\/lifelist\//.test(url)) return ownedPersonalListFixture();
+      if (/top100/.test(url)) {
+        const q = new URL(url).searchParams;
+        reads.push(q.get('rankedBy'));
+        if (fail) return {ok:false,status:503,text:async()=>''};
+        const result = dualRankFixture(q.get('rankedBy'),[{name:'Sample Observer',
+          profileId:'fixture-profile',rank:1,species:1,checklists:total}], 'US-WA',q.get('year'));
+        return release ? new Promise(resolve => { release.resolve = () => resolve(result); }) : result;
+      }
+      return [];
+    }};
+  const app = await boot(options);
+  try {
+    const A = app.window.__app;
+    await A.checkTaxonomyEdition(true);
+    await A.fetchRankPair({region:'US-WA'},A.personalBoardPeriod(),'Sample Observer',true);
+    options.online = true;
+    reads = []; total = 8; release = {};
+    await A.ensurePersonalList(A.activeScope(),true);
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['cl'],'successful personal publication starts checklist-only refresh');
+    await waitFor(()=>typeof release.resolve === 'function','checklist refresh starts after saved personal read');
+    assert.deepEqual(reads,['cl'],'only checklist acquisition');
+    await A.ensurePersonalList(A.activeScope(),true);
+    assert.equal(reads.length,1,'joined personal publication cannot duplicate held board');
+    release.resolve(); release = null;
+    await waitFor(()=>app.$('hdrChecklistJump').textContent === '8cl.','automatic header update');
+    assert.equal(app.$('hdrSpeciesJump').textContent,'1sp.');
+    await A.ensurePersonalList(A.activeScope(),false);
+    A.headerIdentityRefresh(); A.renderMenuIdentity();
+    assert.equal(reads.length,1,'cached personal read and rendering never reacquire');
+    offset += 15*60000+1; fail = true;
+    await A.ensurePersonalList(A.activeScope(),true);
+    await waitFor(()=>JSON.stringify(app.window.__dbg.buf).includes('Checklist refresh:'),'failed board settles explicitly');
+    assert.equal(app.$('hdrChecklistJump').textContent,'8cl.','failed source retains verified count');
+    const failedReads = reads.length;
+    await A.ensurePersonalList(A.activeScope(),true);
+    assert.equal(reads.length,failedReads,'failure backoff');
+    offset += 15*60000+1; fail = false; total = 0;
+    await A.ensurePersonalList(A.activeScope(),true);
+    await waitFor(()=>app.$('hdrChecklistJump').textContent === '0cl.','verified zero is not unavailable');
+    const pair = await A.fetchRankPair({region:'US-WA'},A.personalBoardPeriod(),'Sample Observer',true,null,['cl']);
+    assert.match(pair.coverage,/Checklists board verified/,'singleton completion has the actual metric');
+  } finally {app.window.close();}
+});
+
+test('F1558 personal publication joins an already owned live checklist board instead of superseding it', async () => {
+  let release, reads = 0;
+  const options = {sample:false,online:false,indexedDB:new IDBFactory(),
+    storage:{ebird_display_name:'Sample Observer'},fetch(url) {
+      if (/ref\/taxonomy\/versions/.test(url)) return [{authorityVer:2024,latest:true}];
+      if (/ref\/taxonomy\/ebird/.test(url)) return syntheticEditionRows('2024.0');
+      if (/ebird\.org\/lifelist\//.test(url)) return ownedPersonalListFixture();
+      if (/top100/.test(url)) {
+        reads++;
+        const q = new URL(url).searchParams;
+        const board = dualRankFixture(q.get('rankedBy'),[{name:'Sample Observer',
+          profileId:'fixture-profile',rank:1,species:1,checklists:8}], 'US-WA',q.get('year'));
+        return new Promise(resolve=>{release=()=>resolve(board);});
+      }
+      return [];
+    }};
+  const app = await boot(options);
+  try {
+    const A = app.window.__app;
+    await A.checkTaxonomyEdition(true);
+    const pending = A.fetchRankPair({region:'US-WA',max:500},A.personalBoardPeriod(),'Sample Observer',true,null,['cl']);
+    await waitFor(()=>typeof release === 'function','existing board held');
+    options.online = true;
+    await A.ensurePersonalList(A.activeScope(),true);
+    await new Promise(setImmediate);
+    assert.equal(reads,1,'fresh personal publication joins the owned board');
+    release(); await pending;
+    await waitFor(()=>app.$('hdrChecklistJump').textContent === '8cl.','joined publication repaints');
+  } finally {app.window.close();}
+});
+
+test('F1558 late checklist publication cannot repaint changed period or identity owners', async () => {
+  for (const change of ['period','profile','identity','region']) {
+    let release, held = false;
+    const options = {sample:false,online:false,indexedDB:new IDBFactory(),
+      storage:{ebird_display_name:'Sample Observer'},fetch(url) {
+        if (/ref\/taxonomy\/versions/.test(url)) return [{authorityVer:2024,latest:true}];
+        if (/ref\/taxonomy\/ebird/.test(url)) return syntheticEditionRows('2024.0');
+        if (/ebird\.org\/lifelist\//.test(url)) return ownedPersonalListFixture();
+        if (/top100/.test(url)) {
+          const q = new URL(url).searchParams;
+          const board = dualRankFixture(q.get('rankedBy'),[{name:'Sample Observer',profileId:'fixture-profile',
+            rank:1,species:1,checklists:999}], 'US-WA',q.get('year'));
+          held = true;
+          return new Promise(resolve=>{release=()=>resolve(board);});
+        }
+        return [];
+      }};
+    const app = await boot(options);
+    try {
+      const A = app.window.__app;
+      await A.checkTaxonomyEdition(true);
+      // Reconnection is deliberately not dispatched: only the personal publication may acquire.
+      options.online = true;
+      await A.ensurePersonalList(A.activeScope(),true);
+      await waitFor(()=>held,'owned checklist request held');
+      if (change === 'period') app.window.localStorage.setItem(A.PERSONAL_PERIOD_KEY,'all');
+      if (change === 'profile') A.bcSetProfile('2');
+      if (change === 'identity') A.applyCapturedIdentity({status:'ok',displayName:'Another observer',profileId:'another'});
+      if (change === 'region') A.setCountyView('US-WA-033');
+      A.headerIdentityRefresh();
+      const before = app.$('hdrChecklistJump').textContent;
+      release();
+      await new Promise(resolve=>setTimeout(resolve,30));
+      assert.equal(app.$('hdrChecklistJump').textContent,before,change+' rejects old repaint');
+      assert.notEqual(before,'999cl.');
+    } finally {app.window.close();}
+  }
 });
 
 test('F805/F812 selected period owns header metrics, personal screen and navigation without repaint reads', async () => {
@@ -31975,8 +32251,11 @@ test('F1493 a verified count mismatch rechecks once, warns about delayed totals 
     await waitFor(() => requests.length > beforePersonal && !app.$('rankBtn').disabled
       && /Could not refresh/.test(app.$('rankStatus').textContent),'visible board reacts to refreshed personal evidence');
     assert.equal(A.personalListEvidence().count,4,'the new count comes from an actual verified personal read');
-    assert.ok(requests.slice(beforePersonal).every(url => url.searchParams.get('rankedBy') === 'spp'),
-      'personal refresh automatically reconciles Species only, not checklist boards');
+    const refreshedMetrics = requests.slice(beforePersonal);
+    assert.deepEqual([...new Set(refreshedMetrics.map(url=>url.searchParams.get('rankedBy')))].sort(),['cl','spp'],
+      'F1558 checklist freshness is separate from the Species mismatch reconciliation');
+    assert.ok(refreshedMetrics.filter(url=>url.searchParams.get('rankedBy')==='cl')
+      .every(url=>url.searchParams.get('maxResults')==='500'),'checklist freshness keeps its bounded board request');
     assert.match(app.$('rankCountWarning').textContent,/shows 3 species.*has 4.*fresh check failed/);
     assert.match(app.$('rankStatus').textContent,/Could not refresh/);
     assert.equal(app.document.querySelector('.ranknearby tr[aria-current] td:nth-child(3)').textContent,'3');
@@ -35954,8 +36233,8 @@ test('F1103 Common birds distinguishes absent counts from explicit uncounted evi
   } finally {app.window.close();}
 });
 
-test('F1498 retained Find more places recovers after navigation, cancellation and failure without reviving old work', async () => {
-  for(const mode of ['navigation','cancel','failure']){
+test('F1498 F1600 retained Find more places recovers after navigation, personal refresh, cancellation and failure without reviving old work', async () => {
+  for(const mode of ['navigation','target-refresh','seen-refresh','automatic-personal','cancel','failure']){
     const taxa=Array.from({length:9},(_,i)=>({code:'recoverybird'+i,name:'Recovery Bird '+i}));
     const stamp=recentObsStamp(1,9);
     const hotspots=[{locId:'LRECOVERY',locName:'Recovery Park',lat:47.76,
@@ -35963,7 +36242,8 @@ test('F1498 retained Find more places recovers after navigation, cancellation an
     const records=taxa.map(t=>({speciesCode:t.code,comName:t.name,obsDt:stamp,
       locId:'LRECOVERY',locName:'Recovery Park',lat:47.76,lng:-122.16,subId:'S'+t.code}));
     let release,hold=false,calls=0,pending;
-    const app=await boot({fetch(url){
+    const app=await boot({storage:{ebird_display_name:'Sample Observer'},fetch(url){
+      if(/ebird\.org\/lifelist\//.test(url))return ownedPersonalListFixture({codes:[taxa[0].code]});
       if(/\/ref\/hotspot\/geo\?/.test(url))return hotspots;
       if(/\/data\/obs\/geo\/recent\?/.test(url))return records;
       if(/\/data\/nearest\/geo\/recent\//.test(url)){
@@ -35980,12 +36260,23 @@ test('F1498 retained Find more places recovers after navigation, cancellation an
       assert.equal(await A.loadEasyMisses(true),true);
       assert.equal(calls,7,'initial enrichment stays bounded');
       assert.equal(app.$('easyPlaces').disabled,false);
-      const targets=[...app.$('easyResults').querySelectorAll('[data-ev-sub]')].map(r=>r.dataset.evSub);
+      let targets=[...app.$('easyResults').querySelectorAll('[data-ev-sub]')].map(r=>r.dataset.evSub);
       hold=true;pending=A.easyFindMorePlaces(true).catch(()=>false);
       await waitFor(()=>release,'held actual '+mode+' continuation');
       assert.equal(app.$('easyPlaces').disabled,true);
       const before=calls;
       if(mode==='navigation'){
+        A.showMenu();A.showSection('sec-easyBtn',{load:false});
+      }else if(mode==='automatic-personal'){
+        await A.ensurePersonalList(A.activeScope(),true);
+        targets=targets.filter(sub=>sub!=='S'+taxa[0].code);
+        await waitFor(()=>!app.$('easyPlaces').disabled,'automatic personal refresh reconciles visible continuation');
+      }else if(mode==='target-refresh'||mode==='seen-refresh'){
+        if(mode==='seen-refresh'){
+          await seedCurrentSeen(app,[taxa[0].code]);
+          targets=targets.filter(sub=>sub!=='S'+taxa[0].code);
+        }
+        A.clearChaseCache(true);
         A.showMenu();A.showSection('sec-easyBtn',{load:false});
       }else if(mode==='cancel')A.fgCancelAll('Fixture cancellation');
       if(mode!=='failure'){
@@ -89780,6 +90071,129 @@ test('F1382 aggregate weather uses approved Home and rejects a late previous-are
     assert.equal(app.$('wxStatus').textContent,before);
     assert.equal(app.state.fetches.some(url=>/SYNTHETIC/.test(url)),false,'late point lookup must not launch another area\'s forecast');
   }finally{if(release)release({});app.window.close();}
+});
+
+test('F1607 Major Regions Target Birds uses local positive membership and exact selected-area lists cold and warm', async()=>{
+  for (const slug of ['aba','lower48']) for (const canadian of [false,true]) {
+    const lat = canadian?49.25:47.75, lng = canadian?-123.1:-122.16;
+    const place = {locId:'LF1607',locName:'Synthetic public marsh',lat,lng,
+      countryCode:canadian?'CA':'US',subnational1Code:canadian?'CA-BC':'US-WA'};
+    const places = [place,{...place,locId:'LF1607unknown',countryCode:'',subnational1Code:''},
+      {...place,locId:'LF1607conflict',countryCode:'MX'}];
+    const rows = places.map((p,i)=>({...p,speciesCode:'verfly',comName:'Vermilion Flycatcher',
+      subId:'SF1607'+i,obsDt:recentObsStamp(),locationPrivate:false}));
+    const app = await boot({report:slug,sample:false,home:false,
+      storage:{'ebird_home_lat:shared-v1':String(lat),'ebird_home_lng:shared-v1':String(lng),
+        ebird_personal_period_v1:canadian?'all':'current'},
+      fetch:url=>/ref\/hotspot\/geo/.test(url)?places:
+        /data\/obs\/geo\/recent|data\/nearest\/geo\/recent/.test(url)?rows:[]});
+    const A = app.window.__app;
+    try {
+      await seedSeen(app,[],[],[{code:'verfly',name:'Vermilion Flycatcher'}]);
+      const owner = JSON.stringify(A.personalListOwner()), home = JSON.stringify(A.getHome());
+      const seen = JSON.stringify(A.getReportSeen());
+      app.open(/Target Birds/);
+      assert.equal(app.$('sec-easyBtn').querySelector('[data-aggregate-capability]'),null);
+      await waitFor(()=>!app.$('easyBtn').disabled && /not area-wide or seasonal/.test(app.$('easyStatus').textContent),
+        'actual aggregate target discovery settles');
+      const saved = await A.zcGet(A.easyOpportunityKey());
+      assert.deepEqual([...saved.rows].map(r=>r.locId),canadian&&slug==='lower48'?[]:['LF1607']);
+      assert.doesNotMatch(app.$('easyResults').textContent,/unknown|conflict/i);
+      const count = app.state.fetches.length;
+      assert.equal(await A.loadEasyMisses(),true);
+      assert.equal(app.state.fetches.length,count,'warm owned sample is reused');
+      assert.equal(JSON.stringify(A.personalListOwner()),owner);
+      assert.equal(JSON.stringify(A.getHome()),home);
+      assert.equal(JSON.stringify(A.getReportSeen()),seen);
+      assert.equal(A.getReportSlug(),slug);
+      assert.equal(app.state.fetches.some(url=>/data\/obs\/(?:US|aba|lower48)\/|ref\/hotspot\/(?:US|aba|lower48)\?/.test(url)),false);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {A.cancelStalledWork();app.window.close();}
+  }
+});
+
+test('F1607 Major Regions Target Birds requires an approved base and reports failed discovery without manufactured targets', async()=>{
+  for (const hasBase of [false,true]) {
+    const app = await boot({report:'aba',sample:false,home:hasBase,fetch:()=>[]});
+    try {
+      const A = app.window.__app;
+      await seedSeen(app,[],[],[{code:'verfly',name:'Vermilion Flycatcher'}]);
+      if (hasBase) app.window.fetch = async()=>({ok:false,status:403,json:async()=>[]});
+      assert.equal(await A.loadEasyMisses(true),false);
+      assert.match(app.$('easyStatus').textContent,hasBase?/unavailable.*Retry/i:/Choose Home, Here, or Find/);
+      assert.equal(app.$('easyResults').querySelector('[data-code]'),null);
+      assert.equal(A.getReportSlug(),'aba');
+    } finally {app.window.close();}
+  }
+});
+
+test('F1607 changing an aggregate travel base retires held discovery without changing the selected list', async()=>{
+  let release, held = false;
+  const place = {locId:'LF1607OLD',locName:'Old public marsh',lat:49.25,lng:-123.1,
+    countryCode:'CA',subnational1Code:'CA-BC'};
+  const app = await boot({report:'aba',sample:false,home:false,
+    storage:{'ebird_home_lat:shared-v1':'49.25','ebird_home_lng:shared-v1':'-123.1'},
+    fetch:url=>{
+      if (/ref\/hotspot\/geo/.test(url)) {
+        held = true;
+        return new Promise(resolve=>{release=()=>resolve([place]);});
+      }
+      return [];
+    }});
+  try {
+    const A = app.window.__app;
+    await seedSeen(app,[],[],[{code:'verfly',name:'Vermilion Flycatcher'}]);
+    const owner = JSON.stringify(A.personalListOwner()), key = A.easyOpportunityKey();
+    const pending = A.loadEasyMisses(true);
+    await waitFor(()=>held,'old anchor directory held');
+    app.window.localStorage.setItem('ebird_home_lat:shared-v1','50.25');
+    release();
+    assert.equal(await pending,false);
+    assert.equal(await A.zcGet(key),null,'retired source is not persisted as completed discovery');
+    assert.equal(JSON.stringify(A.personalListOwner()),owner);
+    assert.equal(A.getReportSlug(),'aba');
+  } finally {app.window.close();}
+});
+
+test('F1608 Major Regions Ticks reads exact selected-area notes and checked taxonomy without a national feed', async()=>{
+  for (const slug of ['aba','lower48']) {
+    let release, hold = false;
+    const app = await boot({report:slug,sample:false,indexedDB:new IDBFactory(),fetch:url=>{
+      if (!/top100/.test(url)) return [];
+      const q = new URL(url).searchParams;
+      const date = new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+      const result = dualRankFixture(q.get('rankedBy'),[{name:'Synthetic tick observer',
+        profileId:'F1608observer',rank:1,species:10,checklists:20,recent:'Vermilion Flycatcher ('+date+')'}],
+      slug,q.get('year'));
+      return hold ? new Promise(resolve=>{release=()=>resolve(result);}) : result;
+    }});
+    try {
+      const A = app.window.__app;
+      await seedSeen(app,[],[],[{code:'verfly',name:'Vermilion Flycatcher'}]);
+      const owner = JSON.stringify(A.personalListOwner()), home = JSON.stringify(A.getHome());
+      app.open(/Leaderboard Ticks/);
+      assert.equal(app.$('sec-lastNewBtn').querySelector('[data-aggregate-capability]'),null);
+      await waitFor(()=>/Vermilion Flycatcher/.test(app.$('lastNewResults').textContent),'actual aggregate tick');
+      assert.ok(app.$('lastNewResults').querySelector('[data-code="verfly"]'),'checked taxonomy resolves the bird');
+      const boards = app.state.fetches.filter(url=>/top100/.test(url));
+      assert.equal(boards.length,1);
+      assert.equal(new URL(boards[0]).searchParams.get('locInfo.regionCode'),slug);
+      assert.equal(new URL(boards[0]).searchParams.get('rankedBy'),'spp');
+      assert.equal(app.state.fetches.some(url=>/data\/obs\//.test(url)),false);
+      assert.equal(JSON.stringify(A.personalListOwner()),owner);
+      assert.equal(JSON.stringify(A.getHome()),home);
+      hold = true;
+      app.window.localStorage.removeItem(A.RANK_CACHE_KEY);
+      await A.loadRankCache(true);
+      const pending = A.loadLastNew();
+      await waitFor(()=>typeof release === 'function','held old tick response');
+      A.bcSetProfile('2');
+      const retired = app.$('lastNewResults').innerHTML;
+      release(); await pending;
+      assert.equal(A.getReportSlug(),'','a new empty profile does not inherit the previous area');
+      assert.equal(app.$('lastNewResults').innerHTML,retired,'retired response cannot repaint the new owner');
+    } finally {app.window.close();}
+  }
 });
 
 test('F1597 Major Regions Nearby uses the approved local base without changing listing ownership', async()=>{

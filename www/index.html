@@ -2714,12 +2714,6 @@
     button.thumb[data-cascade-jump] { border: 0; }
     [data-cascade-jump]:focus-visible, [data-cascade-destination]:focus-visible {
       outline: 3px solid var(--safe-blue); outline-offset: 2px; }
-    .recent-birdgen-list [data-recent-kind="cascade"] .surgekindwrap {
-      width: max(44px, calc(42px * var(--s))); min-width: 0; flex-basis: auto; }
-    .recent-birdgen-list [data-recent-kind="cascade"] .surgekindtile {
-      width: 100%; height: max(44px, calc(42px * var(--s))); }
-    html[data-display="high-visibility"] .recent-birdgen-list > li[data-recent-kind="cascade"] > .name > .surgekindwrap {
-      grid-column: 1; grid-row: 2; justify-self: center; }
     .surge-essential { display: block; font-weight: 600; }
     .surge-twitch-reports { display: block; }
     .surgeage { width: calc(72px * var(--s)); color: var(--ink); text-align: center;
@@ -4249,6 +4243,7 @@
     .setuppanel h4 { margin: 0 0 10px; font-size: calc(18px * var(--s)); }
     .setupactivityheading { display: flex; align-items: center; gap: 10px; }
     .setupactivityheading .prefetch-icon { flex: 0 0 auto; }
+    button[data-key-validation-cancel] { min-width: 44px; min-height: 44px; }
     #setupSheet p[data-setup-pending="true"] { display: block; }
     #setupSheet [data-setup-pending="true"]::before {
       content: '⌛'; display: inline-block; margin-right: 8px; }
@@ -6072,7 +6067,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.22.1';
+      var APP_VERSION = '2.23.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -8465,6 +8460,10 @@
               _autoLoaded[repaint.id] = true;
               return;
             }
+            if (repaint._at === 'easyBtn' && reconcileEasyOpportunities()) {
+              _autoLoaded[repaint.id] = true;
+              return;
+            }
             autoLoad(repaint);
           });
         }
@@ -9041,6 +9040,7 @@
             updateMyYear();
           }
           dbg('info', 'F840 personal refresh: saved=true, readbackMatches=true, renderRequested=true');
+          if (resolved.complete && current()) refreshPersonalChecklistCount(scope);
           return candidate;
         }).catch(function (error) {
           if (current()) {
@@ -34780,8 +34780,8 @@
             return;
           }
           message('Key captured. Checking it with eBird before saving...');
-          return testApiKey(data.key).then(function (result) {
-            if (!current()) return;
+          return validateApiKey(data.key, status, current).then(function (result) {
+            if (!current() || result.superseded) return;
             if (!result.ok) {
               job.pending = false;
               message(result.why + ' No key was saved. You can retry or paste manually.');
@@ -34824,10 +34824,10 @@
       // Prove a key works before trusting it. ref/region/info is the cheapest
       // authenticated call eBird has and it is not region-list dependent, so a
       // failure here really is the key rather than the report's scope.
-      function testApiKey(k) {
+      function testApiKey(k, signal) {
         k = (k || '').trim();
         if (!k) return Promise.resolve({ ok: false, why: 'No key entered yet.' });
-        return fetch('https://api.ebird.org/v2/ref/region/info/US-WA', { headers: { 'X-eBirdApiToken': k } })
+        return fetch('https://api.ebird.org/v2/ref/region/info/US-WA', { headers: { 'X-eBirdApiToken': k }, signal: signal })
           .then(function (r) {
             if (r.status === 401 || r.status === 403) return { ok: false, why: 'eBird rejected this key (HTTP ' + r.status + '). Check you copied all of it.' };
             if (!r.ok) return { ok: false, why: 'eBird returned HTTP ' + r.status + '. That is usually eBird, not your key — try again shortly.' };
@@ -34835,10 +34835,64 @@
           })
           .catch(function (e) { return { ok: false, why: 'Could not reach eBird: ' + (e && e.message ? e.message : e) }; });
       }
+      var _keyValidation = null;
+      function validateApiKey(key, status, current) {
+        if (_keyValidation) _keyValidation.cancel(true);
+        var controller = new AbortController(), started = Date.now(), timer, cancel;
+        var job = { cancel: function (superseded) { cancel(superseded); }, superseded: false };
+        _keyValidation = job;
+        status.innerHTML = setupActivityHtml('Checking the API key with eBird',
+          'Validation is separate from capture. No key is saved until eBird accepts it.')
+          + '<button type="button" class="secondary" data-key-validation-cancel>Cancel check</button>';
+        var elapsed = status.querySelector('#setupActivityElapsed');
+        var cancellation = new Promise(function (resolve) {
+          cancel = function (superseded) {
+            job.superseded = superseded === true;
+            controller.abort();
+            resolve({ ok: false, why: 'Key check cancelled. Your saved key is unchanged. Retry or paste manually.' });
+          };
+        });
+        status.querySelector('[data-key-validation-cancel]').addEventListener('click', cancel);
+        timer = setInterval(function () {
+          if (!current() || !status.isConnected) { cancel(); return; }
+          elapsed.textContent = Math.max(0, Math.floor((Date.now() - started) / 1000)) + 's';
+        }, 1000);
+        return Promise.race([testApiKey(key, controller.signal), cancellation]).then(function (result) {
+          return job.superseded ? { ok: false, superseded: true }
+            : controller.signal.aborted ? { ok: false, why: 'Key check cancelled. Your saved key is unchanged. Retry or paste manually.' } : result;
+        }).finally(function () {
+          clearInterval(timer);
+          if (_keyValidation === job) {
+            _keyValidation = null;
+            var button = status.querySelector('[data-key-validation-cancel]');
+            if (button) button.remove();
+          }
+        });
+      }
       function setKeyStatus(msg, cls) {
         var el = $('keyStatus'); if (!el) return;
         el.textContent = msg || '';
         el.className = 'hint keystate' + (cls ? ' ' + cls : '');
+      }
+      function validateSettingsKey(key) {
+        var profile = bcProfile(), revision = identityRevision(), generation = _identityGeneration;
+        var saved = getKey(), input = $('apiKey'), draft = input.value, navigation = _navGeneration;
+        function current() {
+          return profile === bcProfile() && revision === identityRevision()
+            && generation === _identityGeneration && saved === getKey()
+            && navigation === _navGeneration && input.isConnected && input.value === draft
+            && !$('settingsPanel').hidden;
+        }
+        return validateApiKey(key, $('keyStatus'), current).then(function (result) {
+          if (!current() || result.superseded) return;
+          if (result.ok) acceptWorkingKey(key);
+          else setKeyStatus(result.why, 'bad');
+        }).catch(function (error) {
+          dbg('warn', 'API key validation or save did not finish in Settings.');
+          if (profile === bcProfile() && input.isConnected && !$('settingsPanel').hidden) {
+            setKeyStatus('API key could not be saved. ' + (error.message || error), 'bad');
+          }
+        });
       }
       var _keySetupFromBanner = false;
       function discardBundledSeedForAccount() {
@@ -37543,7 +37597,8 @@
           verify.disabled = true;
           input.disabled = true;
           setupPendingStatus(status, true, 'Checking the API key with eBird...');
-          testApiKey(key).then(function (result) {
+          validateApiKey(key, status, current).then(function (result) {
+            if (result.superseded) return;
             if (!current()) {
               if (profile === bcProfile() && input.isConnected && !$('setupSheet').hidden) {
                 status.textContent = 'Setup changed while checking this key. Please verify it again.';
@@ -37869,10 +37924,7 @@
               var wrong = keyLooksWrong(txt);
               if (wrong) { setKeyStatus('Pasted, but it ' + wrong + '. Check it, then tap Test.', 'bad'); return; }
               setKeyStatus('Pasted. Checking it with eBird…', '');
-              testApiKey(txt).then(function (r) {
-                if (r.ok) acceptWorkingKey(txt);
-                else setKeyStatus(r.why, 'bad');
-              });
+              return validateSettingsKey(txt);
             }).catch(function () {
               setKeyStatus('This device would not hand over the clipboard. Long-press the field above and choose Paste.', 'bad');
             });
@@ -37885,10 +37937,7 @@
             var wrong = keyLooksWrong(k);
             if (wrong === 'empty') { setKeyStatus('Enter a key first, or tap Get a key.', 'bad'); return; }
             setKeyStatus('Checking with eBird…', '');
-            testApiKey(k).then(function (r) {
-              if (r.ok) acceptWorkingKey(k);
-              else setKeyStatus(r.why, 'bad');
-            });
+            validateSettingsKey(k);
           });
         }
       }
@@ -38993,7 +39042,7 @@
             retained: Array.isArray(hit.rows) ? hit.rows.length : null });
           return rankConsumerResult(Promise.resolve(hit), rr);
         }
-        if (!force && _rankFetchInflight[ck]) {
+        if ((!force || rr.joinInflight) && _rankFetchInflight[ck]) {
           rankDiagnostic('http-join', { requested: rr.max || 500, rowLimit: rr.rowLimit || TOP_BOARD_N });
           return rankConsumerResult(_rankFetchInflight[ck], rr);
         }
@@ -40106,8 +40155,9 @@
             return label + (pair.stale[metric] ? ' stale, read ' + pair.stale[metric] : ' unavailable')
               + ' (' + pair.failures[metric] + ')';
           }).join('; ') : (metrics.length === 1
-            ? 'Species board verified for the selected region and period; '
-              + pair.boards.spp.rows.length + ' participant rows returned.'
+            ? (metrics[0] === 'cl' ? 'Checklists' : 'Species')
+              + ' board verified for the selected region and period; '
+              + pair.boards[metrics[0]].rows.length + ' participant rows returned.'
             : 'Species and Complete checklists boards verified for the same region and period.');
           return pair;
         });
@@ -46105,7 +46155,7 @@
         var previous = _easyOpportunities;
         if (!previous || easyOpportunityCurrent(previous)
             || !scopeCurrent(previous.scope) || previous.key !== easyOpportunityKey()
-            || previous.credential !== getKey() || previous.targets !== _chaseTargetGeneration) return false;
+            || previous.credential !== getKey()) return false;
         if (!previous.discoveryFinished) {
           _autoLoaded['sec-easyBtn'] = false;
           $('easyBtn').disabled = false;
@@ -46113,6 +46163,7 @@
         }
         var state = Object.assign({}, previous, {
           work:navWork('Retained Common birds opportunities'), busy:false,
+          targets:_chaseTargetGeneration,
           rows:previous.rows.slice(), checked:Object.assign({}, previous.checked)
         });
         _easyOpportunities = state;
@@ -46145,6 +46196,8 @@
           + '; representative reports, not a complete survey'
           + (boundedPublicRegion(state.scope.effectiveRegion)
             ? '; selected-region place evidence required; unknown membership withheld' : '')
+          + (getReport().isRarityTracker
+            ? '; local public-hotspot sample near ' + anchorLabel() + ', not area-wide or seasonal coverage' : '')
           + (state.capped ? '; source response limit reached' : '')
           + (state.failures ? '; partial: ' + state.failures + ' requests unavailable; Retry refresh' : '')
           + (state.busy ? '; checking more places' : '')
@@ -46155,6 +46208,10 @@
           ? 'Some reports unavailable; Retry refresh.'
           : state.busy ? 'Checking more places…'
           : saved ? 'Saved reports' + (Date.now() - state.at >= EB_CACHE_MS ? ' (stale).' : '.') : '';
+        if (getReport().isRarityTracker) $('easyStatus').textContent +=
+          ' Local public-hotspot sample near ' + anchorLabel()
+          + ' within ' + state.plan.coveredMi.toFixed(1) + ' mi; '
+          + state.scope.label + ' membership required; not area-wide or seasonal coverage.';
         _birdReportDisplayRefresh.easy = function () {
           if (easyOpportunityCurrent(state)) paintEasyOpportunities(state, saved);
         };
@@ -57783,6 +57840,8 @@
         var supported = {
           destBtn: 'Nearby your Home, Here or Find anchor; not area-wide',
           quickBtn: 'Local patches near Home, Here or Find; not area-wide',
+          easyBtn: 'Local public-hotspot targets near your base; not area-wide or seasonal',
+          lastNewBtn: 'Published selected-area newest-tick notes; not all sightings',
           surgeBtn: 'Nearby public-hotspot alerts; not area-wide; some alert sources unavailable',
           favResults: 'Your saved places; reports belong to each hotspot',
           refreshBtn: 'Selected-area rarity reports, not a complete sightings feed',
@@ -57795,12 +57854,10 @@
           coldBtn: 'Matching county history and baselines',
           hotBtn: 'Matching county checklists and historical coverage',
           tripBtn: 'Matching local trip-planning data',
-          easyBtn: 'Matching county target and seasonal evidence',
           allUnseenBtn: 'Matching county observation coverage',
           ppteBtn: 'Matching county checklist evidence',
           massBtn: 'Matching local flock acquisition coverage',
           foyBtn: 'Matching regional annual-first history',
-          lastNewBtn: 'An aggregate-area newest-tick species index',
           patchBtn: 'Matching county leaderboard hotspots',
           cklBtn: 'Matching county complete-checklist coverage',
           bcBody: 'Matching regional migration baselines',
@@ -60230,6 +60287,34 @@
       // calls.
       var _rankLazyInflight = {};
       var RANK_RETRY_NS = 'bc_rank_retry_v1:', RANK_RETRY_MS = 15 * 60000, _rankRetryTimer = null;
+      var _personalChecklistInflight = {};
+      function refreshPersonalChecklistCount(scope) {
+        if (!scopeCurrent(scope) || document.hidden || navigator.onLine === false || !getDisplayName()) return;
+        var rr = ownedRankRequest(Object.assign({}, rankPrimaryRegion(), { max: 500, joinInflight: true }));
+        var period = personalBoardPeriod(), name = getDisplayName();
+        var owner = [scope.cacheIdentity, identityRevision(), period, name, 'personal-checklists'].join('|');
+        if (_personalChecklistInflight[owner]) return _personalChecklistInflight[owner];
+        var attempt;
+        try {
+          attempt = Number(localStorage.getItem(RANK_RETRY_NS + owner) || 0);
+          if (attempt && Date.now() >= attempt && Date.now() - attempt < RANK_RETRY_MS) return;
+          localStorage.setItem(RANK_RETRY_NS + owner, String(Date.now()));
+        } catch (error) {
+          dbg('warn', 'Checklist refresh timing could not be saved; retry after storage is available.');
+          return;
+        }
+        _personalChecklistInflight[owner] = fetchRankPair(rr, period, name, true, null, ['cl'])
+          .then(function (pair) {
+            if (pair.failures.cl) throw new Error(pair.failures.cl);
+            if (!scopeCurrent(scope) || !rankRequestOwnerCurrent(rr) || period !== personalBoardPeriod()) return;
+            headerIdentityRefresh();
+            renderMenuIdentity();
+          }).catch(function (error) {
+            dbg('warn', 'Checklist refresh: ' + (error.message || error)
+              + ' Saved evidence retained; another personal refresh can retry after 15 minutes.');
+          }).finally(function () { delete _personalChecklistInflight[owner]; });
+        return _personalChecklistInflight[owner];
+      }
       function rankBirdHistoryToday(owner) {
         var at = Date.parse(rankBirdHistoryRead(owner).lastReadAt);
         return isFinite(at) && at <= Date.now() && new Date(at).toDateString() === new Date().toDateString();
@@ -60782,7 +60867,6 @@
           title.replaceChildren(place);
         }
         [].forEach.call(row.querySelectorAll('.surgekindwrap,template,.sub,.surgebirdtag'), function (node) {
-          if (kind === 'cascade' && node.classList.contains('surgekindwrap')) return;
           node.remove();
         });
         if (definition.omitLocation) {
@@ -60804,7 +60888,7 @@
         if (split) age.innerHTML = esc(split[1]) + ' <small>ago</small>';
         age.classList.add('recent-birdgen-time');
         var head = row.querySelector(':scope > .name');
-        if (kind !== 'cascade') head.appendChild(age);
+        head.appendChild(age);
         if (definition.linkedActions) {
           head.setAttribute('role', 'group');
           head.removeAttribute('tabindex');
@@ -60833,7 +60917,7 @@
           event.preventDefault();
           event.stopPropagation();
           var original = source.querySelector(':scope > .name');
-          if (original.getAttribute('role') === 'link') original.click();
+          if (kind !== 'cascade' && original.getAttribute('role') === 'link') original.click();
           else showSection($('surgeBtn').closest('section').id);
         }
         head.addEventListener('click', open);

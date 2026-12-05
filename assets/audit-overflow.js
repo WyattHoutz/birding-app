@@ -4579,6 +4579,58 @@ const AUDIT = `<script>
       openSeen();
       record('setup','saved',false);
       main();
+      localStorage.setItem('bc_setup_step_v1','key');
+      A.openSetupSheet();
+      var keyInput=document.getElementById('setupApiKey'), heldKey, validationSignal;
+      keyInput.value='SYNTHETIC-LAYOUT-F1603';
+      keyInput.dispatchEvent(new Event('input',{bubbles:true}));
+      window.fetch=function(url,options){
+        if (/ref\\/region\\/info\\/US-WA/.test(String(url))) {
+          validationSignal=options.signal;
+          return new Promise(function(resolve){heldKey=resolve;});
+        }
+        return originalFetch.apply(this,arguments);
+      };
+      document.getElementById('setupVerifyKey').click();
+      for(var keyTurn=0;keyTurn<20&&!heldKey;keyTurn++)await new Promise(requestAnimationFrame);
+      var cancelKey=document.querySelector('[data-key-validation-cancel]');
+      require(heldKey&&cancelKey,'F1603 pending validation must expose Cancel check');
+      require(/Elapsed this visit/.test(document.getElementById('setupActionStatus').textContent),
+        'F1603 pending validation must show elapsed feedback');
+      cancelKey.scrollIntoView({block:'center'});
+      await new Promise(requestAnimationFrame);
+      var cancelRect=cancelKey.getBoundingClientRect();
+      require(cancelRect.height>=44&&cancelRect.width>=44,'F1603 Cancel check touch target');
+      out.push({...scan('(F1603 held key validation)'),
+        setupAcquisition:{surface:'setup',state:'key-validation',csv:false}});
+      cancelKey.click();
+      for(var cancelTurn=0;cancelTurn<20&&document.getElementById('setupVerifyKey').disabled;cancelTurn++)
+        await new Promise(requestAnimationFrame);
+      require(validationSignal.aborted&&!document.getElementById('setupVerifyKey').disabled,
+        'F1603 cancellation restores verification');
+      heldKey({ok:true,status:200});
+      main();
+      A.showSection('settingsPanel');
+      A.showSettingsCategory('advanced');
+      document.getElementById('settingsAccountAdvanced').open=true;
+      document.getElementById('apiKey').value='SYNTHETIC-SETTINGS-LAYOUT-F1603';
+      heldKey=null;
+      document.getElementById('keyTestBtn').click();
+      for(var settingsTurn=0;settingsTurn<20&&!heldKey;settingsTurn++)await new Promise(requestAnimationFrame);
+      var settingsCancel=document.querySelector('#keyStatus [data-key-validation-cancel]');
+      require(heldKey&&settingsCancel,'F1603 Settings validation must expose Cancel check');
+      settingsCancel.scrollIntoView({block:'center'});
+      await new Promise(requestAnimationFrame);
+      require(settingsCancel.getBoundingClientRect().height>=44,'F1603 Settings Cancel check touch target: '
+        +JSON.stringify({height:settingsCancel.getBoundingClientRect().height,
+          width:settingsCancel.getBoundingClientRect().width,display:getComputedStyle(settingsCancel).display}));
+      out.push({...scan('(F1603 held Settings validation)'),
+        setupAcquisition:{surface:'settings',state:'key-validation',csv:false}});
+      settingsCancel.click();
+      await new Promise(requestAnimationFrame);
+      require(validationSignal.aborted,'F1603 Settings cancellation aborts validation');
+      heldKey({ok:true,status:200});
+      A.showMenu();
     } finally {
       if(release)release({ok:false,status:503});
       window.fetch = originalFetch;
@@ -6000,7 +6052,7 @@ server.listen(0, '127.0.0.1', () => {
     let bad = 0;
     if (process.env.AUDIT_FOCUS === 'setup-acquisition') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===6 && report.every(r=>r.setupAcquisition
+      process.exit(report.length===8 && report.every(r=>r.setupAcquisition
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }
@@ -6088,7 +6140,7 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'patch-boundaries') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===8 && report.every(r=>r.patchBoundaryGeometry
+      process.exit(report.length===10 && report.every(r=>r.patchBoundaryGeometry
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }
