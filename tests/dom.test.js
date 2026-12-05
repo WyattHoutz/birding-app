@@ -57864,6 +57864,15 @@ test('F1627 Recent checklists Here Home and Find control distances filters and m
         'Recent checklists does not acquire an unrelated inline scouting feed');
       assert.ok(!app.state.fetches.some(url=>/data\/obs\/geo|ref\/hotspot\/geo/.test(url)),
         'the selector must not imply a new geo-checklist source');
+      A.showSection('iconicPanel',{load:false});
+      app.click(app.$('iconicPanel').querySelector('[data-anchor="home"]'));
+      A.showSection('sec-recentBtn');
+      await waitFor(()=>!app.$('recentBtn').disabled,'reopened Recent checklists settled');
+      assert.deepEqual(ids(),['SF1627HOME'],
+        'returning to Recent checklists reconciles an anchor chosen in another section');
+      mapOrigin(temporary ? 47.8 : 47.75);
+      assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
+      A.cancelStalledWork();
     } finally { app.window.close(); }
   }
 });

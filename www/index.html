@@ -29600,6 +29600,7 @@
       var _recentChecklistGeneration = 0;
       var _birdiestGeneration = 0;
       var _recentChecklistOwner = null;
+      var _recentChecklistLocation = null;
       var _recentChecklistDetails = false;
       var _recentChecklistSpeciesFilter = 'all';
       var _recentChecklistDistanceFilter = 'all';
@@ -29918,6 +29919,7 @@
       function renderRecentChecklistBatch(lists, settled, total) {
         if (_recentChecklistOwner && !scopeCurrent(_recentChecklistOwner)) _recentChecklistUnseenBySub = {};
         _recentChecklistOwner = activeScope();
+        _recentChecklistLocation = recentChecklistLocationIdentity();
         renderRecentChecklistFilters();
         if ($('recentSort') && !$('recentSort').children.length) {
           renderRecentChecklistSort();
@@ -29961,6 +29963,7 @@
         var generation = ++_recentChecklistGeneration, scope = activeScope();
         var location = recentChecklistLocationIdentity();
         scopeTransitionOwner('recentBtn', scope);
+        _recentChecklistLocation = location;
         function current() {
           return generation === _recentChecklistGeneration && scopeCurrent(scope)
             && location === recentChecklistLocationIdentity();
@@ -61673,6 +61676,10 @@
         if (id === 'sec-spLookupBtn') resumeStakeoutChecklistFacts($('spLookupRecent'));
         if (id === 'sec-stakeHsBtn') resumeStakeoutChecklistFacts($('stakeHsResults'));
         if (id === 'sec-easyBtn') reconcileEasyOpportunities();
+        if (id === 'sec-recentBtn'
+            && _recentChecklistLocation !== recentChecklistLocationIdentity()) {
+          _autoLoaded[id] = false;
+        }
         if (id === 'sec-spLookupBtn' && _spLookupGroup) {
           hydrateStakeoutPlaceHistories($('spLookupRecent'), _spLookupGroup, true);
         }
