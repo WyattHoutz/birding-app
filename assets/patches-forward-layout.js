@@ -32,10 +32,13 @@ module.exports = async function patchesForwardLayout(scan) {
       +JSON.stringify(measured.busyScores));
   check(measured.hotspotReadability.every(row=>!row.titleClipped && !row.wordBroken),
     'patch names must remain readable without midword breaks: '+JSON.stringify(measured.hotspotReadability));
+  const metricMargins=measured.hotspotReadability.map(row=>row.width-row.required);
+  check(metricMargins.every(margin=>margin>=5),
+    'patch names must tolerate wider platform font metrics: '+JSON.stringify(metricMargins));
   check(measured.over<=.5 && measured.docScrollW<=innerWidth+.5
     && !['items','small','clipped','midword','crushed'].some(key=>(measured[key]||[]).length),
     'Busy rows must fit: '+JSON.stringify(measured));
-  out.push({...measured,forwardPatchGeometry:{busyRows:cards.length}});
+  out.push({...measured,forwardPatchGeometry:{busyRows:cards.length,fontMetricMargins:metricMargins}});
   A.showSection('sec-patchBtn',{load:false});
   const data={v:4,populationKind:'region-top100',region:'US-WA',scope:'Washington',
     generated:new Date().toISOString(),counties:['US-WA-033'],dateStart:'',dateEnd:'',
