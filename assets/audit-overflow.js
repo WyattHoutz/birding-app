@@ -390,9 +390,9 @@ const AUDIT = `<script>
       if (el.closest && el.closest('.leaflet-container')) continue;
       var r = el.getBoundingClientRect();
       if (!r.width && !r.height) continue;
-      // Recent deliberately scrolls horizontally; fixtures separately hit-test
-      // every choice. Only its painted intersection can overflow the viewport.
-      var recentStrip = el.closest && el.closest('#regionChooserRecent');
+      // These explicit surfaces scroll horizontally; their focused fixtures
+      // verify every choice/column is reachable, not merely clipped.
+      var recentStrip = el.closest && el.closest('#regionChooserRecent, .prosharedwrap');
       var recentBox = recentStrip && recentStrip.getBoundingClientRect();
       var recentClip = recentBox && ['auto', 'scroll'].indexOf(getComputedStyle(recentStrip).overflowX) >= 0
         && recentBox.left >= -0.5 && recentBox.right <= vw + 0.5;
@@ -1392,6 +1392,12 @@ const AUDIT = `<script>
     if (${process.env.AUDIT_FOCUS === 'cold-patches'}) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
+    if (${process.env.AUDIT_FOCUS === 'patches-forward'}) {
+      try { out.push(...await patchesForwardLayout(scan)); }
+      catch(error) { out.push({label:'Forward patches',fixtureError:String(error.stack || error)}); }
       finish(out);
       return;
     }
@@ -5591,6 +5597,7 @@ const AUDIT = `<script>
   const alertLocationLayout = ${require('./alert-location-layout').toString()};
   const patchBoundaryLayout = ${require('./patch-boundary-layout').toString()};
   const coldPatchLayout = ${require('./cold-patch-layout').toString()};
+  const patchesForwardLayout = ${require('./patches-forward-layout').toString()};
   const todayLoadingLayout = ${require('./today-loading-layout').toString()};
   const retainedWriterLayout = ${require('./retained-writer-layout').toString()};
   const savedLocationLayout = ${require('./saved-location-layout').toString()};
@@ -5608,10 +5615,12 @@ const AUDIT = `<script>
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','patches-forward','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
+      try { out.push(...await patchesForwardLayout(scan)); }
+      catch(error) { out.push({label:'Forward patches',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await savedLocationLayout(scan, '', ${JSON.stringify(BOUNDARY_PROBE)}, auditStage)); }
@@ -6114,10 +6123,17 @@ server.listen(0, '127.0.0.1', () => {
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }
+    if (process.env.AUDIT_FOCUS === 'patches-forward') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===2 && report.every(r=>r.forwardPatchGeometry
+        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
     if (process.env.AUDIT_FOCUS === 'cold-patches') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===1 && report.every(r=>r.coldPatchGeometry
-        && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+      process.exit(report.length===2 && report.some(r=>r.coldPatchGeometry)
+        && report.some(r=>r.coldOriginGeometry) && report.every(r=>
+        !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }
     if (process.env.AUDIT_FOCUS === 'rank-birds') {

@@ -1,0 +1,101 @@
+'use strict';
+
+module.exports = async function patchesForwardLayout(scan) {
+  const A=window.__app, out=[];
+  function check(ok,message) {if(!ok) throw new Error('F1630/F1631 '+message);}
+  A.cancelStalledWork(); A.setActiveReport('wa'); A.setCountyView('');
+  A.showSection('hotPanel',{load:false});
+  const rows=[6.5,12,133.3].map((ratio,i)=>({
+    locId:'LF1631GEOMETRY'+i,name:'Representative wetland and wildlife observation boardwalk '+i,
+    lat:47.75,lng:-122.16,dist:4.2+i,observers:12,baseline:12/ratio,ratio,
+    referenceCounts:[1,1,1,1]
+  }));
+  A.renderHot({hot:[],cold:[],busy:rows,busyState:{pending:true,phase:'references',
+    checked:2,candidates:10,at:Date.now(),current:rows.map(row=>({name:row.name,observers:12}))}});
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const cards=[...document.querySelectorAll('#hotResults .busypatch')];
+  check(cards.length===3,'all representative activity rows must render');
+  for(const card of cards) {
+    const icon=card.querySelector('.busypatchscore > .thumb').getBoundingClientRect();
+    const distance=card.querySelector('.busypatchscore > .hsdist').getBoundingClientRect();
+    const details=card.querySelector('.ntext').getBoundingClientRect();
+    check(distance.top>=icon.bottom-.5,'distance must be below its activity icon');
+    check(Math.abs((distance.left+distance.right)-(icon.left+icon.right))<=2,
+      'icon and distance must share the left column');
+    check(details.left>=Math.max(icon.right,distance.right),'details must stay in the right column');
+  }
+  check(!/Representative wetland/.test(document.getElementById('hotStatus').textContent),
+    'diagnostic enumeration must not appear above the map');
+  const measured=scan('F1630 F1631 compact Busy two-column rows');
+  check(measured.busyScores.every(score=>score.fits && score.font>=score.referenceFont),
+    'full activity multipliers must fit without becoming smaller than their evidence: '
+      +JSON.stringify(measured.busyScores));
+  check(measured.hotspotReadability.every(row=>!row.titleClipped && !row.wordBroken),
+    'patch names must remain readable without midword breaks: '+JSON.stringify(measured.hotspotReadability));
+  check(measured.over<=.5 && measured.docScrollW<=innerWidth+.5
+    && !['items','small','clipped','midword','crushed'].some(key=>(measured[key]||[]).length),
+    'Busy rows must fit: '+JSON.stringify(measured));
+  out.push({...measured,forwardPatchGeometry:{busyRows:cards.length}});
+  A.showSection('sec-patchBtn',{load:false});
+  const data={v:4,populationKind:'region-top100',region:'US-WA',scope:'Washington',
+    generated:new Date().toISOString(),counties:['US-WA-033'],dateStart:'',dateEnd:'',
+    grand:20,board:4,matched:4,unmatched:[],places:{
+      LFAR:['Representative distant wetland and wildlife observation boardwalk',10,48.8,-122.16],
+      LNEAR:['Representative nearby public marsh and observation trail',10,47.76,-122.16]
+    },birders:[
+      {id:'geometry-one',n:'Representative Observer One',r:1,t:2,p:[['LFAR',2,2]]},
+      {id:'geometry-two',n:'Representative Observer Two',r:1,t:2,p:[['LFAR',2,2]]},
+      {id:'geometry-three',n:'Representative Observer Three',r:3,t:2,p:[['LNEAR',2,2]]},
+      {id:'geometry-four',n:'Representative Observer Four',r:4,t:2,p:[['LNEAR',2,2]]}
+    ]};
+  localStorage.removeItem('ebird_pro_patch_range_v1');
+  localStorage.removeItem('ebird_patch_sort_v2');
+  A.renderRegionChoicePatches(data);
+  const rowsNow=()=>[...document.querySelectorAll('[data-pro-shared]')];
+  check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LFAR,LNEAR',
+    'shared initial rank must use best member, not distance');
+  check([...document.querySelectorAll('.proshared th')].map(cell=>cell.textContent).join(',')
+    ==='Rank,Patch,Names,Distance','approved shared columns must render');
+  document.querySelector('[data-pro-sort="distance"]').click();
+  check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LNEAR,LFAR',
+    'Distance must reorder both shared rows');
+  check(rowsNow().map(row=>row.cells[0].textContent).join(',')==='2,1',
+    'Distance must preserve shared rank identities');
+  document.querySelector('[data-pro-range="near"]').click();
+  check(rowsNow().length===1 && document.querySelectorAll('[data-pro-birder]').length===2,
+    'configured radius must filter both sections');
+  check(rowsNow()[0].cells[0].textContent==='1','radius scope must have consecutive shared ranks');
+  document.querySelector('[data-pro-range="all"]').click();
+  const member=document.querySelector('.pro-member');
+  member.click();
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  check(location.hash===member.hash,'shared member link must navigate to its exact profile entry');
+  const target=document.getElementById(member.getAttribute('href').slice(1));
+  check(target && target.getBoundingClientRect().width>0,'shared member target must actually be rendered');
+  const tableViewport=document.querySelector('.prosharedwrap');
+  check(tableViewport.tabIndex===0 && tableViewport.getAttribute('aria-label'),
+    'wide shared table must be a named keyboard-focusable scrolling region');
+  tableViewport.scrollLeft=tableViewport.scrollWidth;
+  const lastCell=rowsNow()[0].cells[3].getBoundingClientRect();
+  const visibleTable=tableViewport.getBoundingClientRect();
+  check(lastCell.left>=visibleTable.left-.5 && lastCell.right<=visibleTable.right+.5,
+    'the complete Distance column must be reachable, not clipped');
+  tableViewport.scrollLeft=0;
+  const firstCell=rowsNow()[0].cells[0].getBoundingClientRect();
+  check(firstCell.left>=visibleTable.left-.5 && firstCell.right<=visibleTable.right+.5,
+    'the complete Rank column must remain reachable after returning to the start');
+  window.scrollTo(0,0);
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const pro=scan('F1633 F1634 F1635 shared and individual Pro Patches');
+  check(pro.over<=.5 && pro.docScrollW<=innerWidth+.5
+    && !['items','small','clipped','midword','crushed'].some(key=>(pro[key]||[]).length),
+    'Pro controls and tables must fit: '+JSON.stringify(pro));
+  const controls=[...document.querySelectorAll('#patchControls button')];
+  check(controls.length===4 && controls.every(button=>{
+    const box=button.getBoundingClientRect();
+    return box.width>0 && box.left>=0 && box.right<=innerWidth+.5;
+  }),'all shared controls must remain visible within the viewport');
+  out.push({...pro,forwardPatchGeometry:{proRows:4,sharedRows:2,memberNavigation:true}});
+  A.cancelStalledWork();
+  return out;
+};

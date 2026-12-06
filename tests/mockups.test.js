@@ -1885,9 +1885,11 @@ test('fixture specs point at real hosts and maps in index.html', () => {
 test('Pro patches and Stakeout bird exercise their production component shapes', () => {
   assert.equal(mockups.STUB_SPEC.patchBtn.kind, 'patches');
   assert.deepEqual(mockups.STUB_SPEC.patchBtn.expects,
-    ['#patchResults .hscard.hscard-md', '#patchResults .patchwho']);
-  assert.match(source, /A\.loadChoicePatches\(\)/,
-    'Pro patches must run its real loader instead of receiving a generic rank table');
+    ['#patchResults .proshared', '#patchResults .propatchlist .patchwho']);
+  assert.match(source, /A\.projectChoicePatchData\(\{rows:patchRoster\}/,
+    'Pro patches must project source evidence rather than a retired bundled population');
+  assert.match(source, /A\.renderRegionChoicePatches\(patchData\)/,
+    'Pro patches must exercise the production shared and individual views');
 
   assert.equal(mockups.STUB_SPEC.spLookupBtn.kind, 'stakeout-merged');
   assert.equal(mockups.STUB_SPEC.spuhBtn, undefined,

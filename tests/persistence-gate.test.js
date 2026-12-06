@@ -28,6 +28,9 @@ test('persistence gate rejects direct and disguised storage writes and reads', (
 });
 
 test('persistence gate permits scalar settings but rejects JSON hidden under a scalar key', () => {
+  assert.deepEqual(analyzeJavaScript('localStorage.getItem(PATCH_RANGE_KEY);'), []);
+  assert.deepEqual(analyzeJavaScript('localStorage.setItem(PATCH_RANGE_KEY, "near");'), []);
+  assert.equal(analyzeJavaScript('localStorage.setItem(PATCH_RANGE_KEY, JSON.stringify({rows:[]}));').length,1);
   assert.deepEqual(analyzeJavaScript('localStorage.setItem(THEME_KEY, "dark");'), []);
   assert.deepEqual(analyzeJavaScript('localStorage.getItem(THEME_KEY);'), []);
   assert.equal(analyzeJavaScript('localStorage.setItem(THEME_KEY, JSON.stringify({rows:[]}));').length, 1);

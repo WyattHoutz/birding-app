@@ -175,24 +175,26 @@
       ]
     },
     "patchBtn": {
-      "introduction": "A patch is a place people go birding. This menu highlights places the area's busiest birders choose unusually often, rather than simply the places with the most checklists.",
+      "introduction": "One recorded patch per birder on the current region's species top-100 leaderboard, plus the selected patches shared by two or more of those birders.",
       "report": "## 💪 Pro patches — Where the top 100 actually bird",
-      "summary": "Where the hundred busiest local birders actually go, ranked by how disproportionately they choose a place rather than by how many checklists it holds.",
+      "summary": "Selected public hotspots for the current-region top 100, based on the bounded recent checklist evidence available, not complete personal histories.",
       "inputs": [
-        "data/wa/choice-patches.json, built from 730 harvested county-days (product/lists/{region}/{y}/{m}/{d})",
+        "The verified current-region species leaderboard for the current year; only ranks 1-100 qualify",
+        "Up to 1,200 recent public checklists per supported acquisition county; no individual checklist-detail calls for selection or tie-breaking",
         "eBird's ref/hotspot index, to tell a hotspot from a personal pin",
-        "ebird.org/top100 for the statewide board rank annotation only"
+        "Recorded observation dates retained from those same checklist rows"
       ],
       "how": [
-        "A place's score is a LIFT: the share of that birder's checklists filed there, over the share of everyone's checklists filed there. 5x means they choose it five times as often as the counties as a whole do.",
-        "Both shares are evidence-weighted — a 95% Wilson lower bound on the birder's share over a Wilson upper bound on the population's — so a place visited once cannot tie a place visited two hundred times.",
-        "Personal pins are excluded and only eBird hotspots are ranked: pins are 92% of places but under half the effort, and a birder is usually their sole visitor, which is what made them dominate a raw ranking.",
-        "The population is the top 100 by LOCAL EFFORT in the report's counties, not the statewide species board. The default Leaderboard filter shows birders ranked on any of those county boards or the statewide board; All reveals the full local-effort population. Each row lists every available standing with its scope, such as Washington #89 · King #12 · Snohomish #24. The left marker uses the statewide rank when present, otherwise the best county rank; N/R explicitly means no listed rank. It is never the row's position in the lift-sorted list."
+        "Select exactly one public hotspot per birder: most recorded checklist visits, then latest recorded observation date. Equal or missing dates use stable hotspot name and identity ordering, not a claim of unique recency.",
+        "All and the configured mileage radius filter that already-selected patch, rather than substituting a nearby runner-up. Both tables use the same filter and active saved Home/Temp distance.",
+        "Shared ranks are consecutive within the displayed distance scope: unique birder count descending, best member's actual leaderboard rank, then stable hotspot name. Distance sorting preserves those shared-rank identities. Individual ranks remain actual eBird ranks and may tie or skip.",
+        "Hotspot and profile identities keep distinct places and birders separate. Shared names link to their individual entries; hotspot names open Stakeout Patches.",
+        "Supplementary preference lift retains the existing Wilson-bound formula and all-source checklist baseline. It does not choose the patch or replace recorded visits."
       ],
       "limits": [
-        "Coverage is part of the answer: this sees only the checklists eBird publishes, so a birder who keeps their lists private looks like they have no patch. Those birders are NAMED rather than ranked low.",
-        "Two counties (King, Snohomish) over 365 days. A birder who birds elsewhere in the state will not appear.",
-        "The join key is a display NAME — eBird's day feed carries no user id — so two birders sharing a name would merge."
+        "Unplaced means no usable public-hotspot evidence in the displayed slice, not no patch or inactivity. The source counties, observation-date window and read date are shown with the results.",
+        "The selected navbar region is the only area authority. A historical two-county bundle or another region's leaderboard never substitutes for unavailable current-region evidence.",
+        "When public checklist rows expose only a display name, match only an unambiguous current-roster name. Same-name profiles remain distinct and ambiguous evidence is left unplaced."
       ]
     },
     "refreshBtn": {

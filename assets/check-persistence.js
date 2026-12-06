@@ -10,7 +10,7 @@ const scalarKeys = new Set([
   'DISPLAY_KEY', 'UI_SCALE_KEY', 'A11Y_KEY', 'THEME_KEY', 'MAP_PROVIDER_KEY', 'PERSONAL_PERIOD_KEY',
   'RARITY_SORT_KEY', 'RARITY_NOTES_KEY', 'TWITCH_VIEW_KEY', 'BIRDIEST_RADIUS_KEY',
   'CACHE_LOG_KEY', 'IDENTITY_REV_KEY', 'SETUP_STEP_KEY', 'SEEN_SETUP_SKIP_KEY',
-  'PATCH_BOARD_KEY', 'PATCH_SORT_KEY', 'PATCH_REGION_KEY', 'ABA_SORT_KEY',
+  'PATCH_BOARD_KEY', 'PATCH_SORT_KEY', 'PATCH_REGION_KEY', 'PATCH_RANGE_KEY', 'ABA_SORT_KEY',
   'MEGA_VIEW_KEY', 'K.api', 'K.field', 'K.report', '"bc_profile"',
   '"ebird_api_key"', '"ebird_display_name"', '"ebird_aba_sid"',
   '"ebird_seed_dismissed"', '"ebird_home_migrated_v1"', '"bc_setup_dismissed_v1"',

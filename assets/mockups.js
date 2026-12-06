@@ -208,7 +208,7 @@ const STUB_SPEC = {
   wxBtn:          { kind: 'weather',       host: 'wxForecast' },
   rankBtn:        { kind: 'ranking',       host: 'rankResults' },
   patchBtn:       { kind: 'patches',       host: 'patchResults',
-    expects: ['#patchResults .hscard.hscard-md', '#patchResults .patchwho'] },
+    expects: ['#patchResults .proshared', '#patchResults .propatchlist .patchwho'] },
   destBtn:        { kind: 'hotspot',       host: 'destResults', map: 'destMap',
     report: 'hi' },
   excBtn:         { kind: 'hotspot',       host: 'excResults', map: 'excMap',
@@ -4774,7 +4774,32 @@ const BOOTSTRAP = `
       }
       markHost(host, label);
     } else if (spec.kind === 'patches') {
-      A.loadChoicePatches();
+      var patchScope=A.activeScope();
+      await A.ensurePatchScope(patchScope);
+      var patchSites=[
+        {locId:'LMOCKPRO1',locName:'Representative wetland observation boardwalk',
+          lat:47.76,lng:-122.16,co:'US-WA-033'},
+        {locId:'LMOCKPRO2',locName:'Representative lakeside wildlife preserve',
+          lat:47.79,lng:-122.18,co:'US-WA-033'}
+      ];
+      var patchRoster=Array.from({length:5},function(_,i){
+        return {name:'Sample birder '+(i+1),profileId:'mock-pro-'+i,rank:i+1};
+      });
+      var patchVisits=[];
+      patchRoster.forEach(function(birder,i){
+        for(var visit=0;visit<3;visit++) patchVisits.push({
+          subId:'SMOCKPRO'+i+'-'+visit,profileId:birder.profileId,
+          userDisplayName:birder.name,locId:patchSites[i<3?0:1].locId,
+          isoObsDate:A.todayStr()+' 09:00'
+        });
+      });
+      var patchData=A.projectChoicePatchData({rows:patchRoster},[{
+        county:{code:'US-WA-033',name:'King'},hotspots:patchSites,rows:patchVisits
+      }],patchScope);
+      A.renderRegionChoicePatches(patchData);
+      if(host.querySelectorAll('[data-pro-shared]').length!==2
+          ||host.querySelectorAll('[data-pro-birder]').length!==5)
+        throw new Error('Pro Patches gallery must show acquired single-patch and shared views');
       fixtureStatus(sec, label);
       markHost(host, label);
     } else if (spec.kind === 'mega-index') {

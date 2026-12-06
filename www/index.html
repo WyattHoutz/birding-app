@@ -2266,11 +2266,6 @@
     #stakeHsResults .stakeHsHeadingActions { display: inline-flex; flex: 0 0 auto;
       align-items: center; gap: 12px; margin-left: auto; }
     #stakeHsResults .stakeHsHeadingActions > .qrbtn { margin: 0; }
-    html[data-display="high-visibility"] #hotResults .busypatch > .name > .ntext {
-      grid-column: 1 / -1; grid-row: 2; }
-    @media (max-width: 360px) {
-      #hotResults .busypatch > .name > .ntext { grid-column: 1 / -1; grid-row: 2; }
-    }
     .spLookupControlBar { display: flex; flex-wrap: wrap; align-items: center;
                           gap: 8px; margin: 10px 0; }
     .spLookupControlBar .sortpick { flex: 0 0 auto; margin: 0; }
@@ -2841,13 +2836,15 @@
     .surgefeed .surgekindtile .busyPatchLogo { width: 1.2em; height: 1.2em; }
     .surgefeed .surgekindtile .busyPatchLogo > .surgehotspotthumb { width: 100%; height: 100%; }
     .busyPatchLogo .surgehotspotpeople { font-size: .28em; }
-    #hotResults .busypatch { gap: 12px; align-items: center; padding: 14px 0; }
+    #hotResults .busypatch { grid-template-columns: auto minmax(0, 1fr);
+      gap: 12px; align-items: start; padding: 14px 0; }
     #hotResults .busypatch > .name > .ntext { font-size: min(calc(19px * var(--s)), 30px); }
-    #hotResults .busypatch > .name > .hsdist {
+    #hotResults .busypatch .busypatchscore > .hsdist {
       align-self: center; font-size: min(calc(19px * var(--s)), 30px); }
-    #hotResults .busypatch > .name > .hsdist small { font-size: calc(13px * var(--s)); }
+    #hotResults .busypatch .busypatchscore > .hsdist small { font-size: calc(13px * var(--s)); }
     #hotResults .busypatch > .meta, #hotResults .busypatch > .hslists { display: none; }
-    .busypatchscore { grid-column: 1; grid-row: 1; align-self: center; }
+    .busypatchscore { grid-column: 1; grid-row: 1; align-self: start;
+      display: flex; flex-direction: column; align-items: center; gap: 5px; }
     .busypatchscore > .surgehotspotthumb {
       width: min(calc(80px * var(--s)), 96px); height: min(calc(80px * var(--s)), 96px);
       border-radius: 8px; margin: 0; }
@@ -2855,8 +2852,14 @@
       grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(5, minmax(0, 1fr));
       gap: 0; padding: 3px; font-size: min(calc(14px * var(--s)), 17px); }
     .busypatchscore .surgehotspotmult {
-      left: 0; right: 0; text-align: center; padding: 2px 4px;
-      font-size: min(calc(24px * var(--s)), 30px); }
+      left: 0; right: 0; text-align: center; padding: 2px 0;
+      font-size: min(calc(22px * var(--s)), 28px); }
+    @media (max-width: 360px) {
+      #hotResults .busypatch > .name > .ntext { font-size: min(calc(19px * var(--s)), 22px); }
+      #hotResults .busypatchreason { font-size: min(calc(13px * var(--s)), 21px); }
+      .busypatchscore > .surgehotspotthumb { width: 80px; height: 80px; }
+      .busypatchscore .surgehotspotmult { font-size: min(calc(22px * var(--s)), 23px); }
+    }
     #hotResults .busypatch .ntext > .hsnum {
       position: static; display: inline-flex; vertical-align: baseline;
       width: auto; height: auto; padding: 0 .25em; margin-right: .25em;
@@ -3720,6 +3723,19 @@
        row already carries a real button shape in the distance chip. Border and
        background are stripped, the type is inherited so it matches the card,
        and the underline does the work of saying it is tappable. */
+    .prosharedwrap { max-width: 100%; overflow-x: auto; }
+    .proshared { width: 100%; border-collapse: collapse; font-size: min(calc(13px * var(--s)), 18px); }
+    .proshared th, .proshared td { padding: 6px 4px; text-align: left; vertical-align: top; }
+    .proshared th { white-space: nowrap; }
+    .proshared td { border-top: 1px solid var(--line); }
+    .proshared .hslink, .proshared .pro-member { font-size: inherit; }
+    .pro-member { color: var(--link); }
+    .propatchlist > li { padding: 10px 0; }
+    .propatchlist .patchwho { font-size: inherit; }
+    .propatchplace { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+    .propatchplace .hslink { min-width: 0; overflow-wrap: anywhere; }
+    .propatchplace > span { margin-left: auto; white-space: nowrap; }
+    .propatchlist .hint { margin: 2px 0 0; }
     .patchwho { color: var(--link); text-decoration: underline;
                 border: 0; background: none; padding: 0; margin: 0;
                 font: inherit; text-align: left;
@@ -5012,10 +5028,11 @@
 
     <section class="panel" id="coldPanel">
       <h2>🥶 Cold patches <span class="dim" id="coldRegionLabel"></span></h2>
+      <div class="row modeswitch" data-modes="anchor" data-current="anchor:home"></div>
       <div class="row">
-        <button id="coldBtn">Scan hotspots near home</button>
+        <button id="coldBtn">Scan nearby hotspots</button>
       </div>
-      <div id="coldStatus" class="status">Overlooked gems — high all-time diversity hotspots that are currently quiet. Needs your Home location.</div>
+      <div id="coldStatus" class="status">Overlooked gems — high all-time diversity hotspots that are currently quiet. Choose Here, Home or Find.</div>
       <div id="coldMap"></div>
       <div id="coldResults"></div>
     </section>
@@ -6068,7 +6085,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.24.1';
+      var APP_VERSION = '2.25.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -41050,82 +41067,81 @@
         value = Number(value);
         return isFinite(value) ? Math.round(value * 100) / 100 : null;
       }
-      function liveChoicePatchData() {
+      function projectChoicePatchData(board, parts, scope) {
+        var roster = [], identities = {}, byName = {}, places = {}, seen = {}, grand = 0;
+        (board.rows || []).forEach(function (row,index) {
+          var rank = Number(row.rank), id = String(row.profileId || '');
+          if (!(rank >= 1 && rank <= 100) || id && identities[id]) return;
+          var birder = {id:id || 'unavailable-'+index,n:row.name,r:rank,t:0,p:[],visits:Object.create(null)};
+          if (id) identities[id] = birder;
+          roster.push(birder);
+          var key = patchNameKey(row.name);
+          (byName[key] || (byName[key] = [])).push(birder);
+        });
+        if (!roster.length) throw new Error('Current-region top-100 identities are unavailable.');
+        parts.forEach(function (part) {
+          patchEvidenceRows(part.hotspots, scope).forEach(function (place) {
+            places[place.locId] = [place.locName,0,place.lat,place.lng,place.co || ''];
+          });
+        });
+        var allPlaces = Object.keys(places).map(function (id) {
+          var place=places[id];
+          return {locId:id,locName:place[0],lat:place[2],lng:place[3],co:place[4]};
+        });
+        var dates = [];
+        parts.forEach(function (part) {
+          patchEvidenceAtPlaces(part.rows, allPlaces, scope).forEach(function (row) {
+            var loc = checklistLocId(row), sub = row.subId || row.subID;
+            if (!sub || seen[sub] || !places[loc] || row.locationPrivate || row.location_private || row.private) return;
+            seen[sub] = true; places[loc][1]++; grand++;
+            var stamp = String(row.isoObsDate || row.obsDt || '');
+            var time = BL.recTime({dateStr:stamp});
+            if (isFinite(time) && time > 0) dates.push(stamp);
+            var candidates = byName[patchNameKey(row.userDisplayName)] || [];
+            var birder = row.profileId ? identities[row.profileId]
+              : candidates.length === 1 && identities[candidates[0].id] ? candidates[0] : null;
+            if (!birder) return;
+            birder.t++;
+            var visit = birder.visits[loc] || (birder.visits[loc] = [loc,0,0]);
+            visit[1]++;
+            if (isFinite(time) && time > visit[2]) visit[2] = time;
+          });
+        });
+        roster.forEach(function (birder) {
+          birder.p = Object.keys(birder.visits).map(function (id) { return birder.visits[id]; });
+          delete birder.visits;
+        });
+        dates.sort();
+        return {v:4,populationKind:'region-top100',region:scope.effectiveRegion,
+          generated:new Date().toISOString(),live:true,scope:scope.label,
+          counties:parts.map(function (part) { return part.county.code; }),
+          sourceLabel:parts.map(function (part) {
+            return countyDisplayLabel(part.county) || part.county.code;
+          }).join(' + '),
+          dateStart:dates[0] || '',dateEnd:dates[dates.length - 1] || '',
+          grand:grand,board:roster.length,population:roster.length,
+          matched:roster.filter(function (birder) { return birder.p.length; }).length,
+          unmatched:roster.filter(function (birder) { return !birder.p.length; }).map(function (birder) { return birder.n; }),
+          places:places,birders:roster};
+      }
+      function liveChoicePatchData(scope, work) {
+        scope = scope || activeScope();
+        var year = new Date().getFullYear();
         return choicePatchScopeCounties().then(function (counties) {
           counties = (counties || []).filter(function (county) { return county && county.code; });
           if (!counties.length) throw new Error('No county is selected for Pro patches');
-          return Promise.all(counties.map(function (county) {
+          var board = fetchRank({key:'pro-' + scope.effectiveRegion,region:scope.effectiveRegion,
+            max:100,metric:'spp',alive:function () { return workCurrent(work) && scopeCurrent(scope); }},year,'');
+          return Promise.all([board,Promise.all(counties.map(function (county) {
             var path = 'product/lists/' + encodeURIComponent(county.code) + '?maxResults=1200';
-            return ebird(path).then(function (rows) {
-              return { county: county, rows: Array.isArray(rows) ? rows : [] };
+            return Promise.all([ebird(path,false,false,false,work),
+              loadHotspotIndex(county.code,work)]).then(function (data) {
+              if (!Array.isArray(data[0])) throw new Error('Unreadable Pro Patches checklist source.');
+              return {county:county,rows:data[0],hotspots:data[1]};
             });
-          })).then(function (parts) {
-            var places = {}, placeVisits = {}, birders = {};
-            parts.forEach(function (part) {
-              part.rows.forEach(function (row) {
-                var who = String((row && row.userDisplayName) || '').trim();
-                if (!who || /^anonymous ebirder$/i.test(who)) return;
-                var locId = checklistLocId(row);
-                if (!locId) return;
-                if (!places[locId]) {
-                  places[locId] = [
-                    checklistLocName(row, locId),
-                    0,
-                    checklistCoord(row, 'lat'),
-                    checklistCoord(row, 'lng')
-                  ];
-                }
-                placeVisits[locId] = (placeVisits[locId] || 0) + 1;
-                var b = birders[who] || (birders[who] = { n: who, r: null, t: 0, p: {} });
-                b.t++;
-                b.p[locId] = (b.p[locId] || 0) + 1;
-              });
-            });
-            var grand = Object.keys(placeVisits).reduce(function (sum, locId) {
-              places[locId][1] = placeVisits[locId];
-              return sum + placeVisits[locId];
-            }, 0);
-            var effort = Object.keys(birders).map(function (name) {
-              return birders[name];
-            }).sort(function (a, b) {
-              return b.t - a.t || a.n.localeCompare(b.n);
-            }).slice(0, 100);
-            var kept = effort.map(function (b) {
-              return {
-                n: b.n, r: b.r, t: b.t,
-                p: Object.keys(b.p).map(function (locId) {
-                  return [locId, b.p[locId]];
-                }).sort(function (a, b) { return b[1] - a[1]; })
-              };
-            });
-            var used = {};
-            kept.forEach(function (b) {
-              b.p.forEach(function (pair) { used[pair[0]] = 1; });
-            });
-            Object.keys(places).forEach(function (locId) {
-              if (!used[locId]) delete places[locId];
-            });
-            var scope = counties.map(function (c) { return countyDisplayLabel(c); }).join(' + ');
-            return {
-              v: 3,
-              generated: todayStr(),
-              live: true,
-              scope: scope,
-              counties: counties.map(function (c) { return c.code; }),
-              days: null,
-              coverage: 'from the most recent public checklist slice eBird returns for '
-                + scope + ' — a birder whose lists are mostly private will look like '
-                + 'they have no patch',
-              grand: grand,
-              population: kept.length,
-              birders_total: Object.keys(birders).length,
-              board: 0,
-              on_board: 0,
-              matched: kept.length,
-              unmatched: [],
-              places: places,
-              birders: kept
-            };
+          }))]).then(function (data) {
+            if (!workCurrent(work) || !scopeCurrent(scope)) throw queueCancelledError(work);
+            return projectChoicePatchData(data[0],data[1],scope);
           });
         });
       }
@@ -41226,8 +41242,117 @@
 
       function patchDistMi(row) {
         var h = activeSavedBase();
-        if (!h || !isFinite(row.lat) || !isFinite(row.lng)) return null;
+        if (!h || row.lat == null || row.lng == null || !isFinite(row.lat) || !isFinite(row.lng)) return null;
         return haversineMi(h.lat, h.lng, row.lat, row.lng);
+      }
+      function proPatchLeaders(d) {
+        return (d.birders || []).map(function (birder) {
+          var rows = patchRowsFor(birder,d);
+          var visits = {};
+          (birder.p || []).forEach(function (pair) { visits[pair[0]] = Number(pair[2]) || 0; });
+          rows.forEach(function (row) { row.lastVisited = visits[row.locId]; });
+          rows.sort(function (a,b) {
+            return b.mine-a.mine || b.lastVisited-a.lastVisited
+              || a.name.localeCompare(b.name) || a.locId.localeCompare(b.locId);
+          });
+          return rows.length ? {id:birder.id,n:birder.n,r:birder.r,t:birder.t,best:rows[0]} : null;
+        }).filter(Boolean);
+      }
+      var PATCH_RANGE_KEY = 'ebird_pro_patch_range_v1';
+      function proPatchRange() {
+        return localStorage.getItem(PATCH_RANGE_KEY) === 'near' ? 'near' : 'all';
+      }
+      function proPatchTarget(id) { return 'pro-birder-' + encodeURIComponent(id); }
+      function proPatchShared(leaders) {
+        var groups = {};
+        leaders.forEach(function (birder) {
+          var id=birder.best.locId;
+          var group=groups[id] || (groups[id]={patch:birder.best,members:[],ids:{},bestRank:Infinity});
+          if (group.ids[birder.id]) return;
+          group.ids[birder.id]=true; group.members.push(birder);
+          group.bestRank=Math.min(group.bestRank,birder.r);
+        });
+        return Object.keys(groups).map(function (id) { return groups[id]; })
+          .filter(function (group) { return group.members.length>=2; })
+          .sort(function (a,b) {
+            return b.members.length-a.members.length || a.bestRank-b.bestRank
+              || a.patch.name.localeCompare(b.patch.name) || a.patch.locId.localeCompare(b.patch.locId);
+          }).map(function (group,index) { group.rank=index+1; return group; });
+      }
+      function proPatchDistance(row) {
+        var distance=patchDistMi(row);
+        return distance == null ? 'Unknown' : distance.toFixed(1) + ' mi';
+      }
+      function renderRegionChoicePatches(d) {
+        if (d.region !== activeScope().effectiveRegion) return false;
+        _renderedChoicePatchData=d;
+        var leaders=proPatchLeaders(d), near=proPatchRange()==='near', sort=patchSort();
+        var shown=leaders.filter(function (birder) {
+          var distance=patchDistMi(birder.best);
+          return !near || distance != null && distance<=chaseMaxMi();
+        });
+        var shared=proPatchShared(shown);
+        function byDistance(a,b) {
+          var ad=patchDistMi(a),bd=patchDistMi(b);
+          return (ad==null ? Infinity : ad)-(bd==null ? Infinity : bd) || a.name.localeCompare(b.name);
+        }
+        shown.sort(function (a,b) {
+          return (sort==='distance' ? byDistance(a.best,b.best) : 0)
+            || a.r-b.r || a.n.localeCompare(b.n) || a.id.localeCompare(b.id);
+        });
+        if (sort==='distance') shared.sort(function (a,b) { return byDistance(a.patch,b.patch) || a.rank-b.rank; });
+        var controls='<div class="raritycontrols" id="patchControls">'
+          + ToggleControls.group({cls:'raritypick',label:'Filter Pro Patches by distance',options:[
+            {label:'All',cls:'sortbtn',data:{'pro-range':'all'},pressed:!near},
+            {label:chaseMaxMi()+'mi',cls:'sortbtn',data:{'pro-range':'near'},pressed:near}
+          ]})
+          + ToggleControls.group({cls:'sortpick',label:'Sort Pro Patches',options:[
+            {label:'Distance',cls:'sortbtn',data:{'pro-sort':'distance'},pressed:sort==='distance'},
+            {label:'Rank',cls:'sortbtn',data:{'pro-sort':'rank'},pressed:sort==='rank'}
+          ]})+'</div>';
+        var table='<h3>Shared Pro Patches</h3>'+(shared.length
+          ? '<div class="prosharedwrap" role="region" aria-label="Shared Pro Patches" tabindex="0">'
+            +'<table class="proshared"><thead><tr><th scope="col">Rank</th><th scope="col">Patch</th>'
+            +'<th scope="col">Names</th><th scope="col">Distance</th></tr></thead><tbody>'
+            +shared.map(function (group) {
+              return '<tr data-pro-shared="'+esc(group.patch.locId)+'"><td>'+group.rank+'</td><td>'
+                +stakeHotspotLink(group.patch.locId,group.patch.name,true)+'</td><td>'
+                +group.members.slice().sort(function (a,b) { return a.r-b.r || a.n.localeCompare(b.n); })
+                  .map(function (birder) {
+                    return '<a class="pro-member" href="#'+esc(proPatchTarget(birder.id))+'">'
+                      +esc(birder.n)+'</a>';
+                  }).join(', ')+'</td><td>'+proPatchDistance(group.patch)+'</td></tr>';
+            }).join('')+'</tbody></table></div>'
+          : '<p class="hint">No shared patches in the displayed evidence.</p>');
+        $('patchLead').innerHTML='';
+        $('patchResults').innerHTML=controls+table+'<h3>Birders</h3>'
+          +(shown.length ? '<ul class="obs propatchlist">'+shown.map(function (birder) {
+            var row=birder.best;
+            return '<li id="'+esc(proPatchTarget(birder.id))+'" data-pro-birder="'+esc(birder.id)+'">'
+              +'<div><b>#'+birder.r+'</b> <button type="button" class="patchwho" data-birder="'+esc(birder.id)+'">'
+              +esc(birder.n)+'</button></div><div class="propatchplace">'
+              +stakeHotspotLink(row.locId,row.name,true)+' <span>'+proPatchDistance(row)+'</span></div>'
+              +'<div class="hint">'+row.mine+' of '+birder.t+' recorded public lists'
+              +(birder.t ? ' ('+(100*row.mine/birder.t).toFixed(0)+'%)' : '')+'</div></li>';
+          }).join('')+'</ul>' : '<p class="hint">No selected patches in this distance scope.</p>');
+        $('patchControls').onclick=function (event) {
+          var range=event.target.closest('[data-pro-range]'), order=event.target.closest('[data-pro-sort]');
+          if (!range && !order) return;
+          if (range) localStorage.setItem(PATCH_RANGE_KEY,range.dataset.proRange);
+          if (order) setPatchSort(order.dataset.proSort);
+          renderRegionChoicePatches(d);
+        };
+        $('patchUnplaced').innerHTML=d.unmatched.length
+          ? '<h3>Unplaced in available evidence</h3><p class="hint">'+d.unmatched.length
+            +' current-region top-100 birders have no usable public-hotspot evidence in this slice. '
+            +'This does not mean they have no patch.</p><p class="patchnames">'
+            +d.unmatched.map(esc).join(' · ')+'</p>' : '';
+        $('patchStatus').textContent=d.scope+' · current-region top 100 · '+shown.length+' placed shown / '
+          +d.matched+' placed / '+d.board+' roster · recent public checklists in '
+          +(d.sourceLabel || d.counties.map(rankRegionName).join(' + '))+(d.dateStart
+            ? ' · '+d.dateStart.slice(0,10)+'–'+d.dateEnd.slice(0,10) : '')
+          +' · read '+d.generated.slice(0,10)+' · incomplete personal history';
+        return true;
       }
 
       // HotspotCards.medium, not hand-rolled markup. This project has shipped
@@ -41426,6 +41551,14 @@
       }
 
       function patchBirderHtml(b, d) {
+        if (d.populationKind === 'region-top100') {
+          var selected=proPatchLeaders(d).filter(function (row) { return row.id===b.id; })[0];
+          return '<h3>'+esc(b.n)+'</h3>'+(selected
+            ? '<p class="hint">One patch selected by recorded public-list count, then latest recorded visit. '
+              +'This recent slice is not complete personal history.</p><ul class="obs">'
+              +patchPlaceCard(selected.best,1,'<span class="tag">SELECTED PATCH</span>')+'</ul>'
+            : '<p class="hint">No usable public-hotspot evidence in this slice.</p>');
+        }
         var rows = patchRowsFor(b, d);
         var head = '<div class="patchhead">'
           + '<div class="patchname">' + esc(b.n) + '</div>'
@@ -41463,7 +41596,7 @@
         if (!d) return false;
         var b = null;
         for (var i = 0; i < d.birders.length; i++) {
-          if (d.birders[i].n === name) { b = d.birders[i]; break; }
+          if ((d.birders[i].id || d.birders[i].n) === name) { b = d.birders[i]; break; }
         }
         if (!b) return false;
         var detail = $('patchDetail'), body = $('patchDetailBody');
@@ -41502,55 +41635,37 @@
         }
       }
 
+      var _proPatchGeneration=0;
       function loadChoicePatches() {
-        var st = $('patchStatus'), lead = $('patchLead'), out = $('patchResults'),
-            un = $('patchUnplaced');
-        if (!out || !lead || !un) return;
+        var scope=activeScope(), generation=++_proPatchGeneration;
+        var work=navWork('current-region Pro Patches'), navigation=work.navGeneration;
+        var cancellation=work.cancelGeneration, savedBase=JSON.stringify(activeSavedBase());
+        work.current=function () {
+          return !!window.document && !_appUnloading && generation===_proPatchGeneration
+            && navigation===_navGeneration && cancellation===_workCancelGeneration
+            && scopeCurrent(scope) && savedBase===JSON.stringify(activeSavedBase());
+        };
         patchCloseBirder();
-        _renderedChoicePatchData = null;
-        var d = choicePatchData();
-        // NEVER A BLANK PANEL. A section that renders nothing is
-        // indistinguishable from a section that is broken, and this one has
-        // exactly one input — so name the input rather than leave the reader to
-        // guess which of the two they are looking at.
-        if (!d) {
-          lead.innerHTML = ''; un.innerHTML = '';
-          out.innerHTML = '<p class="hint">No choice-patch table is bundled with this '
-            + 'build (<code>choice-patches.js</code>). Nothing was fetched and nothing '
-            + 'is cached \u2014 the section is empty because its only input is absent, '
-            + 'not because the top 100 have no patches.</p>';
-          if (st) st.textContent = 'No table bundled.';
-          return;
-        }
-        if (!patchScopeMatches(d)) {
-          lead.innerHTML = ''; un.innerHTML = '';
-          out.innerHTML = '<p class="hint">Building a live Pro patches table for '
-            + esc(countyLabelStr()) + ' from the home county\u2019s recent public checklists. '
-            + 'The bundled harvest covers ' + esc(d.scope) + ', so it is not being shown here.</p>';
-          if (st) st.textContent = 'Loading live home-county Pro patches.';
-          return liveChoicePatchData().then(function (live) {
-            if (!live || !live.birders || !live.birders.length || !live.grand) {
-              lead.innerHTML = ''; un.innerHTML = '';
-              out.innerHTML = '<p class="hint">No public checklist table could be built for '
-                + esc(countyLabelStr()) + ' from eBird\u2019s recent checklist feed.</p>';
-              if (st) st.textContent = 'No live Pro patches found for ' + countyLabelStr() + '.';
-              return;
-            }
-            renderChoicePatchData(live);
-            loadPatchCountyBoards(live);
-          }).catch(function (e) {
-            lead.innerHTML = ''; un.innerHTML = '';
-            out.innerHTML = '<p class="hint">The bundled choice-patch table covers '
-              + esc(d.scope) + ', which this report does not include, and the live '
-              + 'home-county table could not be loaded: ' + esc((e && e.message) || e)
-              + '.</p>';
-            if (st) st.textContent = 'Pro patches unavailable for ' + countyLabelStr() + '.';
-          });
-        }
-        renderChoicePatchData(d);
-        loadPatchCountyBoards(d);
+        _renderedChoicePatchData=null;
+        $('patchLead').innerHTML=''; $('patchResults').innerHTML=''; $('patchUnplaced').innerHTML='';
+        $('patchStatus').textContent='Loading current-region top 100 and bounded public patch evidence…';
+        return Promise.all([ensurePatchScope(scope),
+          ensureCountyAcquisitionScope(activeSavedBase(),chaseMaxMi())]).then(function () {
+          if (!workCurrent(work)) return null;
+          return liveChoicePatchData(scope,work);
+        }).then(function (data) {
+          if (!data || !workCurrent(work)) return null;
+          renderChoicePatchData(data);
+          return data;
+        }).catch(function (error) {
+          if (!workCurrent(work) || error && error.queueCancelled) return null;
+          dbg('warn','Pro Patches: '+((error && error.message) || error));
+          $('patchStatus').textContent='Pro Patches unavailable for '+scope.label+': '+netErr(error);
+          $('patchResults').innerHTML='<p class="hint">The current-region roster or bounded public evidence '
+            +'could not be verified. No legacy county harvest is substituted.</p>';
+          return null;
+        });
       }
-
       function patchNameKey(name) {
         return String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
       }
@@ -41608,6 +41723,7 @@
       }
 
       function renderChoicePatchData(d) {
+        if (d.populationKind === 'region-top100') return renderRegionChoicePatches(d);
         var st = $('patchStatus'), lead = $('patchLead'), out = $('patchResults'),
             un = $('patchUnplaced');
         if (!out || !lead || !un) return;
@@ -46768,7 +46884,9 @@
       function hotspotResultCurrent(result) {
         return !!window.document && !_appUnloading && (!result._busySource || !!result._patchScope)
           && (!result._patchScope || scopeCurrent(result._patchScope)
-            && result._patchContext === hotspotContextKey(null, null, null, result._patchScope));
+            && result._patchContext === (result._coldOnly
+              ? coldHotspotContext(result._patchScope)
+              : hotspotContextKey(null, null, null, result._patchScope)));
       }
       function prepareHotspotResult(result, el, map) {
         if (!el || !result) return false;
@@ -46797,7 +46915,8 @@
           ? ' · 7-day index partial: ' + sample.failed + ' of '
             + sample.attempted + ' feeds unavailable'
           : ' · 7 recent days indexed';
-        var hotSt = $('hotStatus'), coldSt = $('coldStatus');
+        var hotSt = r._coldOnly ? null : $('hotStatus');
+        var coldSt = r._coldOnly || quickOrigin === 'home' ? $('coldStatus') : null;
         if (hotSt) hotSt.textContent = busyPatchStatus(r);
         if (coldSt) coldSt.textContent = r.cold.length + ' overlooked gem'
           + (r.cold.length === 1 ? '' : 's') + ' within '
@@ -47101,7 +47220,7 @@
             return speciesLink(bird.name, code) + (bird.valid === false ? ' (unconfirmed)' : '');
           }).join(', ') + '.</span>' : '';
       }
-      function busyPatchStatus(r) {
+      function busyPatchDiagnostics(r) {
         var state = r.busyState;
         if (!state) return 'Checking current parties and matched reference history…';
         var text = (r.busy || []).length + ' busy patches'
@@ -47123,6 +47242,21 @@
         if (r.rarityState === 'failed') text += ' · rare-bird context unavailable';
         return text + ' · ' + hotCacheAge(state.cached ? state.cachedAt : state.at);
       }
+      function busyPatchStatus(r) {
+        var state = r.busyState;
+        if (!state) return 'Checking current parties and matched reference history…';
+        var text = (r.busy || []).length + ' busy patches in ' + countyLabelStr();
+        if (state.pending) text += ' · ' + busyPatchPhase(state);
+        if (state.provisional) text += ' · provisional';
+        if (state.cancelled) text += ' · update cancelled';
+        if (state.partial) text += ' · partial coverage';
+        if (state.cached) text += ' · cached activity';
+        if (state.unscored) text += ' · ' + state.unscored + ' unscored';
+        if (state.withheld) text += ' · ' + state.withheld + ' source rows withheld';
+        if (r.rarityState === 'pending') text += ' · checking rare reports';
+        if (r.rarityState === 'failed') text += ' · rare reports unavailable';
+        return text + ' · ' + hotCacheAge(state.cached ? state.cachedAt : state.at);
+      }
       function busyPatchPhase(state) {
         if (state.phase === 'parties') return 'checking shared-party evidence';
         if (state.phase === 'saving') return 'saving completed activity';
@@ -47136,6 +47270,7 @@
         if (r.busyState) el.dataset.busySnapshot = String(
           r.busyState.cached ? r.busyState.cachedAt : r.busyState.at);
         _busyRendered = r;
+        if ($('hotStatus')) $('hotStatus').textContent = busyPatchStatus(r);
         var top = BL.busyPatchList(r.busy || [], {
           maxMi: _busyRange === 'near' ? chaseMaxMi() : null, sort: _busySort
         }), html = '<div class="raritycontrols">'
@@ -47164,6 +47299,10 @@
           ? 'No busy patches qualify in the available, scored history.'
           : 'Checking current parties and each patch’s background…') + '</div>';
         el.innerHTML = html;
+        el.querySelectorAll('.busypatch').forEach(function (row) {
+          var score = row.querySelector('.busypatchscore'), distance = row.querySelector('.hsdist');
+          if (score && distance) score.appendChild(distance);
+        });
         el.onclick = function (event) {
           var button = event.target.closest('[data-busy-range], [data-busy-sort]');
           if (!button) return;
@@ -47454,6 +47593,13 @@
       // HotspotCards.medium, so this section can no longer drift from the rest.
       function renderCold(r) {
         var el = $('coldResults'); if (!el) return;
+        if (!r._coldOnly && quickOrigin !== 'home') {
+          if (_coldRendered === r) {
+            el.innerHTML = '';
+            clearMap($('coldMap'));
+          }
+          return false;
+        }
         if (!prepareHotspotResult(r, el, $('coldMap'))) return false;
         _coldRendered = r;
         var top = r.cold.slice(0, 10), html = '';
@@ -47473,7 +47619,7 @@
           if (current !== false && hotspotResultCurrent(r)) return hydrateHotspotChecklists(el, r._patchScope);
         })
           .catch(function (e) { dbg('warn', 'hotspot checklists: ' + ((e && e.message) || e)); });
-        renderMap($('coldMap'), top, activeSavedBase(), false);
+        renderMap($('coldMap'), top, r._coldOrigin || activeSavedBase(), false);
       }
       function patchHotspotResult(raw, input) {
         var scope = input.patchScope;
@@ -47485,10 +47631,12 @@
           _feedIssue: { configurable: true, value: !!raw.failed },
           _ownershipInput: { configurable: true, value: input }
         });
-        return ownedHotspotResult(result, scope, input.context);
+        return input.coldOnly ? ownedColdHotspotResult(result, input)
+          : ownedHotspotResult(result, scope, input.context);
       }
       function startPatchHotspotOwnership(input) {
-        var scope = input.patchScope, store = patchHotspotStore(scope);
+        var scope = input.patchScope;
+        var store = input.coldOnly ? coldHotspotStore(scope) : patchHotspotStore(scope);
         if (!input.codes.length || !workCurrent(input.ownerWork)) return Promise.resolve(null);
         if (store.ownership && workCurrent(store.ownershipWork)) return store.ownership;
         var dates = todDates(HOTSPOT_OWN_DAYS), key = input.context + '::'
@@ -47501,7 +47649,8 @@
         work.current = function () {
           return generation === store.ownershipGeneration
             && workCurrent(input.ownerWork) && scopeCurrent(scope)
-            && input.context === hotspotContextKey(null, null, null, scope);
+            && input.context === (input.coldOnly ? coldHotspotContext(scope)
+              : hotspotContextKey(null, null, null, scope));
         };
         store.ownershipWork = work;
         store.ownershipState = { days: HOTSPOT_OWN_DAYS,
@@ -47529,8 +47678,12 @@
             enriched.busy = previous.busy; enriched.busyState = previous.busyState;
             enriched.rarityRows = previous.rarityRows; enriched.rarityState = previous.rarityState;
             store.cache = enriched;
-            hotCacheSave(enriched, input.cacheKey, scope);
-            renderHot(enriched); renderCold(enriched);
+            if (input.coldOnly) coldHotspotCacheSave(enriched, input);
+            else {
+              hotCacheSave(enriched, input.cacheKey, scope);
+              renderHot(enriched);
+            }
+            renderCold(enriched);
             hotspotOwnershipStatus(enriched, sample);
             return enriched;
           }).catch(function (error) {
@@ -47543,7 +47696,7 @@
       }
       function runHotspotScan(opts) {
         opts = opts || {};
-        var hotSt = $('hotStatus'), coldSt = $('coldStatus');
+        var hotSt = $('hotStatus'), coldSt = quickOrigin === 'home' ? $('coldStatus') : null;
         if (_busyRendered && !hotspotResultCurrent(_busyRendered)) renderHot(_busyRendered);
         if (_coldRendered && !hotspotResultCurrent(_coldRendered)) renderCold(_coldRendered);
         var home = activeSavedBase();
@@ -47568,7 +47721,7 @@
           ownedHotspotResult(result, scope, context);
           renderHot(result); renderCold(result);
           if (hotSt) hotSt.textContent = busyPatchStatus(result);
-          if (coldSt) coldSt.textContent = result.cold.length + ' overlooked gem'
+          if (coldSt && quickOrigin === 'home') coldSt.textContent = result.cold.length + ' overlooked gem'
             + (result.cold.length === 1 ? '' : 's') + ' in ' + scope.label
             + ' within ' + HOTSPOT_MAX_DIST_MI + ' mi'
             + (result.patchWithheld ? ' · ' + result.patchWithheld
@@ -47576,21 +47729,22 @@
           return true;
         }
         if ($('hotBtn')) $('hotBtn').disabled = true;
-        if ($('coldBtn')) $('coldBtn').disabled = true;
         return Promise.all([ensurePatchScope(scope),
           ensureCountyAcquisitionScope(activeSavedBase(), chaseMaxMi())]).then(function () {
           if (!workCurrent(work)) return null;
           context = hotspotContextKey(null, null, null, scope);
           store = patchHotspotStore(scope);
           if ($('hotRegionLabel')) $('hotRegionLabel').textContent = '· ' + countyLabelStr();
-          if ($('coldRegionLabel')) $('coldRegionLabel').textContent = '· ' + countyLabelStr();
+          if (quickOrigin === 'home' && $('coldRegionLabel')) $('coldRegionLabel').textContent = '· ' + countyLabelStr();
           if (!hasCounties()) {
             var msg = '<div class="status">Hotspot ranking runs within the report\u2019s counties — not applicable to the <b>' + esc(getReport().label) + '</b> rarity tracker. Pick a region report.</div>';
             if ($('hotResults')) $('hotResults').innerHTML = msg;
-            if ($('coldResults')) $('coldResults').innerHTML = msg;
+            if (quickOrigin === 'home' && $('coldResults')) $('coldResults').innerHTML = msg;
             if ($('hotMap')) $('hotMap').innerHTML = '';
-            if ($('coldMap')) $('coldMap').innerHTML = '';
-            if (hotSt) hotSt.textContent = ''; if (coldSt) coldSt.textContent = ''; return;
+            if (quickOrigin === 'home' && $('coldMap')) $('coldMap').innerHTML = '';
+            if (hotSt) hotSt.textContent = '';
+            if (coldSt && quickOrigin === 'home') coldSt.textContent = '';
+            return;
           }
           if (opts.force) ebClearMatching(FORCE_OBS_RE);
           return Promise.resolve(store.cache || hotCacheWarm(scope)).then(function (cached) {
@@ -47598,8 +47752,12 @@
             cachedResult = cached;
             if (cached) paint(cached);
             else {
-              clearMap($('hotMap')); clearMap($('coldMap'));
-              $('hotResults').innerHTML = ''; $('coldResults').innerHTML = '';
+              clearMap($('hotMap'));
+              $('hotResults').innerHTML = '';
+              if (quickOrigin === 'home') {
+                clearMap($('coldMap'));
+                $('coldResults').innerHTML = '';
+              }
             }
             if (!opts.force && store.raw) return store.raw;
             return hotspotFeeds(hotspotAcquisitionCodes(scope), work).then(function (feeds) {
@@ -47615,7 +47773,7 @@
             if (raw.failed && cachedResult) {
               paint(cachedResult);
               if (hotSt) hotSt.textContent += ' · cached bounded result; some feeds unavailable';
-              if (coldSt) coldSt.textContent += ' · cached result; some feeds unavailable';
+              if (coldSt && quickOrigin === 'home') coldSt.textContent += ' · cached result; some feeds unavailable';
               return cachedResult;
             }
             store.raw = raw;
@@ -47627,7 +47785,7 @@
               startHotspotOwnership(input);
               return startBusyPatches(input).then(function () { return store.cache; });
             }
-            if (coldSt) coldSt.textContent += ' · partial live result; some feeds unavailable';
+            if (coldSt && quickOrigin === 'home') coldSt.textContent += ' · partial live result; some feeds unavailable';
             return result;
           });
         }).catch(function (e) {
@@ -47636,16 +47794,152 @@
           if (cachedResult) paint(cachedResult);
           var message = (cachedResult ? 'Cached bounded results shown. ' : 'Patch coverage unavailable. ') + netErr(e);
           if (hotSt) hotSt.textContent = message;
-          if (coldSt) coldSt.textContent = message;
+          if (coldSt && quickOrigin === 'home') coldSt.textContent = message;
           return null;
         }).finally(function () {
           if (!window.document || _appUnloading || generation !== _patchHotspotGeneration) return;
           if ($('hotBtn')) $('hotBtn').disabled = false;
-          if ($('coldBtn')) $('coldBtn').disabled = false;
         });
       }
+      var _coldHotspotStores = Object.create(null), _coldScanGeneration = 0;
+      var _coldPatchLocation = '';
+      function coldLocationIdentity() {
+        return JSON.stringify([quickOrigin, anchorPoint()]);
+      }
+      function coldHotspotContext(scope) {
+        var codes = scope.level === 'subregion' ? [scope.effectiveRegion.toUpperCase()]
+          : getReport().custom ? [countyParentCode(getReport())] : baseCounties().map(function (c) { return c.code; });
+        return hotspotContextKey(codes, anchorPoint(), getAnchors(), scope)
+          + '::cold-origin:' + coldLocationIdentity();
+      }
+      function coldHotspotStore(scope) {
+        var context = coldHotspotContext(scope);
+        return _coldHotspotStores[context]
+          || (_coldHotspotStores[context] = { context: context, cache: null });
+      }
+      function ownedColdHotspotResult(result, input) {
+        ownedHotspotResult(result, input.patchScope, input.context);
+        Object.defineProperties(result, {
+          _coldOnly: { configurable: true, value: true },
+          _coldOrigin: { configurable: true, value: Object.assign({}, input.home) }
+        });
+        return result;
+      }
+      function coldHotspotCacheSave(result, input) {
+        return zcPut(input.cacheKey, { kind: 'cold-anchor-v1', t: Date.now(),
+          patchScope: input.patchScope.cacheIdentity, hot: result.hot,
+          cold: result.cold, total: result.total, patchWithheld: result.patchWithheld || 0 });
+      }
+      function coldHotspotCacheKey(scope) {
+        return HOTCACHE_KEY + ':cold-anchor-v1:' + coldHotspotContext(scope);
+      }
+      function coldHotspotCounties(home, work) {
+        if (getCountyView()) return Promise.resolve(getCounties());
+        if (!getReport().custom) return Promise.resolve(baseCounties());
+        var parent = countyParentCode(getReport());
+        return parent ? deriveCountyCandidates(home, chaseMaxMi(), parent, work)
+          : Promise.resolve([]);
+      }
+      function runColdPatchScan(opts) {
+        opts = opts || {};
+        var scope = activeScope(), home = anchorPoint(), status = $('coldStatus');
+        if (!home) {
+          $('coldResults').innerHTML = '';
+          clearMap($('coldMap'));
+          showHomeRequired(status, 'Choose Here, set Home or use Find before ranking Cold Patches.', false);
+          if (opts.redirect) openHomeSetup();
+          return Promise.resolve(null);
+        }
+        if (!getKey()) {
+          if (status) status.textContent = 'Add your eBird API key in Settings first.';
+          if (opts.redirect) showSettings(true);
+          return Promise.resolve(null);
+        }
+        var generation = ++_coldScanGeneration, context = coldHotspotContext(scope);
+        var work = navWork('origin-owned Cold Patches'), navigation = work.navGeneration;
+        var cancellation = work.cancelGeneration, anchorGeneration = _anchorResolveGeneration;
+        work.current = function () {
+          return !!window.document && !_appUnloading && generation === _coldScanGeneration
+            && navigation === _navGeneration && cancellation === _workCancelGeneration
+            && anchorGeneration === _anchorResolveGeneration && scopeCurrent(scope)
+            && context === coldHotspotContext(scope);
+        };
+        var store = coldHotspotStore(scope), cachedResult;
+        var input = { coldOnly: true, home: home, anchors: getAnchors(), context: context,
+          cacheKey: coldHotspotCacheKey(scope),
+          reportSlug: getReportSlug(), force: !!opts.force, patchScope: scope, ownerWork: work };
+        function paint(result) {
+          if (!workCurrent(work)) return false;
+          ownedColdHotspotResult(result, input);
+          renderCold(result);
+          _coldPatchLocation = coldLocationIdentity();
+          if (status) status.textContent = result.cold.length + ' overlooked gem'
+            + (result.cold.length === 1 ? '' : 's') + ' in ' + scope.label
+            + ' within ' + HOTSPOT_MAX_DIST_MI + ' mi'
+            + (result.patchWithheld ? ' · ' + result.patchWithheld
+              + ' outside-region or unverified source rows withheld' : '');
+          return true;
+        }
+        if (_coldRendered && !hotspotResultCurrent(_coldRendered)) renderCold(_coldRendered);
+        if ($('coldBtn')) $('coldBtn').disabled = true;
+        if (status) status.textContent = 'Loading bounded Cold Patches in ' + scope.label + '…';
+        return Promise.all([ensurePatchScope(scope), coldHotspotCounties(home, work)])
+          .then(function (parts) {
+            if (!workCurrent(work)) return null;
+            input.codes = parts[1].map(function (county) { return county.code; });
+            if ($('coldRegionLabel')) $('coldRegionLabel').textContent =
+              '· ' + scope.label + ' · from ' + (home.label || savedBaseLabel());
+            if (!input.codes.length) {
+              $('coldResults').innerHTML = '<div class="status">Cold Patches needs supported county coverage in the selected region.</div>';
+              clearMap($('coldMap'));
+              if (status) status.textContent = 'County hotspot coverage is unavailable for this selection.';
+              return null;
+            }
+            if (opts.force) ebClearMatching(FORCE_OBS_RE);
+            return Promise.resolve(store.cache || zcGet(input.cacheKey)).then(function (cached) {
+              if (!workCurrent(work)) return null;
+              if (cached && (cached._coldOnly || cached.kind === 'cold-anchor-v1'
+                  && cached.patchScope === scope.cacheIdentity)
+                  && Array.isArray(cached.cold) && Array.isArray(cached.hot)) {
+                cachedResult = cached;
+                paint(cached);
+              } else {
+                clearMap($('coldMap'));
+                $('coldResults').innerHTML = '';
+              }
+              if (!opts.force && store.raw) return store.raw;
+              return hotspotFeeds(input.codes, work).then(function (feeds) {
+                return { recent: feeds[0], meta: feeds[1], failed: feeds.failed };
+              });
+            }).then(function (raw) {
+              if (!raw || !workCurrent(work)) return null;
+              if (raw.failed && cachedResult) {
+                paint(cachedResult);
+                if (status) status.textContent += ' · cached bounded result; some feeds unavailable';
+                return cachedResult;
+              }
+              input.recent = raw.recent; input.meta = raw.meta; input.failed = raw.failed;
+              var result = patchHotspotResult(raw, input);
+              store.raw = raw; store.cache = result; paint(result);
+              if (!raw.failed) coldHotspotCacheSave(result, input);
+              if (!raw.failed) startPatchHotspotOwnership(input);
+              else if (status) status.textContent += ' · partial live result; some feeds unavailable';
+              return result;
+            });
+          }).catch(function (error) {
+            if (error && error.queueCancelled || !workCurrent(work)) return null;
+            dbg('warn', 'Cold Patches: ' + netErr(error));
+            if (cachedResult) paint(cachedResult);
+            if (status) status.textContent = (cachedResult ? 'Cached bounded results shown. ' : 'Cold Patch coverage unavailable. ')
+              + netErr(error);
+            return null;
+          }).finally(function () {
+            if (window.document && !_appUnloading && generation === _coldScanGeneration
+                && $('coldBtn')) $('coldBtn').disabled = false;
+          });
+      }
       function loadHotspots() { return runHotspotScan({ force: takeForce(), redirect: true }); }
-      function loadColdspots() { return runHotspotScan({ force: takeForce(), redirect: true }); }
+      function loadColdspots() { return runColdPatchScan({ force: takeForce(), redirect: true }); }
 
       // ── F156: ICONIC SPOTS NEAR ME ─────────────────────────────────────
       //
@@ -52716,6 +53010,10 @@
 
       function surgePlaceLink(name, locId, keyboard) {
         name = name || locId || '';
+        if (locId) {
+          var place=cachedHotspots(chaseProfile()).filter(function (row) { return row.locId===locId; })[0];
+          if (place) name=place.locName || place.name || name;
+        }
         return locId ? stakeHotspotLink(locId, name, keyboard) : esc(name);
       }
       function megaHasCoordinates(m) {
@@ -58040,7 +58338,7 @@
         quickBtn:   { fn: loadQuickOuting,  needsKey: true, scopeTransition: 'observations' },
         excBtn:     { fn: loadExcursions,   needsKey: true, needsHome: true, reachability: true, personalTargets: true, scopeTransition: 'year-list' },
         hotBtn:     { fn: function () { return runHotspotScan({ force: takeForce() }); }, needsKey: true, needsHome: true, reachability: true, scopeTransition: 'observations' },
-        coldBtn:    { fn: function () { return runHotspotScan({ force: takeForce() }); }, needsKey: true, needsHome: true, reachability: true, scopeTransition: 'observations' },
+        coldBtn:    { fn: function () { return runColdPatchScan({ force: takeForce() }); }, needsKey: true, needsAnchor: true, scopeTransition: 'observations' },
         cklBtn:     { fn: loadChecklists,   needsKey: true, scopeTransition: 'observations' },
         recentBtn:  { fn: loadRecentChecklists, needsKey: true, needsAnchor: true, scopeTransition: 'observations' },
         convoyBtn:  { fn: loadConvoys,      needsKey: true, scopeTransition: 'observations' },
@@ -59107,7 +59405,7 @@
         box.innerHTML = window.BirdInfoDialogs.renderSectionDocHtml(d, note, esc);
         if (rankDiagnostics) box.append(rankDiagnostics);
         if (box.closest('#hotPanel') && _busyRendered) {
-          var details = '<p>' + esc(busyPatchStatus(_busyRendered)) + '</p>';
+          var details = '<p>' + esc(busyPatchDiagnostics(_busyRendered)) + '</p>';
           (_busyRendered.busy || []).forEach(function (h) {
             var age = Math.max(0, Math.round((h.at - BL.recTime({ dateStr: h.latest })) / 3600000));
             var text = h.name + ': ' + h.observers + ' estimated parties; ' + h.checklists
@@ -61697,6 +61995,10 @@
         if (id === 'sec-easyBtn') reconcileEasyOpportunities();
         if (id === 'sec-recentBtn'
             && _recentChecklistLocation !== recentChecklistLocationIdentity()) {
+          _autoLoaded[id] = false;
+        }
+        if (id === 'coldPanel' && (_coldPatchLocation !== coldLocationIdentity()
+            || _coldRendered && !hotspotResultCurrent(_coldRendered))) {
           _autoLoaded[id] = false;
         }
         if (id === 'sec-spLookupBtn' && _spLookupGroup) {
@@ -65391,7 +65693,8 @@
               // ones this report fetched; scouting is what actually goes and
               // looks at the place you named. Fires here, on submit, not on
               // every keystroke.
-              if (!open || (open.id !== 'sec-destBtn' && open.id !== 'sec-recentBtn')) {
+              if (!open || (open.id !== 'sec-destBtn' && open.id !== 'sec-recentBtn'
+                  && open.id !== 'coldPanel')) {
                 autoScoutForAnchor(found);
               }
             }).catch(function (e) {
@@ -65412,6 +65715,8 @@
         reload();
       });
       function syncAnchorSwitches() {
+        if (_coldRendered && (!hotspotResultCurrent(_coldRendered)
+            || !_coldRendered._coldOnly && quickOrigin !== 'home')) renderCold(_coldRendered);
         var rows = document.querySelectorAll('.modeswitch[data-modes="anchor"]');
         for (var i = 0; i < rows.length; i++) {
           rows[i].setAttribute('data-current', 'anchor:' + quickOrigin);
@@ -67473,7 +67778,8 @@
         computeHotspots: computeHotspots, splitHotspotBirds: splitHotspotBirds,
         setEasySort: setEasySort, easySortRows: easySortRows, renderEasyMisses: renderEasyMisses,
         hotspotFeeds: hotspotFeeds, hotspotCachedDays: hotspotCachedDays,
-        runHotspotScan: runHotspotScan,
+        runHotspotScan: runHotspotScan, runColdPatchScan: runColdPatchScan,
+        coldHotspotCacheKey: coldHotspotCacheKey,
         startHotspotOwnership: startHotspotOwnership,
         startBusyPatches: startBusyPatches, busyPatchReason: busyPatchReason,
         currentBusySnapshot: currentBusySnapshot,
@@ -67561,6 +67867,9 @@
         choicePatchHomeCounty: choicePatchHomeCounty,
         countyNameKey: countyNameKey,
         patchRowsFor: patchRowsFor, patchLeaders: patchLeaders,
+        projectChoicePatchData: projectChoicePatchData, proPatchLeaders: proPatchLeaders,
+        proPatchShared: proPatchShared, renderRegionChoicePatches: renderRegionChoicePatches,
+        renderChoicePatchData: renderChoicePatchData, patchDistMi: patchDistMi,
         applyPatchCountyBoards: applyPatchCountyBoards,
         patchOpenBirder: patchOpenBirder, patchCloseBirder: patchCloseBirder,
         patchLift: patchLift, patchScopeMatches: patchScopeMatches,

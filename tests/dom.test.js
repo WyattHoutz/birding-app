@@ -11108,7 +11108,11 @@ test('F1233 cold Busy intake shows current estimates before history and owns pro
       meta: [{ locId: 'LF1233COLD', locName: 'Cold progress fixture', lat: 47.7, lng: -122.2 }] };
     const pending = A.startBusyPatches(input);
     await waitFor(() => releaseHistory, 'held first reference history');
-    assert.match(app.$('hotStatus').textContent, /current estimates.*Cold progress fixture: 6 estimated parties/);
+    assert.match(app.$('hotStatus').textContent, /checking matched references/);
+    assert.doesNotMatch(app.$('hotStatus').textContent, /Cold progress fixture/);
+    app.click(app.$('hotPanel').querySelector('.docbtn'));
+    await waitFor(()=>/current estimates.*Cold progress fixture: 6 estimated parties/.test(
+      app.$('hotPanel').querySelector('.sectiondoc').textContent),'current estimates remain in Busy info');
     assert.equal(app.$('hotResults').querySelector('.surgehotspotmult'), null,
       'current counts cannot fabricate a multiplier before measured history');
     holdHistory = false; releaseHistory();
@@ -11325,6 +11329,43 @@ test('F1227 Mass Flocks uses one original multi-bird graphic in the menu and bot
     }
     assert.match(tile.getAttribute('aria-label'), /Mass Flocks/);
   } finally { app.window.close(); }
+});
+
+test('F1630 F1631 Busy keeps live diagnostics in info and distance under its activity icon', async () => {
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app;
+    A.showSection('hotPanel',{load:false});
+    const current=Array.from({length:10},(_,i)=>({name:'Diagnostic marsh '+i,observers:6+i}));
+    const row={locId:'LF1631',name:'Compact Busy marsh',lat:47.75,lng:-122.16,
+      dist:4.2,observers:6,baseline:1,ratio:6,referenceCounts:[1,1,1,1]};
+    const state={pending:true,phase:'references',checked:2,candidates:10,provisional:true,
+      current,at:Date.now(),unscored:3,partial:true};
+    A.renderHot({hot:[],cold:[],busy:[row],busyState:state});
+    const status=app.$('hotStatus');
+    assert.match(status.textContent,/checking matched references 2\/10.*provisional.*partial.*3 unscored/);
+    assert.doesNotMatch(status.textContent,/Diagnostic marsh|current estimates/);
+    const card=app.$('hotResults').querySelector('.busypatch');
+    const left=card.querySelector('.busypatchscore');
+    assert.equal(left.querySelector('.hsdist')?.textContent.replace(/\s+/g,''),'4.2mi',
+      'Busy distance belongs below the activity icon in the left column');
+    assert.ok(left.querySelector('.thumb'));
+    assert.equal(card.querySelector('.name > .hsdist'),null,'no third distance column remains');
+    assert.equal(card.querySelector('.ntext .hslink').dataset.loc,'LF1631');
+    assert.match(card.textContent,/6 estimated parties/);
+    const info=app.$('hotPanel').querySelector('.docbtn');
+    info.focus(); info.click();
+    const box=app.$('hotPanel').querySelector('.sectiondoc');
+    await waitFor(()=>/Diagnostic marsh 9: 15 estimated parties/.test(box.textContent),'all live diagnostics reachable');
+    A.renderHot({hot:[],cold:[],busy:[row],busyState:{...state,pending:false,
+      provisional:false,current:[],cached:true,cachedAt:Date.now(),cancelled:true},rarityState:'failed'});
+    await waitFor(()=>/update cancelled.*partial coverage.*cached activity shown/.test(box.textContent),
+      'open info refreshes with completed or retained evidence');
+    assert.doesNotMatch(box.textContent,/Diagnostic marsh 9/);
+    assert.match(status.textContent,/cancelled.*partial coverage.*cached activity.*rare reports unavailable/);
+    A.renderHot({hot:[],cold:[],busy:[]});
+    assert.match(status.textContent,/Checking current parties/);
+  } finally {app.window.close();}
 });
 
 test('F1193 Busy Patches reuses the Bird Gen people-grid identity without a fabricated score', async () => {
@@ -14040,7 +14081,6 @@ test('F999 actual Pro patches detail uppercases its strongest status without cha
       places: { LTAG999: ['Example public patch', 25, 47.7, -122.1, 'US-WA-033'] },
       birders: [{ n: 'Sample birder', t: 10, r: 1, p: [['LTAG999', 10]] }], unmatched: [],
     };
-    await A.loadChoicePatches();
     assert.ok(A.patchOpenBirder('Sample birder'));
     assert.match(app.$('patchDetailBody').querySelector('.tag').textContent, /STRONGEST PATCH/);
     assert.match(app.$('patchDetailBody').textContent, /Example public patch/);
@@ -24252,22 +24292,32 @@ test('F278 a failed Nemesis first-open is retryable, while success stays loaded'
   app.window.close();
 });
 
-test('hot and cold hotspots render from ONE shared scan', async () => {
-  const app = await boot();
-  app.open(/Busy Patches/);
-  const afterHot = app.state.fetches.length;
-  assert.ok(afterHot > 0, 'opening Producing patches starts a scan');
-
-  app.open(/Cold patches/);
-  assert.equal(app.state.fetches.length, afterHot,
-    'opening Under-birded patches must reuse the in-flight scan, not refetch');
-  assert.match(app.$('coldStatus').textContent, /Scanning|[Oo]verlooked/,
-    'the cold section reports the shared scan');
-  // Let the in-flight scan settle before tearing the window down. The
-  // foreground lane defers behind a token now, so closing immediately leaves
-  // work pointing at a document that no longer exists.
-  await new Promise((r) => setTimeout(r, 30));
-  app.window.close();
+test('hot and cold hotspots reuse pending and completed provider sources with independent projections', async () => {
+  let release;
+  const app = await boot({sample:false,fetch:url => /\/ref\/hotspot\/US-WA-033/.test(url)
+    ? new Promise(resolve=>{release=resolve;}) : []});
+  try {
+    const A=app.window.__app;
+    const first=A.hotspotFeeds(['US-WA-033']);
+    await waitFor(()=>!!release,'held shared hotspot provider');
+    const second=A.hotspotFeeds(['US-WA-033']);
+    release([{locId:'LSHARED',locName:'Shared marsh',lat:47.751,lng:-122.16,
+      subnational2Code:'US-WA-033',subnational1Code:'US-WA',numSpeciesAllTime:200}]);
+    const [busy,cold]=await Promise.all([first,second]);
+    assert.equal(busy[1][0].locId,cold[1][0].locId);
+    const sources=()=>app.state.fetches.filter(url =>
+      /\/ref\/hotspot\/US-WA-033|\/data\/obs\/US-WA-033\/recent\?/.test(url));
+    assert.equal(sources().length,2,'two concurrent readers spend one request per source');
+    await A.hotspotFeeds(['US-WA-033']);
+    assert.equal(sources().length,2,'completed source bytes remain reusable');
+    A.showSection('coldPanel',{load:false});
+    await A.runColdPatchScan();
+    assert.ok(app.$('coldResults').querySelector('[data-hsloc="LSHARED"]'));
+    assert.equal(sources().length,2,'the actual Cold consumer reuses completed provider bytes');
+    assert.match(app.$('coldStatus').textContent,/[Oo]verlooked/);
+    assert.equal(app.$('hotResults').textContent,'','Cold does not publish a Busy projection');
+    A.cancelStalledWork();
+  } finally {app.window.close();}
 });
 
 /* --- swipe-back gesture ---------------------------------------------------
@@ -31453,7 +31503,7 @@ for (const location of [
   });
 }
 
-test('F1628 directory-verified Mega place opens its own Stakeout patch in Full and fallback', async () => {
+test('F1628 F1636 Mega uses the common alert hotspot name and Stakeout action in Full and fallback', async () => {
   const source={speciesCode:'whoswa',comName:'Whooper Swan',locName:'Public fixture park, King, Washington, United States',
     lat:47.76,lng:-122.16,subId:'SMEGA1628',howMany:1,
     obsDt:formatObsStamp(new Date(Date.now()-60000))};
@@ -31472,7 +31522,9 @@ test('F1628 directory-verified Mega place opens its own Stakeout patch in Full a
       {label:'conflicting source identity',hotspots:[hotspot],source:{locId:'LUNRELATED1628'}},
       {label:'withheld source coordinates',hotspots:[hotspot],source:{coordinatesWithheld:true}},
       {label:'private source overrides public directory',hotspots:[hotspot],source:{locationPrivate:true},private:true},
-      {label:'exact public identity',hotspots:[hotspot],linked:true}
+      {label:'exact public identity',hotspots:[hotspot],linked:true},
+      {label:'comma is part of the hotspot name',hotspots:[{...hotspot,
+        locName:'Public fixture park, boardwalk'}],linked:true}
     ]) {
       app.window.localStorage.setItem(A.bcReal('ebird_hotspots_v2:US-WA'),JSON.stringify({
         at:Date.now(),rows:variant.hotspots
@@ -31494,7 +31546,8 @@ test('F1628 directory-verified Mega place opens its own Stakeout patch in Full a
       for(const row of [full,fallback]) {
         assert.ok(row,variant.label);
         const title=row.querySelector('.surgealerttitle');
-        assert.equal(title.textContent,'Mega rarity Whooper Swan recently seen at '+source.locName
+        const displayedName=variant.linked ? variant.hotspots[0].locName : source.locName;
+        assert.equal(title.textContent,'Mega rarity Whooper Swan recently seen at '+displayedName
           +(variant.private?' Open Maps':''));
         const place=title.querySelector('.hslink');
         assert.equal(!!place,!!variant.linked,variant.label);
@@ -31509,7 +31562,7 @@ test('F1628 directory-verified Mega place opens its own Stakeout patch in Full a
             key:'Enter',bubbles:true,cancelable:true}));
           else app.click(place);
           assert.equal(app.$('sec-stakeHsBtn').hidden,false,'open Stakeout Patch, not Maps or the bird');
-          assert.equal(app.$('stakeHs').value,source.locName);
+          assert.equal(app.$('stakeHs').value,displayedName);
         }
       }
     }
@@ -56765,21 +56818,21 @@ test('F1465 sibling and parent scans reuse real-region references and complete d
   const network = [];
   const app = await boot({sample:false,fetch(url) {
     const response = f1465Response(url);
-    if (response.kind) network.push({kind:response.kind,rows:response.rows});
+    if (response.kind) network.push({kind:response.kind,rows:response.rows,url});
     return response.rows;
   }});
   try {
     const A = app.window.__app;
     await A.ensureActiveCountyCatalog();
     await seedSeen(app, [], [], f1465Rows('US-WA-033'));
-    let now = Date.now();
-    app.window.Date.now = () => (now += 3000);
+    let now = Date.now(), clockStart=now;
+    app.window.Date.now = () => (now += 1000);
     A.fgWindowReset(); A.fgSchedReset(now);
     A.showSection('sec-coldBtn', {load:false});
     await A.runHotspotScan({});
     await waitFor(() => A.hotspotOwnershipState(A.activeScope()).done, 'parent history acquisition');
     const parent = await A.runHotspotScan({}), original = JSON.stringify(parent.cold);
-    const count = network.length;
+    const count = network.length, warmedAt=now;
     for (const county of ['US-WA-061', 'US-WA-033', '']) {
       A.setCountyView(county);
       if (county) await seedCurrentSeen(app, []);
@@ -56789,9 +56842,12 @@ test('F1465 sibling and parent scans reuse real-region references and complete d
       const result = await A.runHotspotScan({});
       const actual = network.slice(before);
       console.log('F1465_WARM_MEASUREMENT ' + JSON.stringify({county:county || 'parent',
+        simulatedAgeMs:now-warmedAt,simulatedTotalMs:now-clockStart,
         calls:actual.length,bytes:actual.reduce((bytes,response) =>
           bytes + Buffer.byteLength(JSON.stringify(response.rows)),0),elapsedMs:performance.now() - started}));
-      assert.equal(network.length, count, 'county selection must not re-request compatible region/day cache entries');
+      assert.ok(now-clockStart<30*60*1000,'warm-cache control remains inside the provider memory TTL');
+      assert.equal(network.length, count, 'county selection must not re-request compatible region/day cache entries: '
+        +JSON.stringify(actual.map(response=>({kind:response.kind,url:response.url}))));
       assert.equal(result.cold.length, county ? 2 : 4);
       assert.equal(A.hotspotOwnershipState(A.activeScope()).failed, 0);
       assert.equal(JSON.stringify(parent.cold), original, 'a child scan never replaces the complete parent pool');
@@ -57856,6 +57912,257 @@ test('a checklist headline cannot widen the card, however long the name', () => 
   });
   assert.ok(/\u2026/.test(long), 'and a very long name is truncated with an ellipsis');
 });
+test('F1629 Cold Patches Here Home and Find own ranking map and saved-base isolation', async () => {
+  for (const temporary of [false, true]) {
+    const meta = [
+      {locId:'LF1629HOME',locName:'Home cold marsh',lat:47.751,lng:-122.16,
+        subnational2Code:'US-WA-033',subnational1Code:'US-WA',numSpeciesAllTime:200},
+      {locId:'LF1629NORTH',locName:'North cold marsh',lat:48.2,lng:-122.3,
+        subnational2Code:'US-WA-061',subnational1Code:'US-WA',numSpeciesAllTime:200}
+    ];
+    const app = await boot({sample:false,location:{lat:48.2,lng:-122.3},
+      storage:temporary ? {ebird_temp_home_v1:JSON.stringify({
+        lat:47.8,lng:-122.16,label:'Saved trip'})} : {},
+      fetch(url) {
+        const county = /ref\/hotspot\/(US-WA-\d+)/.exec(url)?.[1];
+        if (county) return meta.filter(row=>row.subnational2Code===county);
+        if (/api\.ebird/.test(url)) return [];
+        return null;
+      }});
+    try {
+      const A=app.window.__app, section=app.$('coldBtn').closest('section');
+      const positions=new WeakMap(), originalMarker=app.window.L.marker;
+      app.window.L.marker=function (...args) {
+        const marker=originalMarker.apply(this,args);
+        marker.on('add',()=>positions.set(marker.getElement(),marker.getLatLng()));
+        return marker;
+      };
+      A.showSection('coldPanel',{load:false});
+      const button=mode=>section.querySelector(`[data-anchor="${mode}"]`);
+      assert.deepEqual(arr(section.querySelectorAll('[data-anchor]')).map(b=>b.dataset.anchor),
+        ['here','home','find'],'Cold Patches exposes the shared origin selector');
+      const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]);
+      const ids=()=>arr(app.$('coldResults').querySelectorAll('[data-hsloc]'))
+        .map(row=>row.dataset.hsloc);
+      async function settled(first) {
+        try {
+          await waitFor(()=>ids()[0]===first && !app.$('coldBtn').disabled,
+            'Cold Patches settled at '+first);
+        } catch (error) {
+          error.message += ' '+JSON.stringify({origin:A.anchorPoint(),ids:ids(),
+            status:app.$('coldStatus').textContent,scope:A.activeScope().effectiveRegion,
+            section:section.id,hidden:section.hidden,enabled:section._enabled,
+            loader:!!section._loader,capability:section.querySelector('[data-aggregate-capability]')?.textContent,
+            errors:app.state.errors,
+            paths:app.state.fetches.map(url=>new URL(url,'https://fixture.invalid').pathname).slice(-20)});
+          throw error;
+        }
+      }
+      function mapOrigin(lat) {
+        const pin=app.$('coldMap').querySelector('.pinbubble.home')?.closest('.leaflet-marker-icon');
+        assert.ok(pin,'Cold Patches has a chosen-origin map pin');
+        assert.equal(positions.get(pin)?.lat,lat,'Cold map follows the chosen origin');
+      }
+      app.click(app.$('coldBtn'));
+      await settled('LF1629HOME');
+      mapOrigin(temporary ? 47.8 : 47.75);
+      const busyBefore=app.$('hotResults').innerHTML;
+      app.click(button('here'));
+      await settled('LF1629NORTH');
+      mapOrigin(48.2);
+      assert.equal(button('here').getAttribute('aria-pressed'),'true');
+      assert.equal(app.$('hotResults').innerHTML,busyBefore,
+        'a Cold-only origin scan must not publish Busy results');
+      app.click(button('find'));
+      app.$('anchorFind').value='48.8, -122.3';
+      app.$('anchorFind').dispatchEvent(new app.window.KeyboardEvent('keydown',{
+        key:'Enter',bubbles:true,cancelable:true}));
+      await waitFor(()=>A.anchorPoint()?.lat===48.8 && !app.$('coldBtn').disabled
+        && ids().length===1,'Cold Patches uses the resolved Find origin');
+      assert.deepEqual(ids(),['LF1629NORTH'],'Cold cutoff measures from Find, not saved Home');
+      mapOrigin(48.8);
+      assert.equal(app.document.querySelector('.scoutinline'),null,
+        'Cold Find must not launch unrelated scouting');
+      assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
+      A.showSection('iconicPanel',{load:false});
+      app.click(app.$('iconicPanel').querySelector('[data-anchor="home"]'));
+      A.showSection('coldPanel');
+      await settled('LF1629HOME');
+      mapOrigin(temporary ? 47.8 : 47.75);
+      assert.match(button('home').textContent,temporary ? /Temp home/ : /Home/);
+      assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
+      A.cancelStalledWork();
+    } finally { app.window.close(); }
+  }
+});
+
+test('F1629 Cold clears legacy output during pending Here and recovers denied Here and cancelled Find', async () => {
+  let gpsFail, release;
+  const app=await boot({sample:false,fetch:url => /photon/.test(url)
+    ? new Promise(resolve=>{release=resolve;}) : /api\.ebird/.test(url) ? [] : null});
+  try {
+    const A=app.window.__app;
+    A.showSection('coldPanel',{load:false});
+    const section=app.$('coldBtn').closest('section');
+    A.renderCold({hot:[],cold:[{locId:'LLEGACY',name:'Legacy Home marsh',
+      lat:47.75,lng:-122.16,dist:0,birds:[],allTime:200}],total:1});
+    assert.match(app.$('coldResults').textContent,/Legacy Home marsh/);
+    Object.defineProperty(app.window.navigator,'geolocation',{configurable:true,
+      value:{getCurrentPosition(ok,fail){gpsFail=fail;}}});
+    const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]);
+    app.click(section.querySelector('[data-anchor="here"]'));
+    await waitFor(()=>gpsFail,'Here awaits position');
+    assert.equal(app.$('coldResults').children.length,0,'legacy Home rows clear before Here resolves');
+    assert.equal(app.$('coldMap').querySelector('.leaflet-container'),null);
+    gpsFail({code:1,message:'Permission denied'});
+    await waitFor(()=>/Location unavailable/.test(app.document.body.textContent)
+      && section.querySelector('[data-anchor="home"]').getAttribute('aria-pressed')==='true'
+      && !app.$('coldBtn').disabled,'denied Here explains fallback and settles');
+    assert.equal(section.querySelector('[data-anchor="home"]').getAttribute('aria-pressed'),'true');
+    const origin=JSON.stringify(A.anchorPoint());
+    app.click(section.querySelector('[data-anchor="find"]'));
+    app.$('anchorFind').value='Cancelled place'; app.click(app.$('anchorFindGo'));
+    await waitFor(()=>release,'held Cold Find');
+    app.click(app.document.querySelector('.sheetclose'));
+    release({features:[{geometry:{coordinates:[-122.3,48.8]},
+      properties:{name:'Cancelled place',countrycode:'US',state:'Washington'}}]});
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.equal(JSON.stringify(A.anchorPoint()),origin,'cancelled Find cannot change origin');
+    assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
+    A.cancelStalledWork();
+  } finally {app.window.close();}
+});
+
+test('F1629 pending saved-base scan cannot append partial status to a new Cold Find origin', async () => {
+  const held=[];
+  let hold=true;
+  const app=await boot({sample:false,fetch(url) {
+    if (/data\/obs\/US-WA-\d+\/recent/.test(url)) {
+      if (hold) return new Promise(resolve=>held.push(()=>resolve({invalid:true})));
+      return {invalid:true};
+    }
+    return /api\.ebird/.test(url) ? [] : null;
+  }});
+  try {
+    const A=app.window.__app;
+    A.showSection('hotPanel',{load:false});
+    const pending=A.runHotspotScan({});
+    await waitFor(()=>held.length>0,'saved-base sources are pending');
+    A.useFoundAnchor({lat:48.2,lng:-122.3},'Chosen Cold origin');
+    app.$('coldStatus').textContent='Find-owned Cold status';
+    hold=false; held.splice(0).forEach(release=>release());
+    assert.ok(await pending,'the saved-base scan completes its partial-result path');
+    assert.equal(app.$('coldStatus').textContent,'Find-owned Cold status',
+      'saved-base partial result cannot write a transient Cold status');
+    A.cancelStalledWork();
+  } finally {held.forEach(release=>release());app.window.close();}
+});
+
+test('F1629 Cold-only retained cache is origin-owned and survives offline without Busy completion', async () => {
+  const app=await boot({sample:false,fetch:url=>/api\.ebird/.test(url) ? [] : null});
+  try {
+    const A=app.window.__app, scope=A.activeScope();
+    A.showSection('coldPanel',{load:false});
+    await A.ensurePatchScope(scope);
+    const key=A.coldHotspotCacheKey(scope);
+    const row={locId:'LCOLDCACHE',name:'Retained Cold marsh',lat:47.75,lng:-122.16,
+      dist:0,birds:[],allTime:200};
+    await A.zcPut(key,{kind:'cold-anchor-v1',patchScope:scope.cacheIdentity,
+      t:Date.now(),hot:[],cold:[row],total:1});
+    let clock=Date.now();
+    app.window.Date.now=()=>clock+=3000;
+    A.fgWindowReset(); A.fgSchedReset(clock);
+    app.window.fetch=()=>Promise.reject(new Error('offline control'));
+    await A.runColdPatchScan();
+    assert.match(app.$('coldResults').textContent,/Retained Cold marsh/);
+    assert.match(app.$('coldStatus').textContent,/cached/i);
+    assert.equal(app.$('hotResults').children.length,0,'no Busy completion evidence is invented');
+    A.useFoundAnchor({lat:48.8,lng:-122.3},'Other place');
+    assert.notEqual(A.coldHotspotCacheKey(scope),key,'transient origin owns a different cache');
+    await A.runColdPatchScan();
+    assert.doesNotMatch(app.$('coldResults').textContent,/Retained Cold marsh/);
+    assert.equal((await A.zcGet(key)).cold[0].locId,row.locId,'other-origin cache remains retained');
+    A.cancelStalledWork();
+  } finally {app.window.close();}
+});
+
+test('F1629 Cold missing anchor clears old results without acquiring sources', async () => {
+  const app=await boot({home:false,sample:false});
+  try {
+    const A=app.window.__app;
+    app.$('coldResults').textContent='Obsolete rows';
+    const before=app.state.fetches.length;
+    await A.runColdPatchScan();
+    assert.equal(app.$('coldResults').textContent,'');
+    assert.match(app.$('coldStatus').textContent,/Choose Here.*Home.*Find/);
+    assert.equal(app.state.fetches.length,before);
+  } finally {app.window.close();}
+});
+
+test('F1629 obsolete seven-day callbacks cannot repaint a new Cold origin', async () => {
+  const held=[];
+  let hold=true;
+  const app=await boot({sample:false,fetch(url) {
+    if (/\/historic\//.test(url) && hold) return new Promise(resolve=>held.push(resolve));
+    if (/ref\/hotspot\//.test(url)) return [{locId:'LRECENCY',locName:'Owned marsh',
+      lat:47.75,lng:-122.16,subnational2Code:'US-WA-033',
+      subnational1Code:'US-WA',numSpeciesAllTime:200}];
+    return /api\.ebird/.test(url) ? [] : null;
+  }});
+  try {
+    const A=app.window.__app;
+    let clock=Date.now(); app.window.Date.now=()=>clock+=3000;
+    A.fgWindowReset(); A.fgSchedReset(clock);
+    A.showSection('coldPanel',{load:false});
+    await A.runColdPatchScan();
+    await waitFor(()=>held.length,'held Cold seven-day callback');
+    A.useFoundAnchor({lat:48.8,lng:-122.3},'New distant place');
+    hold=false;
+    await A.runColdPatchScan();
+    await waitFor(()=>/7 recent days indexed/.test(app.$('coldStatus').textContent),
+      'replacement origin history completes');
+    const current=app.$('coldResults').innerHTML;
+    const status=app.$('coldStatus').textContent;
+    held.splice(0).forEach(resolve=>resolve([{locId:'LRECENCY',speciesCode:'mallar3',
+      comName:'Obsolete callback',obsDt:recentObsStamp(1),subId:'SOBSOLETE'}]));
+    await new Promise(resolve=>setTimeout(resolve,80));
+    assert.equal(app.$('coldResults').innerHTML,current,'retired history cannot replace current rows');
+    assert.equal(app.$('coldStatus').textContent,status,'retired history cannot replace current status');
+    assert.equal(app.$('hotResults').children.length,0);
+    A.cancelStalledWork();
+  } finally {held.forEach(resolve=>resolve([]));app.window.close();}
+});
+
+test('F1629 custom-region Cold acquisition cannot change Busy saved-base county scope', async () => {
+  const region=michiganRuntimeRegion();
+  const app=await boot({report:region.slug,sample:false,home:false,storage:{
+    ebird_custom_regions:JSON.stringify([region]),
+    'ebird_home_lat:u-michigan':'41.68','ebird_home_lng:u-michigan':'-83.45'
+  },fetch(url) {
+    if (/ref\/region\/list\/subnational2\/US-MI/.test(url)) return [{code:'US-MI-115',name:'Monroe'}];
+    if (/ref\/hotspot\//.test(url)) return [{locId:'LMICOLD',locName:'Michigan Cold marsh',
+      lat:41.95,lng:-83.45,subnational2Code:'US-MI-115',
+      subnational1Code:'US-MI',numSpeciesAllTime:200}];
+    return /api\.ebird|api\.gbif/.test(url) ? [] : null;
+  }});
+  try {
+    const A=app.window.__app;
+    const before=JSON.stringify([A.getCounties(),A.chaseAcquisitionProfile(),A.activeScope(),A.getHome()]);
+    A.showSection('coldPanel',{load:false});
+    A.useFoundAnchor({lat:41.95,lng:-83.45},'Transient Michigan visit');
+    let clock=Date.now(); app.window.Date.now=()=>clock+=3000;
+    A.fgWindowReset(); A.fgSchedReset(clock);
+    await A.runColdPatchScan();
+    assert.match(app.$('coldResults').textContent,/Michigan Cold marsh/);
+    assert.equal(JSON.stringify([A.getCounties(),A.chaseAcquisitionProfile(),A.activeScope(),A.getHome()]),before);
+    assert.equal(app.$('hotResults').children.length,0);
+    assert.ok(app.state.fetches.some(url=>/ref\/hotspot\/US-MI-115/.test(url)));
+    assert.ok(!app.state.fetches.some(url=>/product\/lists\//.test(url)),
+      'Cold does not launch Busy checklist/history acquisition');
+    A.cancelStalledWork();
+  } finally {app.window.close();}
+});
+
 test('F1627 Recent checklists Here Home and Find control distances filters and map without changing saved scope', async () => {
   for (const temporary of [false, true]) {
     const rows = [
@@ -72057,8 +72364,11 @@ test('the Go birding sections refresh observations, not the world', async () => 
     /runHotspotScan\(\{ force: takeForce\(\) \}\)/,
     'Hot passes the flag');
   assert.match(String(app.window.__app.LOADERS.coldBtn.fn),
-    /runHotspotScan\(\{ force: takeForce\(\) \}\)/,
+    /runColdPatchScan\(\{ force: takeForce\(\) \}\)/,
     'Cold passes the flag');
+  assert.match(String(app.window.__app.runColdPatchScan),
+    /if \(opts\.force\) ebClearMatching\(FORCE_OBS_RE\)/,
+    'Cold keeps its own observation refresh without running Busy');
   app.window.close();
 });
 
@@ -87458,7 +87768,237 @@ test('the choice patch section computes nothing of its own', async () => {
     'and does not reimplement the bound it depends on');
 });
 
-test('F683 Pro patches sort by patch rank or distance and filter by region', async () => {
+function f1633Source(url) {
+  const people=[
+    {rank:1,name:'First Birder',profileId:'pro-first'},
+    {rank:2,name:'Second Birder',profileId:'pro-second'},
+    {rank:3,name:'Third Birder',profileId:'pro-third'},
+    {rank:100,name:'Low Effort Eligible',profileId:'pro-100'},
+    {rank:101,name:'Excluded Birder',profileId:'pro-101'},
+    {rank:4,name:'Unplaced Birder',profileId:'pro-missing'}
+  ];
+  if (/\/top100\?/.test(url)) {
+    const query=new URL(url).searchParams;
+    return dualRankFixture('spp',people.sort((a,b)=>a.rank-b.rank)
+      .map(row=>({...row,species:200-row.rank,checklists:10})),
+      query.get('locInfo.regionCode') || query.get('regionCode'),query.get('year'));
+  }
+  const sites=[
+    {locId:'LPROA',locName:'Near primary marsh',lat:47.76,lng:-122.16,
+      subnational2Code:'US-WA-033',subnational1Code:'US-WA'},
+    {locId:'LPROB',locName:'Far runner-up marsh',lat:48.6,lng:-122.16,
+      subnational2Code:'US-WA-061',subnational1Code:'US-WA'}
+  ];
+  if (/\/ref\/hotspot\//.test(url)) return sites.filter(row=>url.includes(row.subnational2Code));
+  if (/\/product\/lists\/US-WA-/.test(url)) return [
+    {subId:'SPRO1',userDisplayName:'First Birder',locId:'LPROA',isoObsDate:recentObsStamp(1)},
+    {subId:'SPRO2',userDisplayName:'First Birder',locId:'LPROB',isoObsDate:recentObsStamp(2)},
+    {subId:'SPRO3',userDisplayName:'Second Birder',locId:'LPROA',isoObsDate:recentObsStamp(1)},
+    {subId:'SPRO4',userDisplayName:'Third Birder',locId:'LPROB',isoObsDate:recentObsStamp(1)},
+    {subId:'SPRO5',userDisplayName:'Low Effort Eligible',locId:'LPROB',isoObsDate:recentObsStamp(1)},
+    ...Array.from({length:110},(_,i)=>({subId:'SPROOUT'+i,
+      userDisplayName:'Excluded Birder',locId:'LPROA',isoObsDate:recentObsStamp(1)}))
+  ];
+  return /api\.ebird|api\.gbif/.test(url) ? [] : null;
+}
+
+test('F1633 actual Pro loader ignores legacy counties and effort in favor of the current-region top 100', async () => {
+  const app=await boot({sample:false,storage:{ebird_patch_region_v1:'US-WA-061',
+    ebird_patch_board_v1:'all'},fetch:f1633Source});
+  try {
+    const A=app.window.__app;
+    A.showSection('sec-patchBtn',{load:false});
+    const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]);
+    const data=await A.loadChoicePatches();
+    assert.ok(data,app.$('patchStatus').textContent+' '+JSON.stringify(
+      app.window.__dbg.buf.filter(row=>/rank|Pro Patches|html/i.test(row.msg)).slice(-12)));
+    const names=()=>arr(app.$('patchResults').querySelectorAll('.patchwho')).map(node=>node.textContent);
+    assert.deepEqual(names(),['First Birder','Second Birder','Third Birder','Low Effort Eligible']);
+    assert.doesNotMatch(app.$('patchResults').textContent,/Excluded Birder|All regions|Leaderboard|Snohomish/);
+    assert.match(app.$('patchUnplaced').textContent,/Unplaced Birder/);
+    assert.equal(data.grand,115,'all-source baseline includes ineligible effort and deduplicates source rows');
+    assert.equal(data.birders.find(row=>row.id==='pro-first').p.length,2,'retain all candidates internally');
+    assert.equal(A.proPatchLeaders(data).find(row=>row.id==='pro-first').best.locId,'LPROA',
+      'latest recorded visit breaks an equal-count tie');
+    const controls=app.$('patchControls');
+    assert.deepEqual(arr(controls.querySelectorAll('button')).map(button=>button.textContent),
+      ['All',A.chaseMaxMi()+'mi','Distance','Rank']);
+    assert.ok(controls.compareDocumentPosition(app.$('patchResults').querySelector('table'))
+      & app.window.Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.equal(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] .hslink').dataset.loc,'LPROA');
+    const member=app.$('patchResults').querySelector('.pro-member');
+    assert.ok(app.document.getElementById(decodeURIComponent(member.hash.slice(1)))
+      || app.document.getElementById(member.getAttribute('href').slice(1)),'shared name has a real unique target');
+    app.click(controls.querySelector('[data-pro-range="near"]'));
+    assert.deepEqual(names(),['First Birder','Second Birder']);
+    assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,1);
+    app.click(app.$('patchControls').querySelector('[data-pro-range="all"]'));
+    assert.equal(names().length,4);
+    const reads=app.state.fetches.length;
+    app.click(app.$('patchControls').querySelector('[data-pro-sort="distance"]'));
+    app.click(app.$('patchControls').querySelector('[data-pro-sort="rank"]'));
+    assert.equal(app.state.fetches.length,reads,'filtering sorting and grouping spend no extra calls');
+    assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
+    app.click(app.$('patchResults').querySelector('.patchwho'));
+    assert.equal(app.$('patchDetail').hidden,false,'profile-keyed birder action opens its page');
+    assert.equal(app.$('patchDetailBody').querySelectorAll('.hscard').length,1,
+      'approved individual detail does not expand to top three or co-tops');
+    app.click(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] .hslink'));
+    await waitFor(()=>app.$('stakeHs').value==='Near primary marsh','Pro hotspot opens exact Stakeout place');
+    assert.equal(app.$('sec-stakeHsBtn').hidden,false);
+    A.cancelStalledWork();
+  } finally {app.window.close();}
+});
+
+test('F1634 F1635 count recency shared identity and consecutive ranks survive common filters and sorting', async () => {
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app;
+    const data={v:4,populationKind:'region-top100',region:'US-WA',scope:'Washington',
+      generated:new Date().toISOString(),counties:['US-WA-033'],dateStart:'',dateEnd:'',
+      grand:100,board:7,matched:7,unmatched:[],places:{
+        LZA:['Zebra shared patch',20,47.77,-122.16],
+        LAL:['Alpha shared patch',20,47.76,-122.16],
+        LSAME:['Alpha shared patch',20,48.8,-122.16],
+        LUNKNOWN:['Unknown-distance patch',20,null,null]
+      },birders:[
+        {id:'a',n:'Same Name',r:1,t:10,p:[['LZA',3,2],['LAL',3,1],['LSAME',2,9]]},
+        {id:'b',n:'Same Name',r:1,t:10,p:[['LZA',3,2]]},
+        {id:'c',n:'Birder C',r:2,t:10,p:[['LAL',3,1]]},
+        {id:'d',n:'Birder D',r:3,t:10,p:[['LAL',3,1]]},
+        {id:'e',n:'Birder E',r:1,t:10,p:[['LSAME',3,1]]},
+        {id:'f',n:'Birder F',r:5,t:10,p:[['LSAME',3,1]]},
+        {id:'g',n:'Birder G',r:6,t:10,p:[['LUNKNOWN',3,1]]}
+      ]};
+    assert.equal(A.proPatchLeaders(data).find(row=>row.id==='a').best.locId,'LZA',
+      'count precedes recency and recency selects exactly one tied winner');
+    A.showSection('sec-patchBtn',{load:false});
+    A.renderRegionChoicePatches(data);
+    const shared=()=>arr(app.$('patchResults').querySelectorAll('[data-pro-shared]'));
+    assert.deepEqual(shared().map(row=>row.dataset.proShared),['LSAME','LZA','LAL'],
+      'shared count ties use best member rank before stable patch name');
+    assert.deepEqual(shared().map(row=>row.cells[0].textContent),['1','2','3']);
+    const identityGroup=shared().find(row=>row.dataset.proShared==='LZA');
+    assert.equal(identityGroup.querySelectorAll('.pro-member').length,2,'same name and rank retain distinct profiles');
+    assert.notEqual(identityGroup.querySelectorAll('.pro-member')[0].hash,
+      identityGroup.querySelectorAll('.pro-member')[1].hash);
+    assert.equal(app.$('patchResults').querySelectorAll('[data-pro-birder]').length,7);
+    const rankById=Object.fromEntries(shared().map(row=>[row.dataset.proShared,row.cells[0].textContent]));
+    app.click(app.$('patchControls').querySelector('[data-pro-sort="distance"]'));
+    assert.deepEqual(shared().map(row=>row.dataset.proShared),['LAL','LZA','LSAME'],
+      'Distance reorders the shared table as well as the individual list');
+    assert.deepEqual(Object.fromEntries(shared().map(row=>[row.dataset.proShared,row.cells[0].textContent])),rankById);
+    const boundary=A.proPatchLeaders(data).find(row=>row.id==='a').best;
+    app.window.localStorage.setItem(A.chaseMiKey(),String(A.patchDistMi(boundary)));
+    app.click(app.$('patchControls').querySelector('[data-pro-range="near"]'));
+    assert.deepEqual(shared().map(row=>row.dataset.proShared),['LAL','LZA'],'exact radius boundary is included');
+    assert.equal(app.$('patchResults').querySelector('[data-pro-birder="g"]'),null,'unknown distance is not nearby');
+    assert.deepEqual(shared().map(row=>row.cells[0].textContent),['2','1']);
+    app.click(app.$('patchControls').querySelector('[data-pro-range="all"]'));
+    assert.equal(shared().length,3);
+    assert.ok(app.$('patchResults').querySelector('[data-pro-birder="g"]'));
+    assert.equal(A.proPatchLeaders({...data,birders:[{id:'tie',n:'Tied dates',r:1,t:2,
+      p:[['LZA',1,0],['LAL',1,0]]} ]})[0].best.locId,'LAL',
+      'missing or equal dates use stable names, not an invented most-recent claim');
+    const only={...data,birders:[data.birders[0]],board:1,matched:1};
+    A.renderRegionChoicePatches(only);
+    assert.match(app.$('patchResults').textContent,/No shared patches in the displayed evidence/);
+  } finally {app.window.close();}
+});
+
+test('F1633 actual custom-region Pro sources never substitute the legacy Washington population', async () => {
+  const region=michiganRuntimeRegion();
+  for (const available of [true,false]) {
+    const app=await boot({sample:false,report:region.slug,home:false,storage:{
+      ebird_custom_regions:JSON.stringify([region]),
+      'ebird_home_lat:u-michigan':'42.281','ebird_home_lng:u-michigan':'-83.743'
+    },fetch(url) {
+      if (/ref\/region\/list\/subnational2\/US-MI/.test(url)) return [{code:'US-MI-161',name:'Washtenaw'}];
+      if (/ref\/hotspot\/US-MI/.test(url)) return [{
+        locId:'LPRO-MI',locName:'Michigan public patch',lat:42.282,lng:-83.744,
+        subnational2Code:'US-MI-161',subnational1Code:'US-MI'
+      }];
+      if (/\/top100\?/.test(url)) return available
+        ? dualRankFixture('spp',[{rank:1,name:'Michigan Birder',profileId:'pro-mi',
+          species:150,checklists:10}],'US-MI',new Date().getFullYear()) : '';
+      if (/product\/lists\/US-MI-161/.test(url)) return [{
+        subId:'SPRO-MI',profileId:'pro-mi',userDisplayName:'Michigan Birder',
+        locId:'LPRO-MI',isoObsDate:recentObsStamp(1)
+      }];
+      return [];
+    }});
+    try {
+      const A=app.window.__app;
+      A.setCountySeed({});
+      A.showSection('sec-patchBtn',{load:false});
+      const data=await A.loadChoicePatches();
+      if (available) {
+        assert.equal(data?.region,'US-MI',app.$('patchStatus').textContent);
+        assert.deepEqual(arr(data.counties),['US-MI-161']);
+        assert.match(app.$('patchResults').textContent,/Michigan Birder.*Michigan public patch/s);
+      } else {
+        assert.equal(data,null,'unavailable current-region board cannot become legacy fallback success');
+        assert.match(app.$('patchStatus').textContent,/Pro Patches unavailable/);
+        assert.match(app.$('patchResults').textContent,/No legacy county harvest is substituted/);
+        assert.equal(app.$('patchResults').querySelector('.patchwho'),null);
+      }
+      assert.equal(app.state.fetches.filter(url=>/US-WA|choice-patches/.test(url)).length,0,
+        'no acquisition from the old county population');
+      A.cancelStalledWork();
+    } finally {app.window.close();}
+  }
+});
+
+test('F1633 ambiguous source names stay unplaced while explicit profile identities stay separate', async () => {
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app,scope=A.activeScope();
+    await A.ensurePatchScope(scope);
+    const data=A.projectChoicePatchData({rows:[
+      {name:'Same Name',profileId:'one',rank:1},{name:'Same Name',profileId:'two',rank:1},
+      {name:'No Identity',rank:2},{name:'Outside Top',profileId:'outside',rank:101}
+    ]},[{county:{code:'US-WA-033'},hotspots:[{locId:'LIDENTITY',locName:'Identity marsh',
+      lat:47.75,lng:-122.16,co:'US-WA-033'}],rows:[
+      {subId:'SAMBIG',userDisplayName:'Same Name',locId:'LIDENTITY',isoObsDate:recentObsStamp(1)},
+      {subId:'SONE',profileId:'one',userDisplayName:'Same Name',locId:'LIDENTITY',isoObsDate:recentObsStamp(1)},
+      {subId:'STWO',profileId:'two',userDisplayName:'Same Name',locId:'LIDENTITY',isoObsDate:recentObsStamp(1)},
+      {subId:'SNOID',userDisplayName:'No Identity',locId:'LIDENTITY',isoObsDate:recentObsStamp(1)}
+    ]}],scope);
+    assert.equal(data.board,3,'missing profile identity is reported, not silently dropped from roster');
+    assert.equal(data.grand,4,'unattributed source visits still belong to the unchanged population baseline');
+    assert.deepEqual(arr(data.birders).map(row=>row.t),[1,1,0],
+      'ambiguous display-name evidence cannot merge identities or invent attribution');
+    assert.deepEqual(arr(data.unmatched),['No Identity']);
+    assert.equal(A.proPatchShared(A.proPatchLeaders(data))[0].members.length,2);
+  } finally {app.window.close();}
+});
+
+test('F1633 retired parent checklist callbacks cannot repaint a newly selected county', async () => {
+  const held=[];
+  let hold=true;
+  const app=await boot({sample:false,fetch(url) {
+    if (hold && /product\/lists\/US-WA-/.test(url)) return new Promise(resolve=>held.push(()=>resolve(f1633Source(url))));
+    return f1633Source(url);
+  }});
+  try {
+    const A=app.window.__app;
+    await A.ensureActiveCountyCatalog();
+    A.showSection('sec-patchBtn',{load:false});
+    const pending=A.loadChoicePatches();
+    await waitFor(()=>held.length,'held parent Pro evidence');
+    A.setCountyView('US-WA-033'); hold=false;
+    const current=await A.loadChoicePatches();
+    assert.equal(current?.region,'US-WA-033',app.$('patchStatus').textContent);
+    const html=app.$('patchResults').innerHTML,status=app.$('patchStatus').textContent;
+    held.splice(0).forEach(release=>release());
+    await pending;
+    assert.equal(app.$('patchResults').innerHTML,html);
+    assert.equal(app.$('patchStatus').textContent,status);
+    A.cancelStalledWork();
+  } finally {held.forEach(release=>release());app.window.close();}
+});
+
+test('F683 historical patch helpers preserve lift and county projection independently of the current roster', async () => {
   const app = await boot();
   const A = app.window.__app;
   app.window.localStorage.setItem('ebird_patch_board_v1', 'all');
@@ -87477,53 +88017,25 @@ test('F683 Pro patches sort by patch rank or distance and filter by region', asy
     ],
   };
 
-  await A.loadChoicePatches();
-  const names = () => [...app.$('patchResults').querySelectorAll('.patchwho')]
-    .map((node) => node.textContent.trim());
-  assert.deepEqual(names(), ['Lift Leader', 'Nearby Birder'],
-    'Patch rank no longer preserves the F28 lift ordering');
-  assert.match(app.$('patchResults').querySelector('.patchrank').textContent, /WA #20/,
-    'the rank badge omits its printed region code');
-  assert.ok(app.$('patchResults').querySelector('.patchleader-evidence .hslink'),
-    'the hotspot link is not grouped with the enlarged evidence text');
-  assert.ok(app.$('patchResults').querySelector('.patchboard'),
-    'leaderboard context was not moved into secondary text');
-
-  app.$('patchResults').querySelector('.patchsortbtn[data-value="distance"]').click();
-  assert.deepEqual(names(), ['Nearby Birder', 'Lift Leader'],
-    'Distance did not reorder the same lift-ranked population nearest first');
-  const selectedSort = app.$('patchResults')
-    .querySelector('.patchsortbtn[data-value="distance"]');
-  assert.equal(selectedSort.getAttribute('aria-pressed'), 'true');
-  assert.ok(selectedSort.closest('.checkedpick'),
-    'the selected sort is not redundantly marked with the shared check');
-
-  app.$('patchResults').querySelector(
-    '.patchregionbtn[data-value="US-WA-033"]').click();
-  assert.deepEqual(names(), ['Lift Leader'],
-    'the King filter retained a birder whose strongest in-filter patch is in Snohomish');
-  assert.doesNotMatch(app.$('patchResults').textContent, /Near Snohomish Patch/);
-
-  assert.match(HTML,
-    /#patchResults \.patchleader-evidence\s*\{[^}]*font-size:\s*calc\(15px/s,
-    'F683 evidence text did not become larger');
-  assert.match(HTML,
-    /#patchResults \.hscard-md\s*\{[^}]*padding-top:\s*calc\(6px/s,
-    'F683 rows did not become more condensed');
+  const d=app.window.__CHOICE_PATCHES__;
+  assert.deepEqual(arr(A.patchLeaders(d)).map(row=>row.n),['Lift Leader','Nearby Birder']);
+  assert.deepEqual(arr(A.patchLeaders(d,'US-WA-033')).map(row=>row.n),['Lift Leader']);
+  assert.ok(A.patchRowsFor(d.birders[0],d)[0].lift>0,
+    'supplementary lift remains available without choosing the production roster or primary patch');
   app.window.close();
 });
 
 test('F499 Pro patches methodology, score, and coverage live in the info dialog only', async () => {
   const docs = JSON.parse(fs.readFileSync(path.join(WWW, 'section-docs.json'), 'utf8'));
   const doc = docs.docs.patchBtn;
-  assert.match(doc.summary, /disproportionately/);
-  assert.match(doc.how.join(' '), /score is a LIFT|5x means/i);
-  assert.match(doc.limits.join(' '), /Coverage is part of the answer/i);
-  const app = await boot();
+  assert.match(doc.summary, /current-region top 100/);
+  assert.match(doc.how.join(' '), /most recorded checklist visits, then latest recorded observation/);
+  assert.match(doc.limits.join(' '), /not no patch or inactivity/);
+  const app = await boot({sample:false,fetch:f1633Source});
   await app.window.__app.loadChoicePatches();
   assert.equal(app.$('patchLead').textContent.trim(), '',
     'methodology prose remains above the results');
-  assert.ok(app.$('patchResults').querySelector('.hscard-md'),
+  assert.ok(app.$('patchResults').querySelector('[data-pro-birder]'),
     'removing prose also removed the Pro Patches results');
   app.window.close();
 });
@@ -87540,7 +88052,12 @@ test('F499 Pro patches live fallback names scope in status without restoring met
       'ebird_home_lat:hi': '19.92222',
       'ebird_home_lng:hi': '-155.88404',
     },
-    fetch: (url) => /product\/lists\/US-HI-001\?maxResults=1200/.test(url) ? rows : [],
+    fetch: (url) => /product\/lists\/US-HI-001\?maxResults=1200/.test(url) ? rows
+      : /ref\/hotspot\//.test(url) ? [{locId:'L-hilo',locName:'Hilo Bayfront',
+        lat:19.73,lng:-155.08,subnational2Code:'US-HI-001',subnational1Code:'US-HI'}]
+      : /\/top100\?/.test(url) ? dualRankFixture('spp',[
+        {rank:1,name:'Hawaii Regular',profileId:'hilo-profile',species:100,checklists:10}
+      ],'US-HI',new URL(url).searchParams.get('year')) : [],
   });
   await app.window.__app.loadChoicePatches();
   assert.match(app.$('patchStatus').textContent, /Hawaii County \(Big Island\)/);
@@ -87815,7 +88332,7 @@ test('a sample gathered under the old rule is rebuilt, not blended', () => {
 // a control that performs an action is a <button>, natively tappable on iOS
 // rather than depending on click delegation reaching a bare <a>.
 test('tapping a birder opens their patch page', async () => {
-  const app = await boot();
+  const app = await boot({sample:false,fetch:f1633Source});
   const A = app.window.__app;
   app.window.localStorage.setItem('ebird_patch_board_v1', 'all');
   await A.loadChoicePatches();
@@ -87824,19 +88341,12 @@ test('tapping a birder opens their patch page', async () => {
   assert.ok(res, '#patchResults exists');
   const who = res.querySelectorAll('.patchwho');
   assert.ok(who.length > 0, 'the leaderboard renders birder controls');
-  const patchList = res.querySelector('ul.hscards-medium');
-  const patchMore = res.querySelector('button.patchMore');
-  assert.ok(patchList && patchMore,
-    'the capped Pro-patches result uses the shared progressive loader');
-  assert.equal(res.querySelectorAll('ul.hscards-medium').length, 1);
-  assert.equal(res.querySelectorAll('details.farplaces').length, 0,
-    'Pro patches no longer hides the remainder in a second list');
-  const firstPatchCount = patchList.children.length;
-  patchMore.click();
-  assert.strictEqual(res.querySelector('ul.hscards-medium'), patchList,
-    'Pro-patches Show more replaced its list');
-  assert.ok(patchList.children.length > firstPatchCount,
-    'Pro-patches Show more did not append another batch');
+  assert.equal(res.querySelectorAll('ul.propatchlist').length,1);
+  assert.equal(res.querySelectorAll('details.farplaces').length,0);
+  for (const member of res.querySelectorAll('.pro-member')) {
+    assert.ok(app.document.getElementById(member.getAttribute('href').slice(1)),
+      'every shared name can reach its entry without a hidden progressive tail');
+  }
 
   // A BUTTON. An href-less <a> is not natively interactive, and that is what
   // shipped and did nothing on the device.
@@ -87849,9 +88359,7 @@ test('tapping a birder opens their patch page', async () => {
   // the handler runs and silently finds nobody - which looks identical to
   // nothing happening.
   const name = who[0].getAttribute('data-birder');
-  const d = A.choicePatchData();
-  assert.ok(d.birders.some((b) => b.n === name),
-    'data-birder matches a name in the table exactly: ' + JSON.stringify(name));
+  assert.equal(name,'pro-first','data-birder uses the exact public profile identity, not rank or display name');
 
   // The path that was never exercised: a real click, through the delegated
   // handler, opening the page.
@@ -91115,77 +91623,24 @@ test('Leader Board Ticks: Date and Count actually reorder the list', async () =>
 // the patch-birders the section exists to surface - the ones with 126 of 143
 // lists at one lake - because they read "board -". So the lift sort stays and
 // rank becomes a way to LOOK at the list.
-test('the patch board filters by leaderboard rank rather than sorting by it', async () => {
-  const app = await boot();
-  const A = app.window.__app;
-  const doc = app.window.document;
-  app.window.localStorage.removeItem(A.PATCH_BOARD_KEY);
-  const d = A.choicePatchData();
-  if (!d) { app.window.close(); return; }   // no table bundled in this build
-  const beforeCountyRanks = A.patchLeaders(d);
-  const localTarget = beforeCountyRanks[0];
-  assert.ok(localTarget.best.county,
-    'the strongest patch does not identify its county');
-  A.applyPatchCountyBoards(d, {
-    [localTarget.best.county]: {
-      rows: [{ name: localTarget.n, rank: 7 }],
-    },
-  });
-
-  A.loadChoicePatches();
-  const ctl = doc.querySelector('#patchControls');
-  assert.ok(ctl, 'the section carries the rank filter');
-  const chips = [].slice.call(ctl.querySelectorAll('.patchboardbtn'))
-    .map((b) => b.textContent.trim());
-  assert.deepEqual(chips.join('|'), 'Leaderboard|All',
-    `two chips, defaulting to Leaderboard: ${chips.join('|')}`);
-  assert.equal(ctl.querySelector('.patchboardbtn[data-value="board"]')
-    .getAttribute('aria-pressed'), 'true',
-  'Leaderboard is not the default Pro patches scope');
-
-  const onBoard = doc.querySelectorAll('#patchResults li.hscard-md').length;
-  assert.ok(onBoard > 0, 'the default Leaderboard scope lists no birders');
-  const rankedMarkers = [...doc.querySelectorAll('#patchResults .patchrank')];
-  assert.ok(rankedMarkers.length, 'leaderboard ranks did not replace list ordinals');
-  assert.ok(rankedMarkers.every((marker) =>
-    /^(?:[A-Z]{2,3} )?#\d+$/.test(marker.textContent.trim())),
-    'a Leaderboard row still uses a list ordinal instead of an actual rank');
-  const localRow = [...doc.querySelectorAll('#patchResults li.hscard-md')]
-    .find((row) => row.querySelector('.patchwho')?.textContent.trim() === localTarget.n);
-  assert.ok(localRow, 'the county-ranked birder was excluded by the Leaderboard filter');
-  assert.match(localRow.querySelector('.patchrank').textContent.trim(), /#7$/);
-  assert.match(localRow.querySelector('.patchrank').getAttribute('aria-label'),
-    new RegExp(`${A.rankRegionName(localTarget.best.county)} leaderboard rank 7`));
-  assert.match(localRow.querySelector('.patchboard').textContent,
-    new RegExp(A.rankRegionName(localTarget.best.county)),
-    'the visible label does not name the county whose rank is in the marker');
-  assert.match(doc.getElementById('patchResults').textContent,
-    /hidden .* do not sit on their patch county or statewide leaderboard/,
-    'and it says what the filter removed, because the gap IS the finding');
-
-  // The ORDER must still be lift, not rank - that is the whole point.
-  const leaders = A.patchLeaders(d);
-  const lifts = leaders.slice(0, 5).map((e) => e.best.lift);
-  for (let i = 1; i < lifts.length; i++) {
-    assert.ok(lifts[i] <= lifts[i - 1],
-      `still ranked by lift, not by board rank: ${lifts.join(' ')}`);
-  }
-
-  ctl.querySelector('.patchboardbtn[data-value="all"]').click();
-  const all = doc.querySelectorAll('#patchResults li.hscard-md').length;
-  const unranked = doc.querySelector('#patchResults .patchrank-unranked');
-  assert.ok(unranked, 'All does not mark an unranked birder');
-  assert.equal(unranked.textContent.trim(), 'N/R');
-  assert.match(unranked.getAttribute('aria-label'),
-    /Not ranked on the local county or statewide leaderboard/);
-  const ranked = leaders.filter((e) =>
-    (e.cr != null && e.cr !== '') || (e.r != null && e.r !== '')).length;
-  assert.ok(onBoard < all,
-    `the filter must actually remove the unranked majority: ${onBoard} of ${all}`);
-  assert.ok(ranked < leaders.length,
-    `and the data really is mostly unranked - ${ranked} of ${leaders.length} carry `
-    + 'a board rank, which is why this is a filter and not a sort');
-  app.window.close();
+test('F1633 current-region roster has no All-birders bypass or obsolete county selector', async () => {
+  const app=await boot({sample:false,storage:{ebird_patch_board_v1:'all',
+    ebird_patch_region_v1:'US-WA-061'},fetch:f1633Source});
+  try {
+    const A=app.window.__app;
+    await A.ensureActiveCountyCatalog();
+    A.setCountyView('US-WA-033');
+    const data=await A.loadChoicePatches();
+    assert.ok(data,app.$('patchStatus').textContent);
+    assert.equal(data.region,'US-WA-033');
+    assert.equal(app.$('patchControls').querySelector('.patchboardbtn,.patchregionbtn'),null);
+    assert.ok(app.state.fetches.some(url=>/top100/.test(url) && url.includes('US-WA-033')));
+    assert.ok(!app.state.fetches.some(url=>/product\/lists\/US-WA-061/.test(url)),
+      'selected county alone owns source acquisition even when the bundle partially overlaps');
+    assert.doesNotMatch(app.$('patchResults').textContent,/Excluded Birder|Far runner-up/);
+    app.click(app.$('patchControls').querySelector('[data-pro-range="all"]'));
+    assert.doesNotMatch(app.$('patchResults').textContent,/Excluded Birder|Far runner-up/);
+  } finally {app.window.close();}
 });
 
 test('F609 app audit records visible-page navigation and safe settings only', async () => {
