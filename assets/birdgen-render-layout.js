@@ -158,6 +158,36 @@ module.exports = async function birdGenRenderLayout(scan) {
   result.birdGenRender={privateMaps:true,fallback:true};
   results.push(result);
   A.recentBirdGenViews.mega=megaDefinition;
+  var hotspotKey=A.bcReal('ebird_hotspots_v2:US-WA'), savedHotspots=localStorage.getItem(hotspotKey);
+  var publicName='Synthetic public park with a deliberately long descriptive place name';
+  try {
+    localStorage.setItem(hotspotKey,JSON.stringify({at:now,rows:[{
+      locId:'LPUBLIC1628',locName:publicName,lat:47.76,lng:-122.16
+    }]}));
+    require(await A.saveMegaSnapshot([{
+      speciesCode:'whoswa',comName:'Whooper Swan',obsDt:megaAt,
+      locName:publicName+', King, Washington, United States',lat:47.76,lng:-122.16,
+      subnational1Code:'US-WA',subId:'SGEOMETRY1628'
+    }],true),'directory-verified Mega snapshot must persist');
+    A.showSection('sec-surgeBtn',{load:false});
+    A.renderSurge([],[],[],[],[],{mega:'ok',suppressNotifications:true});
+    await frames();
+    mega=document.querySelector('#surgeFeed [data-alert-kind="mega"]');
+    require(mega && mega.querySelector('.surgealerttitle .hslink[data-loc="LPUBLIC1628"]'),
+      'F1628 unknown source classification must retain its directory-verified patch action');
+    result=scan('F1628 directory-verified Mega patch');
+    result.birdGenRender={megaPatch:true};results.push(result);
+    delete A.recentBirdGenViews.mega;
+    A.showMenu();A.updateRecentBirdGen();await frames();
+    require(document.querySelector('#recentBirdGenRows [data-recent-kind="mega"] .hslink[data-loc="LPUBLIC1628"]'),
+      'F1628 full fallback must retain the patch action');
+    result=scan('F1628 directory-verified Mega patch fallback');
+    result.birdGenRender={megaPatch:true,fallback:true};results.push(result);
+  } finally {
+    A.recentBirdGenViews.mega=megaDefinition;
+    if(savedHotspots===null)localStorage.removeItem(hotspotKey);
+    else localStorage.setItem(hotspotKey,savedHotspots);
+  }
   var homeKeys = ['lat','lng','place'].map(function (field) { return A.homeKey(field); });
   var savedHome = homeKeys.map(function (key) { return localStorage.getItem(key); });
   var savedTemp = localStorage.getItem('ebird_temp_home_v1');

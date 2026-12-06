@@ -6140,7 +6140,8 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'bird-gen-render') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===14 && report.every(r=>(r.birdGenRender || r.birdGenRegion || r.birdGenLoading || r.birdGenCascade)
+      process.exit(report.length===16 && report.filter(r=>r.birdGenRender && r.birdGenRender.megaPatch).length===2
+        && report.every(r=>(r.birdGenRender || r.birdGenRegion || r.birdGenLoading || r.birdGenCascade)
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['clipped','midword','small','crushed'].some(k=>(r[k]||[]).length)) ? 0 : 1);
     }

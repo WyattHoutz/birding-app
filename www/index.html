@@ -6068,7 +6068,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.24.0';
+      var APP_VERSION = '2.24.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -52718,15 +52718,33 @@
         name = name || locId || '';
         return locId ? stakeHotspotLink(locId, name, keyboard) : esc(name);
       }
-      function surgeMegaPlace(m) {
-        if (!m.locName) return '';
-        if (m.locationPrivate !== true) return surgePlaceLink(m.locName,
-          m.locationPrivate === false ? m.locId : '', true);
-        var usable = !m.coordinatesWithheld && [m.lat,m.lng].every(function(value) {
+      function megaHasCoordinates(m) {
+        return !m.coordinatesWithheld && [m.lat,m.lng].every(function(value) {
           return (typeof value === 'number' || typeof value === 'string')
             && String(value).trim() !== '' && Number.isFinite(Number(value));
         }) && Math.abs(Number(m.lat)) <= 90 && Math.abs(Number(m.lng)) <= 180;
-        var query = usable ? m.lat + ',' + m.lng : '';
+      }
+      function megaPublicHotspotId(m) {
+        if (m.locationPrivate === true) return '';
+        if (m.locationPrivate === false) return m.locId || '';
+        if (!megaHasCoordinates(m)) return '';
+        function placeName(value) {
+          return String(value || '').split(',')[0].trim().toLowerCase().replace(/\s+/g, ' ');
+        }
+        var name = placeName(m.locName);
+        if (!name) return '';
+        var matches = cachedHotspots(chaseProfile()).filter(function(h) {
+          return megaLocationPrivate(h) !== true && megaHasCoordinates(h)
+            && placeName(h.locName || h.name) === name
+            && Number(h.lat) === Number(m.lat) && Number(h.lng) === Number(m.lng);
+        });
+        return matches.length === 1 && (!m.locId || matches[0].locId === m.locId)
+          ? matches[0].locId : '';
+      }
+      function surgeMegaPlace(m, publicLocId) {
+        if (!m.locName) return '';
+        if (m.locationPrivate !== true) return surgePlaceLink(m.locName, publicLocId, true);
+        var query = megaHasCoordinates(m) ? m.lat + ',' + m.lng : '';
         return '<em class="surge-private-place">' + esc(m.locName) + '</em>'
           + (query ? ' <a class="maplink stakeoutSourceMap stakeoutSourceAction" role="link" tabindex="0"'
             + ' href="' + esc(mapPointUrl(query)) + '" data-q="' + esc(query)
@@ -55065,6 +55083,7 @@
           });
         });
         megaRows.forEach(function (m) {
+          var publicLocId = megaPublicHotspotId(m);
           var outside = m.mi != null && m.mi > chaseMaxMi();
           var local = m._fresh && m.mi != null && isFinite(m.mi) && !outside;
           var why = (m.news || []).map(function (tag) {
@@ -55076,7 +55095,7 @@
           }
           rows.push({
             kind: 'mega',
-            locationId: m.locationPrivate === false ? m.locId || '' : '',
+            locationId: publicLocId,
             locationScoped: true,
             locationLocal: local,
             speciesKey: m.code,
@@ -55092,7 +55111,7 @@
             sub: m.reports === 1 ? '1 report' : m.reports + ' recent reports',
             distance: surgeDistanceText(m.mi),
             why: why || 'ABA Code 3+ rarity meeting today’s alert rules',
-            where: surgeMegaPlace(m),
+            where: surgeMegaPlace(m, publicLocId),
             when: m.obsDt,
             time: surgeTimeValue(m.obsDt),
             checklistId: m.subId || '',

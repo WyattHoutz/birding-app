@@ -31453,6 +31453,70 @@ for (const location of [
   });
 }
 
+test('F1628 directory-verified Mega place opens its own Stakeout patch in Full and fallback', async () => {
+  const source={speciesCode:'whoswa',comName:'Whooper Swan',locName:'Public fixture park, King, Washington, United States',
+    lat:47.76,lng:-122.16,subId:'SMEGA1628',howMany:1,
+    obsDt:formatObsStamp(new Date(Date.now()-60000))};
+  const app=await boot({sample:false,storage:{ebird_mega_snapshot_v1:JSON.stringify({
+    at:Date.now(),region:'US-WA',sid:'SN10489',membershipVersion:2,rows:[source]
+  })}});
+  try {
+    const A=app.window.__app;
+    await seedSeen(app,[],null,[source]);
+    const hotspot={locId:'LMEGA1628',locName:'Public fixture park',lat:source.lat,lng:source.lng};
+    for(const variant of [
+      {label:'no public directory',hotspots:[]},
+      {label:'nearby public hotspot is not this place',hotspots:[{...hotspot,lat:source.lat+.0001}]},
+      {label:'same point with a different name',hotspots:[{...hotspot,locName:'Another park'}]},
+      {label:'ambiguous public identity',hotspots:[hotspot,{...hotspot,locId:'LMEGA1628OTHER'}]},
+      {label:'conflicting source identity',hotspots:[hotspot],source:{locId:'LUNRELATED1628'}},
+      {label:'withheld source coordinates',hotspots:[hotspot],source:{coordinatesWithheld:true}},
+      {label:'private source overrides public directory',hotspots:[hotspot],source:{locationPrivate:true},private:true},
+      {label:'exact public identity',hotspots:[hotspot],linked:true}
+    ]) {
+      app.window.localStorage.setItem(A.bcReal('ebird_hotspots_v2:US-WA'),JSON.stringify({
+        at:Date.now(),rows:variant.hotspots
+      }));
+      assert.equal(await A.saveMegaSnapshot([{...source,...variant.source}],true),true);
+      A.showSection('sec-surgeBtn',{load:false});
+      const before=app.state.fetches.length;
+      A.renderSurge([],[],[],[],[],{mega:'ok',suppressNotifications:true});
+      const full=app.$('surgeFeed').querySelector('[data-alert-kind="mega"]');
+      A.updateRecentBirdGen();
+      const definition=A.recentBirdGenViews.mega;
+      delete A.recentBirdGenViews.mega;
+      let fallback;
+      try {
+        A.updateRecentBirdGen();
+        fallback=app.$('recentBirdGenRows').querySelector('[data-recent-kind="mega"]');
+      } finally {A.recentBirdGenViews.mega=definition;}
+      assert.equal(app.state.fetches.length,before,'location enrichment must reuse cached evidence');
+      for(const row of [full,fallback]) {
+        assert.ok(row,variant.label);
+        const title=row.querySelector('.surgealerttitle');
+        assert.equal(title.textContent,'Mega rarity Whooper Swan recently seen at '+source.locName
+          +(variant.private?' Open Maps':''));
+        const place=title.querySelector('.hslink');
+        assert.equal(!!place,!!variant.linked,variant.label);
+        assert.equal(!!title.querySelector('em.surge-private-place'),!!variant.private,
+          'retain source privacy instead of inferring it from a missing link');
+        if(!place)continue;
+        assert.equal(place.dataset.loc,hotspot.locId);
+        assert.equal(place.tabIndex,0);
+        for(const keyboard of [false,true]) {
+          A.showSection('sec-surgeBtn',{load:false});
+          if(keyboard)place.dispatchEvent(new app.window.KeyboardEvent('keydown',{
+            key:'Enter',bubbles:true,cancelable:true}));
+          else app.click(place);
+          assert.equal(app.$('sec-stakeHsBtn').hidden,false,'open Stakeout Patch, not Maps or the bird');
+          assert.equal(app.$('stakeHs').value,source.locName);
+        }
+      }
+    }
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1584 private Mega keeps source-coordinate Maps separate and never invents hotspot or privacy identity', async () => {
   for(const item of [
     {locationPrivate:true,lat:47.76,lng:-122.16,maps:true},
