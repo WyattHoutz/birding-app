@@ -1,12 +1,13 @@
 'use strict';
 
-async function forwardLayout(scan, notableFixture, mutation) {
+async function forwardLayout(scan, notableFixture, mutation, stage) {
   const A = window.__app, results = [];
   const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const check = (ok, message, measurements) => {
     if (!ok) throw new Error(message + ': ' + JSON.stringify(measurements));
   };
   async function record(label, fixture) {
+    if (stage) stage(label);
     try {
       const measurements = await fixture();
       results.push(Object.assign(scan(label), {forwardGeometry: measurements}));

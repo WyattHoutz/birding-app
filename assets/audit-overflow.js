@@ -1506,7 +1506,7 @@ const AUDIT = `<script>
     }
     if (${process.env.AUDIT_FOCUS === 'forward'}) {
       out.push.apply(out, await forwardLayout(scan, verifiedNotableFixture,
-        ${JSON.stringify(process.env.AUDIT_FORWARD_MUTATION || '')}));
+        ${JSON.stringify(process.env.AUDIT_FORWARD_MUTATION || '')}, auditStage));
       finish(out);
       return;
     }
@@ -5691,7 +5691,7 @@ const AUDIT = `<script>
       catch (error) { out.push({label:'F1274 F1359-F1368 geometry',fixtureError:String(error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
-      out.push.apply(out, await forwardLayout(scan, verifiedNotableFixture, ''));
+      out.push.apply(out, await forwardLayout(scan, verifiedNotableFixture, '', auditStage));
       out.push.apply(out, await mapLayout(scan, ''));
       out.push.apply(out, await nextReleaseLayout(scan, ''));
       out.push.apply(out, await hotfixLayout(scan));

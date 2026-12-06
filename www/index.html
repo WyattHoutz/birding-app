@@ -2840,7 +2840,7 @@
       gap: 12px; align-items: start; padding: 14px 0; }
     #hotResults .busypatch > .name > .ntext { font-size: min(calc(19px * var(--s)), 26px); }
     #hotResults .busypatch .busypatchscore > .hsdist {
-      align-self: center; font-size: min(calc(19px * var(--s)), 30px); }
+      align-self: center; font-size: min(calc(19px * var(--s)), 26px); }
     #hotResults .busypatch .busypatchscore > .hsdist small { font-size: calc(13px * var(--s)); }
     #hotResults .busypatch > .meta, #hotResults .busypatch > .hslists { display: none; }
     .busypatchscore { grid-column: 1; grid-row: 1; align-self: start;
@@ -2857,6 +2857,8 @@
     @media (max-width: 360px) {
       #hotResults .busypatch { gap: 10px; }
       #hotResults .busypatch > .name > .ntext { font-size: min(calc(19px * var(--s)), 21px); }
+      #hotResults .busypatch .busypatchscore > .hsdist { font-size: min(calc(19px * var(--s)), 21px); }
+      #hotResults .busypatch .busypatchscore > .hsdist small { font-size: min(calc(13px * var(--s)), 21px); }
       #hotResults .busypatchreason { font-size: min(calc(13px * var(--s)), 21px); }
       .busypatchscore > .surgehotspotthumb { width: 80px; height: 80px; }
       .busypatchscore .surgehotspotmult { font-size: min(calc(22px * var(--s)), 23px); }

@@ -33574,20 +33574,19 @@ test('the rate limiter is sized for the key it actually has to itself', () => {
     + 'queued call for a 20s cooldown');
 });
 
-test('the Go birding anchor covers six sections, and rank from it', async () => {
+test('the Go birding anchor covers its in-place consumers and ranks from it', async () => {
   const app = await boot();
   const doc = app.window.document, A = app.window.__app;
 
   // Quick outing NAVIGATES between anchors (it is the destination); the other
-  // six RE-RANK in place. Different verbs, same three options in the same
-  // order.
+  // sections RE-RANK in place. Different verbs, same three options and order.
   //
   // F241 grew the shared switch; F596 adds it to Iconic Patches.
   // the switch on "add the control for find/here/home to the near misses and
-  // common misses"; F1627 adds Recent checklists.
+  // common misses"; F1627 adds Recent checklists and F1629 adds Cold Patches.
   const rows = [...doc.querySelectorAll('.modeswitch[data-modes="anchor"]')];
   assert.deepEqual(rows.map(row=>row.closest('section').id).sort(),[
-    'iconicPanel','sec-allUnseenBtn','sec-destBtn','sec-easyBtn','sec-excBtn','sec-recentBtn'
+    'coldPanel','iconicPanel','sec-allUnseenBtn','sec-destBtn','sec-easyBtn','sec-excBtn','sec-recentBtn'
   ].sort(),'each intended in-place consumer carries the switch');
   for (const r of rows) {
     const chips = [...r.querySelectorAll('.modebtn')].map((b) => b.getAttribute('data-anchor'));
@@ -92901,10 +92900,12 @@ test('F241: the scout answers with hotspots only inside a Patches section, and w
 
 test('the place search is wired to the fetch, not only to the ranking', () => {
   // The bug was a MISSING CALL, so the guard is about the call being there.
-  // Both submit paths — the Find... sheet that serves the four Go birding
+  // Both submit paths — the Find... sheet that serves the Go birding
   // sections, and Quick outing's own place box — must scout.
-  const find = HTML.slice(HTML.indexOf("showExcludedSheet('rank-from-place'"),
-    HTML.indexOf("showExcludedSheet('rank-from-place'") + 1900);
+  const findStart=HTML.indexOf("showExcludedSheet('rank-from-place'");
+  const findEnd=HTML.indexOf('\n      function syncAnchorSwitches()',findStart);
+  assert.ok(findStart>=0 && findEnd>findStart,'the shared Find handler has semantic boundaries');
+  const find = HTML.slice(findStart,findEnd);
   assert.match(find, /autoScoutForAnchor\(found\)/,
     'the Find… sheet scouts the place it resolved');
   assert.ok(!/oninput|addEventListener\('input'[^)]*autoScout/.test(find),
