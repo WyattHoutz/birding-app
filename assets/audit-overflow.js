@@ -1421,7 +1421,7 @@ const AUDIT = `<script>
       return;
     }
     if (${process.env.AUDIT_FOCUS === 'bird-gen-render'}) {
-      try { out.push(...await birdGenRenderLayout(scan)); }
+      try { out.push(...await birdGenRenderLayout(scan, ${withFixtureClock.toString()})); }
       catch(error) { out.push({label:'F1578 Bird Gen rendering',fixtureError:String(error.stack || error)}); }
       finish(out);
       return;
@@ -5751,7 +5751,7 @@ const AUDIT = `<script>
       catch(error) { out.push({label:'F1583 submenu bird',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await birdGenRenderLayout(scan)); }
+      try { out.push(...await birdGenRenderLayout(scan, ${withFixtureClock.toString()})); }
       catch(error) { out.push({label:'F1578-F1582 Bird Gen region/rendering',fixtureError:String(error.stack || error)}); }
     }
     }

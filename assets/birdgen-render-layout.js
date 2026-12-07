@@ -1,18 +1,24 @@
 'use strict';
 
-module.exports = async function birdGenRenderLayout(scan) {
+module.exports = async function birdGenRenderLayout(scan, withClock) {
   var A = window.__app, now = Date.now(), states = {leaderboard:'ok',
     observations:'loading',hotspots:'loading',foy:'ok',foyRows:[],suppressNotifications:true};
   var codes = ['amerob','annhum','norfli','mallar','grycat','amecro',
     'houspa','sonspa','bkcchi','rewbla','daejun','rubkin'];
   var rows = codes.map(function (code, i) {
-    var when = new Date(now - (i + 1) * 60000).toISOString().slice(0,16).replace('T',' ');
+    var when = new Date(now - (i + 1) * 60000).toLocaleString('sv-SE').slice(0,16);
     return {code:code,species:'Synthetic bird '+i,latest:when,earliest:when,
       birders:Array.from({length:5},function (_,n) { return {name:'Birder '+n,rank:n+1}; }),
       recent:[{locId:'LRENDER'+i,locName:'Public park '+i,lat:47.76,lng:-122.16,
         obsDt:when,subId:'SRENDER'+i,howMany:1}]};
   });
   function require(value, message) { if (!value) throw new Error('F1578 '+message); }
+  // Compare source-state changes, not a simultaneous relative-age transition.
+  function render(cards, sourceStates) {
+    return withClock(window, now, function () {
+      return A.renderSurge([],cards,[],[],[],sourceStates);
+    });
+  }
   function frames() {
     return new Promise(function (resolve) {
       requestAnimationFrame(function () { requestAnimationFrame(resolve); });
@@ -20,18 +26,20 @@ module.exports = async function birdGenRenderLayout(scan) {
   }
   A.cancelStalledWork(); A.setActiveReport('wa'); A.setCountyView('');
   A.showSection('sec-surgeBtn',{load:false});
-  A.renderSurge([],rows,[],[],[],states);
+  render(rows,states);
   await frames();
   var feed = document.getElementById('surgeFeed'), initial = Array.from(feed.children);
   require(initial.filter(function(row){return row.dataset.alertKind==='cascade';}).length === 12,
     'fixture must contain all twelve synthetic Cascade cards');
+  require(initial.every(row=>!row.querySelector('.surgeage').textContent.includes('Future')),
+    'source timestamps must be local and not future-dated');
   var lower = initial[8], photoSlot = lower.querySelector('.thumb[data-bird]'), photo = lower.querySelector('img');
   require(photo, 'lower-half photo must be admitted');
   var photoLoaded=photo.complete && photo.naturalWidth>0;
   lower.scrollIntoView({block:'start'});
   await frames();
   var top = lower.getBoundingClientRect().top, scroll = window.scrollY, before = performance.now();
-  A.renderSurge([],rows,[],[],[],Object.assign({},states,{observations:'partial'}));
+  render(rows,Object.assign({},states,{observations:'partial'}));
   var elapsed = performance.now()-before;
   await frames();
   var same = initial.filter(function (row) { return row.isConnected; }).length;
@@ -61,7 +69,7 @@ module.exports = async function birdGenRenderLayout(scan) {
   });
   require(large.length === 112, 'large loading control needs 112 distinct qualified birds');
   for (var temperature of ['cold','warm']) {
-    A.renderSurge([],large,[],[],[],states);
+    render(large,states);
     await frames();
     feed = document.getElementById('surgeFeed');
     var lowerCards = Array.from(feed.children);
@@ -88,7 +96,7 @@ module.exports = async function birdGenRenderLayout(scan) {
     top = lower.getBoundingClientRect().top;
     for (var outcome of ['partial','failed','ok']) {
       before = performance.now();
-      A.renderSurge([],large,[],[],[],Object.assign({},states,{observations:outcome,hotspots:outcome}));
+      render(large,Object.assign({},states,{observations:outcome,hotspots:outcome}));
       elapsed = performance.now()-before;
       await frames();
       var bounds=feed.getBoundingClientRect(), shown=lower.getBoundingClientRect();
@@ -115,7 +123,11 @@ module.exports = async function birdGenRenderLayout(scan) {
           navbar:document.getElementById('navbar').getBoundingClientRect().toJSON(),
           activeElement:document.activeElement && document.activeElement.outerHTML.slice(0,500),
           visibleRows:inView.length,connected:lower.isConnected,
-          sectionHidden:feed.closest('section').hidden,images:imageCounts}));
+          sectionHidden:feed.closest('section').hidden,images:imageCounts,
+          originalMarkup:lower._surgeMarkup,
+          replacementMarkup:Array.from(feed.children).find(row=>
+            row.dataset.alertKind===lower.dataset.alertKind
+              &&row.dataset.speciesCode===lower.dataset.speciesCode)?._surgeMarkup}));
       require(Math.abs(shown.top-top)<=1, 'source completion moved the lower reading anchor');
       require(lowerCards.every(function(row){return row.parentElement===feed;}),
         'partial/error/complete source publication replaced unchanged lower cards');
