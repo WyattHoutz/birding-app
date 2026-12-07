@@ -131,5 +131,48 @@ module.exports = async function candidateAlertsLayout(scan,preparePersonalFixtur
   check(Array.from($('stakeHsResults').querySelectorAll('.hsunseen .splink[data-code]'))
     .map(link=>link.dataset.code).join(',')==='amekes,blaphoe','Stakeout still prioritizes its rarity batch');
   record('F1575 full merged unseen name order',{species:2});
+  await A.setWatchlist([{code:'attwoo',name:'American Three-toed Woodpecker'},
+    {code:'bawwar',name:'Black-and-white Warbler'}]);
+  A.cancelStalledWork();A.showSection('sec-nvResults',{load:false});A.renderWatch();
+  await frames();
+  const copy=$('nvCopyBtn'),copyBox=copy.getBoundingClientRect();
+  check(!copy.closest('[hidden]') && copyBox.width>0 && copyBox.height>=44,
+    'F1184 Watch Markdown copy must be visible with a 44px touch target');
+  check($('nvBtn').closest('.row').hidden,'F1184 obsolete Watch loader must stay hidden');
+  copy.focus();
+  check(document.activeElement===copy,'F1184 Watch Markdown copy must be keyboard reachable');
+  record('sec-nvResults',{feature:'F1184',copyHeight:copyBox.height});
+  const clipboard=Object.getOwnPropertyDescriptor(navigator,'clipboard');
+  try {
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:()=>Promise.reject(new Error('Synthetic clipboard denial'))
+    }});
+    copy.click();await frames();
+    check(!$('nvCopyFallback').hidden && $('nvCopyText').value===A.watchlistMarkdown(),
+      'F1184 manual recovery must expose the current exact Markdown');
+    record('F1184 manual Watch Markdown recovery',{manualCopy:true});
+  } finally {
+    if(clipboard)Object.defineProperty(navigator,'clipboard',clipboard);
+    else delete navigator.clipboard;
+    A.renderWatch();
+  }
+  const highlights=taxa.slice(0,6).flatMap((bird,i)=>Array.from({length:i?1:3},(_,site)=>({
+    code:bird.code,name:bird.name,reports:4,distMi:5,locId:'LF1641'+i+site,
+    locName:'Representative Public Wildlife Observation Area '+i+site,
+    whenStr:new Date(now-(i*30+site*5+10)*60000).toLocaleString('sv-SE').slice(0,16),
+    subId:'SF1641'+i+site,count:1
+  })));
+  A.renderSurge([],[],[],highlights,[],{observations:'retained',deferPhotos:true,suppressNotifications:true});
+  const fullCount=$('surgeFeed').children.length;
+  A.showMenu();A.cancelStalledWork();A.updateRecentBirdGen();await frames();
+  const cards=[...$('recentBirdGenRows').children];
+  check(fullCount===8 && cards.length===5,'F1641 five representatives must preserve all eight Full site events');
+  check(cards.filter(row=>row.textContent.includes(taxa[0].name)).length===1,
+    'F1641 same bird/type must occupy only one highlight');
+  check(cards.some(row=>row.textContent.includes(taxa[4].name)),
+    'F1641 representative selection must precede the cap');
+  check(cards.every(row=>!row.textContent.includes('Representative Public')),
+    'F1641 Recent must retain compact bird-only presentation');
+  record('F1641 Recent species-type highlights',{fullCount,recentCount:cards.length});
   return out;
 };

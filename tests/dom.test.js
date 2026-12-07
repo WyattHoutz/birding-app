@@ -24,7 +24,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { JSDOM, VirtualConsole, requestInterceptor } = require('jsdom');
 const { IDBFactory } = require('fake-indexeddb');
-const { advancingFixtureDate } = require('../assets/fixture-clock');
+const { advancingFixtureDate, buildValidFixtureAt } = require('../assets/fixture-clock');
 
 const DEFAULT_TEST_TIMEOUT_MS = 120000;
 const MIGRATION_FIXTURE_AT = Date.UTC(2026, 8, 28, 19);
@@ -18435,6 +18435,167 @@ test('F1529 unavailable profile names are black noninteractive text while establ
   } finally {app.window.close();}
 });
 
+async function seedRetainedRankFixture(app,count=2,mutate=()=>{}) {
+  const A=app.window.__app,period=A.personalBoardPeriod(),name=A.getDisplayName();
+  const date=new Date(Date.now()-86400000).toISOString().slice(0,10),cache={};
+  for (const metric of ['spp','cl']) {
+    const request={region:'lower48',max:500,metric,rowLimit:metric==='spp'?500:undefined};
+    const data={region:'lower48',period,metric,profile:A.bcProfile(),ownerRevision:A.identityRevision(),
+      rows:Array.from({length:count},(_,i)=>({rank:i+1,name:'Retained '+metric+' '+i,
+        species:6000-i,checklists:10000-i})),readAt:date+'T12:00:00Z',
+      url:'https://ebird.org/top100?region=USA+Lower+48&year='+period+'&rankedBy='+metric+'&maxResults=500'};
+    mutate(data,metric,request);
+    cache[A.rankCacheOwnerKey(request,period,name)]={date,data};
+  }
+  app.window.localStorage.setItem(A.RANK_CACHE_KEY,JSON.stringify(cache));
+  await A.loadRankCache(true);
+  return date;
+}
+
+test('F1064 F1566 actual leaderboard paints retained metrics before held refresh and replaces them progressively', async t => {
+  for (const count of [2,500]) {
+    const held=[],requests=[];
+    let hold=true,fail=false;
+    const rows=label=>Array.from({length:count},(_,i)=>({rank:i+1,name:label+' '+i,
+      species:6000-i,checklists:10000-i}));
+    const app=await boot({sample:false,report:'lower48',storage:{ebird_personal_period_v1:'all'},fetch(url) {
+      if (!/top100/.test(url)) return [];
+      requests.push(new URL(url));
+      const metric=new URL(url).searchParams.get('rankedBy');
+      if (hold) return new Promise(resolve=>held.push({metric,url,resolve}));
+      return fail?{ok:false,status:503,text:async()=>''}:dualRankFixture(metric,rows('Fresh'), 'lower48','AAAA');
+    }});
+    let pending;
+    try {
+      const A=app.window.__app,period=A.personalBoardPeriod();
+      const date=await seedRetainedRankFixture(app,count,(data,metric,request)=>{
+        if(count===500 && metric==='spp') {
+          request.max=5000;request.rowLimit=5000;
+          data.url=data.url.replace('maxResults=500','maxResults=5000');
+        }
+      });
+      A.showSection('sec-rankBtn',{load:false});
+      const started=performance.now();
+      pending=A.loadRankings(true);
+      await waitFor(()=>held.some(row=>row.metric==='spp'),'held initial refresh');
+      assert.match(app.$('rankResults').textContent,/Retained spp 0/,
+        'matching retained board must be visible before the provider responds');
+      t.diagnostic(count+' retained rows first visible before provider release in '+(performance.now()-started).toFixed(1)+'ms');
+      assert.match(app.$('rankStatus').textContent,/cached.*updating/i);
+      assert.match(app.$('rankDiagnostics').textContent,new RegExp(date));
+      assert.doesNotMatch(app.$('rankDiagnostics').textContent,/refresh failed/);
+      assert.equal(app.$('rankBtn').disabled,false,'cached board remains usable during refresh');
+      const select=metric=>app.click(app.$('sec-rankBtn').querySelector('[data-rank-metric="'+metric+'"]'));
+      select('cl');
+      assert.match(app.$('rankResults').textContent,/Retained cl 0/,'both retained metrics remain selectable');
+      held.find(row=>row.metric==='spp').resolve(dualRankFixture('spp',rows('Fresh'),'lower48',period));
+      await waitFor(()=>held.some(row=>row.metric==='cl'),'held second metric');
+      assert.match(app.$('rankResults').textContent,/Retained cl 0/,
+        'fresh Species cannot erase still-pending retained Checklists');
+      select('spp');
+      assert.match(app.$('rankResults').textContent,/Fresh 0/);
+      assert.doesNotMatch(app.$('rankDiagnostics').textContent,/CACHED.*updating|STALE/);
+      hold=false;
+      held.find(row=>row.metric==='cl').resolve(dualRankFixture('cl',rows('Fresh'),'lower48',period));
+      await pending;pending=null;
+      select('cl');
+      assert.match(app.$('rankResults').textContent,/Fresh 0/);
+      assert.doesNotMatch(app.$('rankDiagnostics').textContent,/CACHED.*updating|STALE/,
+        'fresh second metric clears its retained freshness qualifier');
+      select('spp');
+      assert.deepEqual(requests.map(url=>[url.searchParams.get('rankedBy'),url.searchParams.get('maxResults')]).sort(),
+        [['cl','500'],['spp','500'],['spp','5000']],'cached-first display adds no provider reads');
+      fail=true;
+      await A.loadRankings(true);
+      assert.match(app.$('rankResults').textContent,/Fresh 0/,'failed refresh retains last successful rows');
+      assert.match(app.$('rankStatus').textContent,/Could not refresh all leaderboard sources/);
+      assert.match(app.$('rankDiagnostics').textContent,/STALE.*refresh failed/);
+      A.cancelStalledWork();
+    } finally {
+      hold=false;
+      held.forEach(row=>row.resolve(dualRankFixture(row.metric,rows('Cleanup'),'lower48','AAAA')));
+      if(pending)await pending;
+      app.window.close();
+    }
+  }
+});
+
+test('F1064 retained display rejects mismatched owner scope period metric coverage and malformed answers', async () => {
+  const changes={
+    profile:data=>{data.profile='another-local-profile';},
+    identity:data=>{data.ownerRevision++;},
+    region:data=>{data.region='US-WA';},
+    period:data=>{data.period='1900';},
+    metric:(data,metric)=>{data.metric=metric==='spp'?'cl':'spp';},
+    coverage:(data,metric,request)=>{request.max=100;request.rowLimit=100;},
+    empty:data=>{data.rows=[];},
+    inconsistent:data=>{data.rows[1].rank=0;},
+    future:data=>{data.readAt=new Date(Date.now()+86400000).toISOString();}
+  };
+  for (const [label,change] of Object.entries(changes)) {
+    const held=[];
+    let hold=true,pending;
+    const app=await boot({sample:false,report:'lower48',storage:{ebird_personal_period_v1:'all'},fetch(url) {
+      if (!/top100/.test(url)) return [];
+      if (hold) return new Promise(resolve=>held.push(resolve));
+      return {ok:false,status:503,text:async()=>''};
+    }});
+    try {
+      const A=app.window.__app;
+      await seedRetainedRankFixture(app,2,change);
+      A.showSection('sec-rankBtn',{load:false});
+      pending=A.loadRankings(true);
+      await waitFor(()=>held.length,label+' held provider');
+      assert.doesNotMatch(app.$('rankResults').textContent,/Retained/,label+' cannot paint before provider');
+      assert.doesNotMatch(app.$('rankStatus').textContent,/cached.*updating/i,
+        label+' cannot claim a qualified cached board');
+      hold=false;held.forEach(resolve=>resolve({ok:false,status:503,text:async()=>''}));
+      await pending;pending=null;
+      assert.doesNotMatch(app.$('rankResults').textContent,/Retained/,label+' cannot become a failed-refresh fallback');
+      assert.match(app.$('rankResults').textContent,/unavailable/);
+      A.cancelStalledWork();
+    } finally {
+      hold=false;held.forEach(resolve=>resolve({ok:false,status:503,text:async()=>''}));
+      if(pending)await pending;
+      app.window.close();
+    }
+  }
+});
+
+test('F1064 F1566 cached preparation yields the shell and retired navigation admits no provider or rows', async () => {
+  const app=await boot({sample:false,report:'lower48',storage:{ebird_personal_period_v1:'all'}});
+  const W=app.window,A=W.__app,raf=W.requestAnimationFrame;
+  let frames=[],pending;
+  async function frame() {
+    const callbacks=frames;frames=[];
+    callbacks.forEach(callback=>callback(W.performance.now()));
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  try {
+    await seedRetainedRankFixture(app);
+    A.showSection('sec-rankBtn',{load:false});
+    const before=app.state.fetches.filter(url=>/top100/.test(url)).length;
+    W.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+    pending=A.loadRankings(true);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(app.$('rankStatus').textContent,/Refreshing/,
+      'cached preparation waits for shell handoff');
+    assert.equal(app.$('navBack').disabled,false);
+    assert.equal(app.$('rankResults').querySelector('.rankrow'),null,'cached preparation waits for shell handoff');
+    await frame();
+    assert.equal(app.$('rankResults').querySelector('.rankrow'),null,'one frame is not a shell paint opportunity');
+    app.click(app.$('navBack'));
+    await frame();
+    W.requestAnimationFrame=raf;
+    await pending;pending=null;
+    assert.equal(app.state.fetches.filter(url=>/top100/.test(url)).length,before,
+      'retired shell cannot admit a provider read');
+    assert.equal(app.$('rankResults').querySelector('.rankrow'),null,'retired shell cannot publish cached rows');
+    assert.equal(app.$('rankBtn').disabled,false);
+    assert.equal(app.$('menuPanel').hidden,false);
+  } finally {W.requestAnimationFrame=raf;if(pending)await pending;A.cancelStalledWork();W.close();}
+});
+
 test('F1405 Top 100 paints the first Species page before Checklists or expanded rows settle', async () => {
   const rows = Array.from({length:500},(_,i)=>({rank:i+1,name:'Birder '+i,species:6000-i,checklists:10000-i}));
   const requests = [], releases = [];
@@ -18985,19 +19146,34 @@ test('F1528 January starts a separate year with one captured name, not the publi
   } finally { app.window.close(); }
 });
 
-test('F1528 rolled-over invalid source dates cannot become captured evidence', async () => {
-  const offset = Date.UTC(2027, 2, 5, 12) - Date.now();
+test('F1528 F1626 rolled-over invalid source dates cannot become captured evidence within genuine build validity', async () => {
+  const sandbox = {window:{}};
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(WWW,'build-info.js'),'utf8'),sandbox);
+  const at = buildValidFixtureAt(sandbox.window.__BUILD_INFO__,Date.UTC(2027,2,5,12));
+  const offset = at - Date.now(), today = new Date(at);
+  const year = String(today.getFullYear());
+  const months = ['Jan.','Feb.','Mar.','Apr.','May','Jun.','Jul.','Aug.','Sep.','Oct.','Nov.','Dec.'];
+  const invalid = 'Ruff (Feb. 31, '+year+')';
+  const valid = 'Ruff ('+months[today.getMonth()]+' '+today.getDate()+', '+year+')';
+  let recent = invalid;
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [Clock.now()])); }
     static now() { return Date.now() + offset; }
   }
   const app = await boot({ sample: false, Date: Clock, fetch: url => /top100/.test(url)
     ? dualRankFixture('spp', [{ rank: 1, name: 'Invalid date', profileId: 'Date1528',
-      species: 100, checklists: 200, recent: 'Ruff (Feb. 31, 2027)' }], 'US-WA', '2027') : [] });
+      species: 100, checklists: 200, recent }], 'US-WA', year) : [] });
   try {
     const A = app.window.__app;
-    await A.fetchRank({ region: 'US-WA', max: 500, rowLimit: 500, metric: 'spp' }, '2027', '', true);
-    assert.equal(Object.keys(A.rankBirdHistoryRead(A.rankingHistoryOwner('US-WA', '2027', 'spp', '')).people).length, 0);
+    assert.equal(A.rankRecentBirds({recent:invalid},null,{})[0].date,'',
+      'invalid calendar overflow cannot become a date');
+    await A.fetchRank({ region: 'US-WA', max: 500, rowLimit: 500, metric: 'spp' }, year, '', true);
+    const owner = A.rankingHistoryOwner('US-WA',year,'spp','');
+    assert.equal(Object.keys(A.rankBirdHistoryRead(owner).people).length,0);
+    recent = valid;
+    await A.fetchRank({ region: 'US-WA', max: 500, rowLimit: 500, metric: 'spp' }, year, '', true);
+    assert.equal(A.rankBirdHistoryRead(owner).people.Date1528[0].species,'Ruff',
+      'genuine unexpired acquisition still captures a valid calendar control');
   } finally { app.window.close(); }
 });
 
@@ -31673,6 +31849,77 @@ test('F1441/F1513 another site cannot replace the hotspot that earned Celebrity'
   } finally {app.window.close();}
 });
 
+test('F1641 Recent selects the newest canonical bird and type before the five-card cap without changing Full', async () => {
+  const app = await boot({sample:false});
+  try {
+    const A = app.window.__app;
+    const species = ['Brown Pelican','Ruff','Snowy Owl','Common Grackle','American Pipit','Solitary Sandpiper'];
+    const needs = species.flatMap((name,i) => Array.from({length:i ? 1 : 3},(_,site) => ({
+      code:['brnpel','ruff','snoowl','comgra','amepip','solsan'][i],name,reports:4,
+      whenStr:formatObsStamp(new Date(Date.now()-(i*30+site*5+10)*60000)),
+      locName:name+' public site '+site,locId:'LF1641'+i+site,distMi:5,
+      subId:'SF1641'+i+site,count:1
+    })));
+    const crowd = {code:'brnpel',name:'Brown Pelican',observers:6,checklists:8,ratio:5,
+      latest:formatObsStamp(new Date(Date.now()-15*60000)),loc:'Separate crowd site',
+      locId:'LCROWD1641',subId:'SCROWD1641',distMi:6,count:2};
+    A.renderSurge([crowd],[],[],needs,[],{observations:'retained',suppressNotifications:true});
+    const feed = app.$('surgeFeed'), full = [...feed.children];
+    assert.equal(full.filter(row=>row.dataset.alertKind==='need').length,8,
+      'Full retains every independently qualified Celebrity site');
+    A.updateRecentBirdGen();
+    const titles = () => [...app.$('recentBirdGenRows').children].map(row=>row.textContent);
+    assert.equal(titles().length,5,'five-card cap follows representative selection');
+    assert.match(titles()[0],/Brown Pelican/,'newest representative leads the highlights');
+    assert.equal(app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="need"]').length,4,
+      'repeated newest Celebrity sites cannot consume highlight slots');
+    assert.equal(app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="crowd"]').length,1,
+      'the same species can retain a different alert type');
+    assert.ok(titles().some(text=>text.includes('Common Grackle')),'five newest representatives survive');
+    assert.ok(!titles().some(text=>text.includes('American Pipit')),'older sixth representative is excluded');
+    const first = app.$('recentBirdGenRows').firstElementChild;
+    assert.doesNotMatch(first.textContent,/public site/,'compact bird-only presentation remains');
+    let opened;
+    full.forEach(row=>row.querySelector(':scope > .name').addEventListener('click',()=>{opened=row;}));
+    app.click(first.querySelector(':scope > .name'));
+    assert.equal(opened.dataset.surgeChecklist,'SF164100',
+      'newest qualifying site owns the working highlight destination');
+
+    // Exercise projection independently of the already chronological Full renderer.
+    full.reverse().forEach(row=>feed.appendChild(row));
+    const pelicans = full.filter(row=>row.dataset.alertKind==='need' && row.dataset.speciesCode==='brnpel');
+    app.window.__SEED_BIRDLIST__.reportAsParents = {
+      ...app.window.__SEED_BIRDLIST__.reportAsParents,brnpel1641:'brnpel'
+    };
+    pelicans[0].dataset.speciesCode = 'brnpel1641';
+    const ruff = full.find(row=>row.dataset.speciesCode==='ruff');
+    ruff.dataset.surgeLatest = Date.now()-86400001;
+    const owl = full.find(row=>row.dataset.speciesCode==='snoowl');
+    owl.dataset.surgeLatest = Date.now()+60000;
+    A.updateRecentBirdGen();
+    assert.equal(app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="need"]').length,4,
+      'canonical form and parent share one species/type representative');
+    assert.equal([...app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="need"]')]
+      .filter(row=>row.textContent.includes('Brown Pelican')).length,1,
+      'canonical form and parent cannot occupy two highlights');
+    assert.ok(!titles().some(text=>/Ruff|Snowy Owl/.test(text)),'24-hour and future eligibility remain');
+    assert.match(titles()[0],/Brown Pelican/,'representatives are newest first independent of source order');
+    assert.deepEqual(new Set(feed.children),new Set(full),'Recent never removes Full events');
+    const unkeyed = full.slice(0,3);
+    unkeyed.forEach((row,i)=>{
+      row.dataset.speciesCode='';
+      row.dataset.speciesName='';
+      row.dataset.alertKind=i<2?'patch':'foy';
+      row.dataset.surgeLatest=Date.now()-(i+1)*1000;
+    });
+    A.updateRecentBirdGen();
+    assert.equal(app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="patch"]').length,2,
+      'location-only alerts must not collapse through an empty species key');
+    assert.equal(app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="foy"]').length,1,
+      'grouped alerts without one species retain their event');
+  } finally {app.window.close();}
+});
+
 test('F1513 actual and retained Celebrity cards keep both sites and their public reporting hotspots', async () => {
   const database = new IDBFactory();
   const app = await boot({sample:false,indexedDB:database});
@@ -31689,8 +31936,8 @@ test('F1513 actual and retained Celebrity cards keep both sites and their public
       assert.match(surgeEvidence(card).querySelector('.surgefacts').textContent,/x4/);
     }
     view.window.__app.updateRecentBirdGen();
-    assert.equal(view.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="need"]').length,2,
-      'Home must not collapse the two location-specific events');
+    assert.equal(view.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="need"]').length,1,
+      'F1641 highlights retain one species/type representative without changing Full sites');
   }
   try {
     const A = app.window.__app;
@@ -41988,6 +42235,53 @@ test('editing the watchlist moves species in and out of the seen set', async () 
   app.window.close();
 });
 
+test('F1184 visible Watch Markdown copy preserves order and profile, with empty and manual recovery', async () => {
+  const app = await boot({storage:{ebird_watchlist_v1:'[]'}});
+  try {
+    const A=app.window.__app, copied=[], owner=A.bcProfile();
+    await A.setWatchlist([{code:'ruff',name:'Ruff'},{code:'snoowl',name:'Snowy Owl'}]);
+    app.open(/Watch List/);
+    const button=app.$('nvCopyBtn');
+    assert.equal(button.closest('[hidden]'),null,'copy must survive heading-refresh transformation');
+    assert.equal(app.$('nvBtn').closest('.row').hidden,true,'obsolete loader stays hidden');
+    assert.match(button.textContent,/Copy Watch List as Markdown/);
+    button.focus();
+    assert.equal(app.document.activeElement,button,'copy is keyboard reachable');
+    Object.defineProperty(app.window.navigator,'clipboard',{configurable:true,value:{
+      writeText:async text=>{copied.push(text);}
+    }});
+    app.click(button);
+    await new Promise(setImmediate);
+    assert.equal(copied.at(-1),'# Birds Requiring Additional Verification\n\n1. Ruff\n2. Snowy Owl\n');
+    assert.match(app.$('nvStatus').textContent,/Copied 2 species.*not a restorable backup/);
+    app.window.navigator.clipboard.writeText=()=>Promise.reject(new Error('Synthetic clipboard failure'));
+    app.click(button);
+    await new Promise(setImmediate);
+    assert.equal(app.$('nvCopyFallback').hidden,false,'clipboard denial exposes exact copyable Markdown');
+    assert.equal(app.$('nvCopyText').value,copied.at(-1));
+    assert.equal(app.$('nvCopyText').readOnly,true);
+    assert.equal(app.$('nvCopyText').selectionEnd,app.$('nvCopyText').value.length);
+    assert.match(app.$('nvStatus').textContent,/Could not reach the clipboard/);
+    let reject;
+    app.window.navigator.clipboard.writeText=()=>new Promise((resolve,no)=>{reject=no;});
+    app.click(button);
+    app.window.localStorage.setItem(A.BC_PROFILE_PTR,'alternate');
+    A.renderWatch();
+    reject(new Error('Retired clipboard failure'));
+    await new Promise(setImmediate);
+    assert.equal(app.$('nvCopyFallback').hidden,true,'retired profile cannot publish fallback text');
+    assert.equal(app.$('nvCopyText').value,'');
+    await A.setWatchlist([]);
+    app.window.navigator.clipboard.writeText=async text=>{copied.push(text);};
+    app.click(button);
+    await new Promise(setImmediate);
+    assert.equal(copied.at(-1),'# Birds Requiring Additional Verification\n\n\n');
+    assert.match(app.$('nvStatus').textContent,/Copied 0 species/);
+    app.window.localStorage.setItem(A.BC_PROFILE_PTR,owner);
+    assert.deepEqual(arr(A.getWatchlist(),row=>row.code),['ruff','snoowl'],'copy never changes saved Watch data');
+  } finally {app.window.close();}
+});
+
 test('the watchlist is reorderable, de-duplicated, and exportable', async () => {
   const app = await boot({ storage: { ebird_watchlist_v1: '[]' } });
   const A = app.window.__app;
@@ -44415,7 +44709,7 @@ test('F1117 actual hotspot acquisition paints warm and late rarity without visit
   }
 });
 
-test('F1006 Recent Bird Gen keeps each matched Favorite Patch name, age and navigation', async () => {
+test('F1006 F1641 Recent keeps the newest Favorite Patch name age and navigation while Full keeps both sites', async () => {
   const app = await boot();
   try {
     const A = app.window.__app;
@@ -44434,7 +44728,9 @@ test('F1006 Recent Bird Gen keeps each matched Favorite Patch name, age and navi
       observations: 'ok', favorites: 'partial', suppressNotifications: true,
     }, [], rows);
     const previews = [...app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="favorite"]')];
-    assert.equal(previews.length, 2);
+    assert.equal(previews.length, 1,'Recent selects one newest species/type highlight');
+    assert.equal(app.$('surgeFeed').querySelectorAll('[data-alert-kind="favorite"]').length,2,
+      'Full retains distinct Favorite sites');
     const matched = [];
     previews.forEach((row) => {
       assert.match(row.textContent, /FAVORITE PATCH/);
@@ -44449,10 +44745,10 @@ test('F1006 Recent Bird Gen keeps each matched Favorite Patch name, age and navi
       assert.ok(row.querySelector('.recent-birdgen-time').textContent.trim());
       assert.equal(row.querySelector(':scope > .name').getAttribute('role'), 'link');
     });
-    assert.deepEqual(matched.sort(), names.slice().sort());
+    assert.deepEqual(matched,[names[0]],'newest Favorite site owns the highlight');
     assertSurgeDiagnostic(app, /Favorite patch feeds failed/i);
     assert.equal(app.$('surgeResults').dataset.sourceFavorites, 'partial');
-    app.click(previews[1].querySelector(':scope > .name'));
+    app.click(previews[0].querySelector(':scope > .name'));
     assert.equal(app.$('sec-stakeHsBtn').hidden, false);
     assert.deepEqual(app.state.errors, []);
   } finally { app.window.close(); }
@@ -87890,6 +88186,68 @@ test('F1640 actual Leaflet viewport survives late fit and same-scope Recent repa
   } finally {L.map=create;app.window.close();}
 });
 
+test('F1640 Busy and Cold pending source clears retain the chosen map viewport', async () => {
+  for (const coldOnly of [false,true]) {
+    const held=[];
+    let hold=true;
+    const point={locId:'L1640PENDING',locName:'Pending map marsh',lat:47.76,lng:-122.17,
+      subnational2Code:'US-WA-033',subnational1Code:'US-WA',numSpeciesAllTime:200};
+    const app=await boot({sample:false,fetch(url) {
+      if (hold && /ref\/hotspot\/US-WA-/.test(url))
+        return new Promise(resolve=>held.push(()=>resolve([point])));
+      if (/ref\/hotspot\/US-WA-/.test(url)) return [point];
+      return [];
+    }});
+    const L=app.window.L,create=L.map;
+    let map;
+    try {
+      const A=app.window.__app,id=coldOnly?'coldMap':'hotMap';
+      A.showSection(coldOnly?'coldPanel':app.$('hotBtn').closest('section').id,{load:false});
+      L.map=function(...args){const result=create.apply(this,args);if(args[0].parentNode.id===id)map=result;return result;};
+      const render=()=>A.renderDestinations([point],app.$(id),app.$(coldOnly?'coldResults':'hotResults'),true);
+      render();
+      map.setView([47.9,-122.3],13);
+      const center=map.getCenter();
+      const pending=coldOnly?A.runColdPatchScan({}):A.runHotspotScan({});
+      await waitFor(()=>held.length,'actual pending patch source');
+      assert.equal(app.$(id).querySelector('.mapcanvas'),null,'pending scan removes stale pins');
+      hold=false;held.splice(0).forEach(release=>release());
+      await pending;
+      render();
+      await new Promise(resolve=>setTimeout(resolve,130));
+      assert.equal(map.getZoom(),13,'pending patch source clear retains user zoom');
+      assert.ok(map.project(center).distanceTo(map.project(map.getCenter()))<=1,
+        'pending patch source clear retains user pan');
+      A.cancelStalledWork();
+    } finally {hold=false;held.forEach(release=>release());L.map=create;app.window.close();}
+  }
+});
+
+test('F1640 saved-location summary repaint preserves zoom but a changed saved point reframes', async () => {
+  const app=await boot({sample:false});
+  const L=app.window.L,create=L.map;
+  let map;
+  try {
+    const A=app.window.__app;
+    L.map=function(...args){const result=create.apply(this,args);if(args[0].parentNode.id==='homeSavedMap')map=result;return result;};
+    const repaint=()=>{A.openSavedLocationEditor('home');app.click(app.$('clearHomeBtn'));};
+    repaint();
+    map.setView([47.9,-122.3],15);
+    const center=map.getCenter();
+    repaint();
+    await new Promise(resolve=>setTimeout(resolve,130));
+    assert.equal(map.getZoom(),15,'same saved point summary retains chosen zoom');
+    assert.ok(map.project(center).distanceTo(map.project(map.getCenter()))<=1,
+      'same saved point summary retains chosen pan');
+    app.window.localStorage.setItem(A.homeKey('lat'),'48.1');
+    repaint();
+    await new Promise(resolve=>setTimeout(resolve,130));
+    assert.equal(map.getZoom(),12,'changed saved point uses initial single-point framing');
+    assert.ok(Math.abs(map.getCenter().lat-48.1)<.01,'changed saved point moves the viewport');
+    A.cancelStalledWork();
+  } finally {L.map=create;app.window.close();}
+});
+
 test('F1639 Find previews the resolved address before pointer or Enter confirmation', async () => {
  for (const enter of [false,true]) {
    const app=await boot({sample:false,fetch(url) {
@@ -88127,6 +88485,46 @@ test('F1633 actual custom-region Pro sources never substitute the legacy Washing
   }
 });
 
+test('F1637 guest leaderboard rows use only unambiguous name evidence without inventing profile identities', async () => {
+  const app=await boot({sample:false,fetch(url) {
+    if (/\/top100\?/.test(url)) return dualRankFixture('spp',[
+      {rank:1,name:'First Birder',species:200,checklists:10},
+      {rank:2,name:'Second Birder',species:190,checklists:10},
+      {rank:3,name:'Duplicate Name',species:180,checklists:10},
+      {rank:4,name:'Duplicate Name',species:170,checklists:10}
+    ],'US-WA',new Date().getFullYear());
+    const data=f1633Source(url);
+    if (/\/product\/lists\/US-WA\?/.test(url)) return [...data,{
+      subId:'SGUEST-UNKNOWN',profileId:'not-on-roster',userDisplayName:'First Birder',
+      locId:'LPROB',isoObsDate:recentObsStamp(1)
+    },{
+      subId:'SGUEST-AMBIGUOUS',userDisplayName:'Duplicate Name',
+      locId:'LPROA',isoObsDate:recentObsStamp(1)
+    }];
+    return data;
+  }});
+  try {
+    const A=app.window.__app;
+    A.showSection('sec-patchBtn',{load:false});
+    const data=await A.loadChoicePatches();
+    assert.ok(data,app.$('patchStatus').textContent);
+    assert.equal(data.matched,2,'guest roster must not discard uniquely named evidence solely for absent profile links');
+    assert.ok(arr(data.birders).every(row=>row.profileId===''),'local UI keys are not provider profile identities');
+    assert.equal(new Set(arr(data.birders).map(row=>row.id)).size,4,'duplicate-name roster rows retain separate UI targets');
+    const leaders=A.proPatchLeaders(data);
+    assert.equal(leaders.find(row=>row.n==='First Birder').best.locId,'LPROA',
+      'an unknown explicit source profile must not fall back to a matching name');
+    assert.deepEqual(arr(data.birders).filter(row=>row.n==='Duplicate Name').map(row=>row.t),[0,0],
+      'ambiguous guest display names remain unplaced');
+    assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared="LPROA"] .pro-member').length,2);
+    assert.equal(app.$('patchResults').querySelectorAll('.patchwho').length,2);
+    app.click(app.$('patchResults').querySelector('.patchwho'));
+    assert.equal(app.$('patchDetail').hidden,false,'name-only roster rows still open the owned local detail');
+    assert.match(app.$('patchDetailBody').textContent,/Near primary marsh/);
+    A.cancelStalledWork();
+  } finally {app.window.close();}
+});
+
 test('F1633 ambiguous source names stay unplaced while explicit profile identities stay separate', async () => {
   const app=await boot({sample:false});
   try {
@@ -88144,10 +88542,11 @@ test('F1633 ambiguous source names stay unplaced while explicit profile identiti
     ]}],scope);
     assert.equal(data.board,3,'missing profile identity is reported, not silently dropped from roster');
     assert.equal(data.grand,4,'unattributed source visits still belong to the unchanged population baseline');
-    assert.deepEqual(arr(data.birders).map(row=>row.t),[1,1,0],
-      'ambiguous display-name evidence cannot merge identities or invent attribution');
-    assert.deepEqual(arr(data.unmatched),['No Identity']);
-    assert.equal(A.proPatchShared(A.proPatchLeaders(data))[0].members.length,2);
+    assert.deepEqual(arr(data.birders).map(row=>row.t),[1,1,1],
+      'ambiguous display names cannot merge identities; unique name-only rows can match');
+    assert.deepEqual(arr(data.unmatched),[]);
+    assert.equal(data.birders[2].profileId,'','name attribution does not invent a provider profile');
+    assert.equal(A.proPatchShared(A.proPatchLeaders(data))[0].members.length,3);
   } finally {app.window.close();}
 });
 

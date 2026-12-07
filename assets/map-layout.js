@@ -107,14 +107,41 @@ async function mapLayout(scan, mutation) {
     check(document.querySelector('footer a[href="https://leafletjs.com"]'),'F1394 Leaflet footer credit missing',{});
     check(!/Leaflet/.test(credits.textContent),'F1394 optional Leaflet credit belongs only in the footer',{});
     const maps=[];
-    for(const id of ['destMap','excMap','hotMap','coldMap','cklMap','quickMap','favMap','spLookupMap']) {
+    for(const id of ['destMap','excMap','tripMap','hotMap','coldMap','cklMap','quickMap','favMap','spLookupMap']) {
       const host=document.getElementById(id);if(!host)throw new Error('Missing map '+id);
       const section=host.closest('section');A.showSection(section.id,{load:false});
-      A.renderDestinations([],host,section.querySelector('ul')||document.getElementById('destResults'),true);
-      await paint();
-      const viewport=host.querySelector('.mapcanvas'), r=box(viewport), ratio=id==='spLookupMap'?8/7:8/5;
-      check(r.width>0&&Math.abs(r.width/r.height-ratio)<.025,'F1395 shared viewport ratio mismatch',{id,...r});
-      maps.push({id,...r});
+      // The legacy route section is intentionally absent from the active menu.
+      if(id==='tripMap')section.hidden=false;
+      const createMap=window.L.map;
+      let currentMap;
+      try {
+        window.L.map=function(...args){currentMap=createMap.apply(this,args);return currentMap;};
+        const repaint=()=>id==='tripMap'
+          ? A.renderRoute({stops:destinations.map(row=>({...row,leg:10})),total:10},A.activeSavedBase(),
+            host,document.getElementById('tripResults'),document.getElementById('tripStatus'))
+          : A.renderDestinations(destinations,host,section.querySelector('ul')||document.getElementById('destResults'),true);
+        repaint();
+        await paint();
+        const viewport=host.querySelector('.mapcanvas'),r=box(viewport),ratio=id==='spLookupMap'?8/7:8/5;
+        check(r.width>0&&Math.abs(r.width/r.height-ratio)<.025,'F1395 shared viewport ratio mismatch',{id,...r});
+        const beforeZoom=currentMap.getZoom();
+        host.querySelector('.leaflet-control-zoom-in').click();
+        await new Promise(resolve=>setTimeout(resolve,130));
+        check(currentMap.getZoom()===beforeZoom+1,'F1640 '+id+' plus survives late automatic fit',
+          {beforeZoom,actualZoom:currentMap.getZoom()});
+        host.querySelector('.leaflet-control-zoom-out').click();
+        await new Promise(resolve=>setTimeout(resolve,130));
+        check(currentMap.getZoom()===beforeZoom,'F1640 '+id+' minus survives late automatic fit',
+          {beforeZoom,actualZoom:currentMap.getZoom()});
+        currentMap.panBy([25,15],{animate:false});
+        const center=currentMap.getCenter(),zoom=currentMap.getZoom();
+        repaint();
+        await new Promise(resolve=>setTimeout(resolve,130));
+        check(currentMap.getZoom()===zoom
+          &&currentMap.project(center).distanceTo(currentMap.project(currentMap.getCenter()))<=1,
+          'F1640 '+id+' viewport survives shared-renderer repaint',{zoom,actualZoom:currentMap.getZoom()});
+        maps.push({id,...r,retainedZoom:zoom});
+      } finally {window.L.map=createMap;}
     }
     A.showSection(document.getElementById('recentMap').closest('section').id,{load:false});
     A.clearChaseCache();
@@ -201,6 +228,29 @@ async function mapLayout(scan, mutation) {
     finally{window.L=savedL;}
     const fallback=document.querySelector('#recentMap .mapcanvas svg'), fallbackBox=fallback&&box(fallback);
     check(fallbackBox&&fallbackBox.height>0,'F1395 SVG fallback collapsed',fallbackBox);
+    const savedMapConstructor=window.L.map;
+    let savedLocationMap;
+    try {
+      window.L.map=function(...args){
+        const map=savedMapConstructor.apply(this,args);
+        if(args[0].parentNode.id==='homeSavedMap')savedLocationMap=map;
+        return map;
+      };
+      const repaint=()=>{A.openSavedLocationEditor('home');document.getElementById('clearHomeBtn').click();};
+      repaint();await paint();
+      const host=document.getElementById('homeSavedMap');
+      check(host.getBoundingClientRect().height>0,'F1640 saved Home map is visible',{});
+      const zoom=savedLocationMap.getZoom();
+      host.querySelector('.leaflet-control-zoom-in').click();
+      savedLocationMap.panBy([25,15],{animate:false});
+      const center=savedLocationMap.getCenter();
+      repaint();
+      await new Promise(resolve=>setTimeout(resolve,160));
+      check(savedLocationMap.getZoom()===zoom+1
+        &&savedLocationMap.project(center).distanceTo(savedLocationMap.project(savedLocationMap.getCenter()))<=1,
+        'F1640 saved Home summary retains user viewport',{zoom,actualZoom:savedLocationMap.getZoom()});
+      maps.push({id:'homeSavedMap',...box(host.querySelector('.mapcanvas')),retainedZoom:savedLocationMap.getZoom()});
+    } finally {window.L.map=savedMapConstructor;}
     out.push(Object.assign(scan('F1392-F1395 actual maps and chooser'),{mapGeometry:{zoomState,sampled,choices,escaped,filters,mapBox,creditBox,maps,recentBox,fallbackBox}}));
   }catch(error){out.push({label:'F1392-F1395 map geometry',fixtureError:error.message});}
   finally{

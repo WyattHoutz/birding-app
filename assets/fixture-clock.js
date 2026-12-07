@@ -19,4 +19,13 @@ function advancingFixtureDate(RealDate, at) {
   };
 }
 
-module.exports = { withFixtureClock, advancingFixtureDate };
+function buildValidFixtureAt(info, preferred = Date.now()) {
+  if (info && info.channel === 'production') return preferred;
+  const start = Date.parse(info && info.builtAt), end = Date.parse(info && info.expiresAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    throw new Error('Calendar fixture requires genuine valid build dates');
+  }
+  return preferred >= start && preferred < end ? preferred : start + Math.min(3600000, (end - start) / 2);
+}
+
+module.exports = { withFixtureClock, advancingFixtureDate, buildValidFixtureAt };

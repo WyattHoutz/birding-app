@@ -710,6 +710,7 @@
     .row > button, .row > .secondary {
       max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere;
     }
+    #nvCopyBtn { min-height: 44px; }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; padding: 0; }
     /* The page may only ever scroll VERTICALLY. A single overflowing box used
@@ -4807,8 +4808,12 @@
       <ul id="nvFound" class="obs picklist"></ul>
       <div class="row">
         <button id="nvBtn">Check for recent reports</button>
-        <button id="nvCopyBtn" class="secondary" type="button">📋 Copy for birdlist-needsverification.md</button>
       </div>
+      <div class="row"><button id="nvCopyBtn" class="secondary" type="button">Copy Watch List as Markdown</button></div>
+      <p class="hint">Copies this profile's ordered list as text, not a restorable backup.</p>
+      <label id="nvCopyFallback" hidden>Watch List Markdown — select and copy manually
+        <textarea id="nvCopyText" readonly rows="6"></textarea>
+      </label>
       <div id="nvScope" class="nvscope"></div>
       <div id="nvStatus" class="status">Your tentative IDs awaiting a confirmation sighting. Needs proof keeps them in verification targets without subtracting them from official personal-list totals.</div>
       <ul id="nvResults" class="obs favlist"></ul>
@@ -6091,7 +6096,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.25.0';
+      var APP_VERSION = '2.26.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -27397,6 +27402,8 @@
         });
       }
       function renderWatch() {
+        $('nvCopyFallback').hidden = true;
+        $('nvCopyText').value = '';
         syncWatchEvidence();
         if (getWatchlist().length) requestWatchRegionIndex();
         var all = getWatchlist(), scoped = watchlistForScope().slice().sort(function (a, b) {
@@ -39105,9 +39112,21 @@
         try {
           var cache = rankCacheEntries();
           var entry = cache[rankCacheOwnerKey(rr, period, name)];
+          var data = entry && entry.data;
+          var read = Date.parse(data && data.readAt || entry && entry.date);
           return entry && rankSourceMatches(entry.data, rr.region, period, rr.metric || 'spp')
+            && data.profile === rr.ownerProfile && data.ownerRevision === rr.ownerRevision
+            && Array.isArray(data.rows) && rankRowsConsistent(data, rr.metric || 'spp')
+            && isFinite(read) && read <= Date.now()
             ? entry : null;
         } catch (e) { return null; }
+      }
+      function rankRetainedForDisplay(rr, period, name) {
+        var wider = !rr.authenticated && rr.metric === 'spp' && rr.max === 500
+          ? rankLastGood(Object.assign({}, rr, {max:5000,rowLimit:5000}), period, name) : null;
+        var exact = rankLastGood(rr, period, name);
+        return wider && (!exact || Date.parse(wider.data.readAt || wider.date)
+          >= Date.parse(exact.data.readAt || exact.date)) ? wider : exact;
       }
       var _rankDiagnosticSequence = 0;
       function rankDiagnostic(stage, counts) {
@@ -40225,7 +40244,7 @@
             var request = Object.assign({}, rr, { metric: metric,
               rowLimit: metric === 'spp' ? (rr.rowLimit || 500) : undefined });
             return rankBoardRead(request, period, name, force, onStatus)
-              .then(function (data) { pair.boards[metric] = data; })
+              .then(function (data) { pair.boards[metric] = data; delete pair.stale[metric]; })
               .catch(function (e) {
                 pair.failures[metric] = e.message || 'Could not read the board.';
                 var retained = rankLastGood(request, period, name);
@@ -40279,7 +40298,8 @@
           var nearby = document.createElement('div');
           nearby.className = 'ranknearby';
           nearby.innerHTML = rankNearbyHTML(selected, region, period, name,
-            pair.stale && pair.stale[_rankMetric], _rankMetric);
+            pair.stale && pair.stale[_rankMetric], _rankMetric,
+            pair.pending && pair.pending[_rankMetric]);
           var diagnostics = $('rankDiagnostics');
           diagnostics.querySelectorAll('.ranksource,.rankcoverage').forEach(function (node) { node.remove(); });
           var source = nearby.querySelector('.ranksource');
@@ -40356,9 +40376,11 @@
         var revision = identityRevision(), navigation = _navGeneration, cancellation = _workCancelGeneration;
         authenticated = authenticated === true;
         var btn = $('rankBtn'), st = $('rankStatus');
-        var boardKey = region + '|' + year + '|' + name + '|' + owner;
+        var boardKey = region + '|' + year + '|' + name + '|' + owner + '|' + revision;
         if ($('rankResults').dataset.boardKey !== boardKey) {
           $('rankResults').innerHTML = ''; $('rankSummary').innerHTML = '';
+          var previousWidget = document.querySelector('.rankcurrent-widget');
+          if (previousWidget) previousWidget.remove();
           if ($('rankCountWarning')) $('rankCountWarning').remove();
           if ($('rankCountAlert')) $('rankCountAlert').remove();
           $('rankDiagnostics').querySelectorAll('.ranksource,.rankcoverage').forEach(function (node) { node.remove(); });
@@ -40368,7 +40390,8 @@
         btn.disabled = true; st.textContent = force ? 'Refreshing the leaderboard…' : 'Loading the leaderboard…';
         var baseRequest = ownedRankRequest({ key: rr.key, region: region, max: max, rowLimit: 500,
           authenticated:!!authenticated, alive:current });
-        var expansion = null, phase = st.textContent, started = Date.now();
+        var expansion = null, phase = st.textContent, started = Date.now(), retainedPair = null;
+        var metrics = [_rankMetric, _rankMetric === 'spp' ? 'cl' : 'spp'];
         function current() {
           return generation === _rankLoadGeneration && getRankScope().region === region
             && bcProfile() === owner && identityRevision() === revision && getDisplayName() === name
@@ -40383,6 +40406,13 @@
         var timer = setInterval(function () { status(phase); }, 1000);
         function paint(pair) {
           if (!current()) return;
+          if (retainedPair && pair !== retainedPair) metrics.forEach(function (metric) {
+            if (!pair.boards[metric] && (pair.pending[metric] || pair.failures[metric])
+                && retainedPair.boards[metric]) {
+              pair.boards[metric] = retainedPair.boards[metric];
+              pair.stale[metric] = retainedPair.stale[metric];
+            }
+          });
           _rankPair = pair;
           renderRankPair(pair, region, year, name);
           $('rankResults').dataset.boardKey = boardKey;
@@ -40392,30 +40422,53 @@
           }
         }
         status(phase);
-        return fetchRankPair(baseRequest, year, name, force, status,
-          [_rankMetric, _rankMetric === 'spp' ? 'cl' : 'spp'], function (pair, metric) {
-            if (!current()) return;
-            paint(pair);
-            var species = pair.boards.spp;
-            if (metric !== 'spp' || !species || pair.stale.spp || expansion) return;
-            if (!force && /[?&]maxResults=5000(?:&|$)/.test(species.url || '')) return;
-            status((force ? 'Refreshing · ' : '') + species.rows.length
-              + ' Species rows loaded; loading up to 5,000');
-            expansion = function () { return fetchRankPair(Object.assign({}, baseRequest, { max: 5000, rowLimit: 5000 }),
-              year, name, force, status, ['spp']).then(function (extended) {
-                if (!current()) return;
-                if (extended.boards.spp && !extended.failures.spp
-                    && extended.boards.spp.rows.length >= pair.boards.spp.rows.length) {
-                  pair.boards.spp = extended.boards.spp;
-                } else {
-                  pair.extendedFailure = extended.failures.spp || 'The expanded source returned fewer rows than the first page.';
-                }
-                paint(pair);
-              }); };
-            return new Promise(function (resolve) {
-              requestAnimationFrame(function () { requestAnimationFrame(resolve); });
+        var shellReady = phaseTimed('rank.shell-wait', function () {
+          var frame = window.requestAnimationFrame || function (fn) { setTimeout(fn, 0); };
+          return new Promise(function (resolve) { frame(function () { frame(resolve); }); });
+        })();
+        return shellReady.then(function () { return current() ? loadRankCache() : null; })
+          .then(function () {
+            if (!current()) return null;
+            retainedPair = {boards:{},failures:{},stale:{},pending:{},coverage:''};
+            metrics.forEach(function (metric) {
+              retainedPair.pending[metric] = true;
+              var request = Object.assign({}, baseRequest, {metric:metric,
+                rowLimit:metric === 'spp' ? 500 : undefined});
+              var retained = rankRetainedForDisplay(request, year, name);
+              if (!retained) return;
+              retainedPair.boards[metric] = retained.data;
+              retainedPair.stale[metric] = retained.data.readAt || retained.date;
+            });
+            if (Object.keys(retainedPair.boards).length) {
+              retainedPair.coverage = 'Cached source rows retained while matching sources update.';
+              paint(retainedPair);
+              status('Cached leaderboard · updating…');
+            }
+            return fetchRankPair(baseRequest, year, name, force, status, metrics, function (pair, metric) {
+              if (!current()) return;
+              paint(pair);
+              var species = pair.boards.spp;
+              if (metric !== 'spp' || !species || pair.stale.spp || expansion) return;
+              if (!force && /[?&]maxResults=5000(?:&|$)/.test(species.url || '')) return;
+              status((force ? 'Refreshing · ' : '') + species.rows.length
+                + ' Species rows loaded; loading up to 5,000');
+              expansion = function () { return fetchRankPair(Object.assign({}, baseRequest, { max: 5000, rowLimit: 5000 }),
+                year, name, force, status, ['spp']).then(function (extended) {
+                  if (!current()) return;
+                  if (extended.boards.spp && !extended.failures.spp
+                      && extended.boards.spp.rows.length >= pair.boards.spp.rows.length) {
+                    pair.boards.spp = extended.boards.spp;
+                  } else {
+                    pair.extendedFailure = extended.failures.spp || 'The expanded source returned fewer rows than the first page.';
+                  }
+                  paint(pair);
+                }); };
+              return new Promise(function (resolve) {
+                requestAnimationFrame(function () { requestAnimationFrame(resolve); });
+              });
             });
           }).then(function (pair) {
+            if (!pair || !current()) return;
             return Promise.resolve(current() && expansion ? expansion() : null).then(function () {
               var mismatch = current() && rankCountMismatch(pair.boards.spp, region, year, name);
               if (!mismatch || force || pair.failures.spp || _rankCountRechecks[mismatch.key]) return;
@@ -40466,7 +40519,7 @@
           });
       }
 
-      function rankNearbyHTML(data, region, period, name, stale, metric) {
+      function rankNearbyHTML(data, region, period, name, stale, metric, pending) {
         metric = metric === 'cl' ? 'cl' : 'spp';
         var field = metric === 'cl' ? 'checklists' : 'species';
         var metricLabel = metric === 'cl' ? 'Checklists' : 'Species';
@@ -40499,7 +40552,7 @@
         var coverage = '<p class="hint ranksource">' + esc(rankRegionName(region)) + ' · ' + metricLabel + ' · '
           + esc(period) + ' · ' + rows.length + ' rows returned'
           + (data.readAt ? ' · read ' + esc(data.readAt) : ' · read time unavailable')
-          + (stale ? ' · STALE — refresh failed' : '')
+          + (stale ? pending ? ' · CACHED — updating' : ' · STALE — refresh failed' : '')
           + (prefix ? ' · Session user matched by display name' : '') + '</p>';
         if (!own || !Number.isInteger(own[field]) || own[field] < 0
             || !Number.isInteger(own.rank) || own.rank < 1) {
@@ -41107,11 +41160,13 @@
         (board.rows || []).forEach(function (row,index) {
           var rank = Number(row.rank), id = String(row.profileId || '');
           if (!(rank >= 1 && rank <= 100) || id && identities[id]) return;
-          var birder = {id:id || 'unavailable-'+index,n:row.name,r:rank,t:0,p:[],visits:Object.create(null)};
+          // Name-only rows need a local target, not a fabricated provider profile.
+          var birder = {id:id || 'roster-row.'+index,profileId:id,
+            n:row.name,r:rank,t:0,p:[],visits:Object.create(null)};
           if (id) identities[id] = birder;
           roster.push(birder);
           var key = patchNameKey(row.name);
-          (byName[key] || (byName[key] = [])).push(birder);
+          if (key) (byName[key] || (byName[key] = [])).push(birder);
         });
         if (!roster.length) throw new Error('Current-region top-100 identities are unavailable.');
         parts.forEach(function (part) {
@@ -41134,7 +41189,7 @@
             if (isFinite(time) && time > 0) dates.push(stamp);
             var candidates = byName[patchNameKey(row.userDisplayName)] || [];
             var birder = row.profileId ? identities[row.profileId]
-              : candidates.length === 1 && identities[candidates[0].id] ? candidates[0] : null;
+              : candidates.length === 1 ? candidates[0] : null;
             if (!birder) return;
             birder.t++;
             var visit = birder.visits[loc] || (birder.visits[loc] = [loc,0,0]);
@@ -47786,10 +47841,10 @@
             cachedResult = cached;
             if (cached) paint(cached);
             else {
-              clearMap($('hotMap'));
+              clearMap($('hotMap'), true);
               $('hotResults').innerHTML = '';
               if (quickOrigin === 'home') {
-                clearMap($('coldMap'));
+                clearMap($('coldMap'), true);
                 $('coldResults').innerHTML = '';
               }
             }
@@ -47938,7 +47993,7 @@
                 cachedResult = cached;
                 paint(cached);
               } else {
-                clearMap($('coldMap'));
+                clearMap($('coldMap'), true);
                 $('coldResults').innerHTML = '';
               }
               if (!opts.force && store.raw) return store.raw;
@@ -61344,7 +61399,18 @@
           ? [].slice.call(feed.children).filter(function (row) {
             var time = Number(row.getAttribute('data-surge-latest'));
             return isFinite(time) && time > 0 && time <= now && now - time <= 86400000;
-          }).slice(0, 5) : [];
+          }).sort(function (a, b) {
+            return Number(b.getAttribute('data-surge-latest')) - Number(a.getAttribute('data-surge-latest'));
+          }) : [];
+        var represented = Object.create(null);
+        rows = rows.filter(function (row) {
+          var code = row.getAttribute('data-species-code');
+          if (!code) return true;
+          var key = row.getAttribute('data-alert-kind') + '|' + stakeSpeciesTarget(code, '').code;
+          if (represented[key]) return false;
+          represented[key] = true;
+          return true;
+        }).slice(0, 5);
         list.innerHTML = '';
         rows.forEach(function (source) {
           var rendered = birdGenAlertView(source, 'recent'), row = rendered.row;
@@ -65856,11 +65922,21 @@
       });
       $('nvBtn').addEventListener('click', loadWatchlist);
       $('nvCopyBtn').addEventListener('click', function () {
-        var md = watchlistMarkdown(), st = $('nvStatus');
+        var md = watchlistMarkdown(), st = $('nvStatus'), owner = gbifOwner();
+        var count = getWatchlist().length;
+        $('nvCopyFallback').hidden = true;
+        $('nvCopyText').value = '';
         var say = function (ok) {
+          if (owner !== gbifOwner() || md !== watchlistMarkdown()) return;
           st.textContent = ok
-            ? 'Copied ' + getWatchlist().length + ' species. Paste over birdlist-needsverification.md in the birding repo — the app cannot write to it.'
-            : 'Could not reach the clipboard. Long-press the list to copy manually.';
+            ? 'Copied ' + count + ' species as Markdown. This text is not a restorable backup.'
+            : 'Could not reach the clipboard. Select and copy the Markdown below manually.';
+          if (!ok) {
+            $('nvCopyText').value = md;
+            $('nvCopyFallback').hidden = false;
+            $('nvCopyText').focus();
+            $('nvCopyText').select();
+          }
         };
         try {
           if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -67049,7 +67125,9 @@
           editor.querySelector('summary').textContent = prefix === 'home' ? 'Editing Home'
             : 'Editing Temp Home';
           var map = $(prefix + 'SavedMap');
-          clearMap(map);
+          var pointIdentity = JSON.stringify(point && [point.lat, point.lng]);
+          clearMap(map, map.dataset.savedPoint === pointIdentity);
+          map.dataset.savedPoint = pointIdentity;
           map.hidden = prefix === 'home' ? !!temporary || homeEditor.open : !temporary || tempHomeEditor.open;
           if (point) renderMap(map, [{ lat: point.lat, lng: point.lng, num: 'S',
             locName: 'Saved ' + label }], null, false, '#0072b2');

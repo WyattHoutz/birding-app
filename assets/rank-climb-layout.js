@@ -3,6 +3,8 @@
 async function rankClimbLayout(scan, mutation) {
   const A = window.__app, results = [];
   const identity = localStorage.getItem(A.IDENTITY_META_KEY);
+  const savedFetch=window.fetch, savedCache=localStorage.getItem(A.RANK_CACHE_KEY);
+  let cachedLoading,heldReads=[];
   const armSamples = new Map();
   const check = (ok, message, value) => {
     if (!ok) throw new Error('F1398 '+message+': '+JSON.stringify(value));
@@ -282,7 +284,57 @@ async function rankClimbLayout(scan, mutation) {
     });
     results.push(Object.assign(scan('F1496 selected Checklists ladder and Info'),
       {rankClimbGeometry:{metric:'cl',currentRank:3,infoOnly:true}}));
+    if(!info.hidden)section.querySelector('.docbtn').click();
+    for(const count of [2,500]) {
+      A.cancelStalledWork();
+      const currentPeriod=A.personalBoardPeriod(), region=A.getRankScope().region;
+      const readDate=new Date(Date.now()-86400000).toISOString().slice(0,10),cache={};
+      for(const metric of ['spp','cl']) {
+        const request={region,max:500,metric,rowLimit:metric==='spp'?500:undefined};
+        const data={region,period:currentPeriod,metric,profile:A.bcProfile(),ownerRevision:A.identityRevision(),
+          readAt:readDate+'T12:00:00Z',rows:Array.from({length:count},(_,i)=>({
+            rank:i+1,name:'Cached '+metric+' birder '+i,species:6000-i,checklists:10000-i}))};
+        cache[A.rankCacheOwnerKey(request,currentPeriod,A.getDisplayName())]={date:readDate,data};
+      }
+      localStorage.setItem(A.RANK_CACHE_KEY,JSON.stringify(cache));
+      await A.loadRankCache(true);
+      A.showSection('sec-rankBtn',{load:false});
+      document.querySelector('[data-rank-metric="spp"]').click();
+      document.getElementById('rankResults').innerHTML='';
+      heldReads=[];
+      window.fetch=(url,init)=>/\/top100(?:\?|$)/.test(String(url))
+        ? new Promise(resolve=>heldReads.push(()=>resolve({ok:false,status:503,text:async()=>''})))
+        : savedFetch(url,init);
+      const started=performance.now();
+      cachedLoading=A.loadRankings(true);
+      const deadline=performance.now()+4000;
+      while(!heldReads.length&&performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+      check(heldReads.length===1,'F1064 actual source is held',{reads:heldReads.length});
+      const host=document.getElementById('rankResults');
+      check(host.textContent.includes('Cached spp birder 0')
+        &&host.querySelectorAll('.rankrow').length===Math.min(count,100),
+        'F1064 complete cached Top 100 presentation precedes provider response',{count,text:host.textContent.slice(0,100)});
+      check(/cached.*updating/i.test(document.getElementById('rankStatus').textContent)
+        &&document.getElementById('rankDiagnostics').textContent.includes(readDate),
+        'F1064 pending cache has truthful age/updating status',{});
+      document.querySelector('[data-rank-metric="cl"]').click();
+      check(host.textContent.includes('Cached cl birder 0'),'F1064 retained Checklists selectable',{});
+      document.querySelector('[data-rank-metric="spp"]').click();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      results.push(Object.assign(scan('F1064 cached-first leaderboard '+count),
+        {cachedRankGeometry:{count,providerReads:heldReads.length,firstVisibleMs:performance.now()-started}}));
+      A.cancelStalledWork();
+      heldReads.forEach(release=>release());
+      await cachedLoading;cachedLoading=null;
+      window.fetch=savedFetch;
+    }
   } finally {
+    A.cancelStalledWork();heldReads.forEach(release=>release());
+    if(cachedLoading)await cachedLoading;
+    window.fetch=savedFetch;
+    if(savedCache===null)localStorage.removeItem(A.RANK_CACHE_KEY);
+    else localStorage.setItem(A.RANK_CACHE_KEY,savedCache);
+    await A.loadRankCache(true);
     if (typeof auditStage==='function') auditStage('F1398 restore');
     if (identity===null) localStorage.removeItem(A.IDENTITY_META_KEY);
     else localStorage.setItem(A.IDENTITY_META_KEY,identity);

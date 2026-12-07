@@ -10,6 +10,20 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
+const { buildValidFixtureAt } = require('../assets/fixture-clock');
+
+test('F1626 calendar fixtures stay inside genuine sideload and signed validity without rewriting metadata', () => {
+  for (const channel of ['sideload','testflight']) {
+    const info = Object.freeze({channel,builtAt:'2026-12-07T06:00:00Z',expiresAt:'2027-01-06T06:00:00Z'});
+    for (const preferred of [Date.UTC(2026,0,1),Date.UTC(2026,11,15),Date.UTC(2027,2,5)]) {
+      const at = buildValidFixtureAt(info,preferred);
+      assert.ok(at >= Date.parse(info.builtAt) && at < Date.parse(info.expiresAt),
+        'calendar clock must remain inside the genuine build window');
+    }
+  }
+  assert.throws(()=>buildValidFixtureAt({channel:'sideload',builtAt:null,expiresAt:null}),/genuine valid build dates/);
+  assert.throws(()=>buildValidFixtureAt(null),/genuine valid build dates/);
+});
 
 test('F608 CI stamps a 30-day sideload expiry and writes a matching tester guide', () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'bird-beta-'));

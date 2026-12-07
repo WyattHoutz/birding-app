@@ -6144,7 +6144,9 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'candidate-alerts') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===9 && report.every(r=>r.candidateAlerts
+      process.exit(report.length===12 && report.some(r=>r.candidateAlerts?.feature==='F1184')
+        && report.some(r=>r.candidateAlerts?.manualCopy===true)
+        && report.some(r=>r.label==='F1641 Recent species-type highlights') && report.every(r=>r.candidateAlerts
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['clipped','midword','small','crushed'].some(k=>(r[k]||[]).length)) ? 0 : 1);
     }
@@ -6237,7 +6239,9 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'rank-climb') {
       console.log(JSON.stringify(report, null, 2));
-      process.exit(report.length === 6 && report.every(r => r.rankClimbGeometry
+      process.exit(report.length === 8 && report.filter(r=>r.rankClimbGeometry).length===6
+        && report.filter(r=>r.cachedRankGeometry).length===2
+        && report.every(r => (r.rankClimbGeometry || r.cachedRankGeometry)
         && !r.fixtureError && r.over <= .5 && r.docScrollW <= WIDTH + .5) ? 0 : 1);
     }
     if (process.env.AUDIT_FOCUS === 'maps') {
