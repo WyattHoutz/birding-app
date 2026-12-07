@@ -110,6 +110,9 @@ async function mapLayout(scan, mutation) {
     for(const id of ['destMap','excMap','tripMap','hotMap','coldMap','cklMap','quickMap','favMap','spLookupMap']) {
       const host=document.getElementById(id);if(!host)throw new Error('Missing map '+id);
       const section=host.closest('section');A.showSection(section.id,{load:false});
+      const results=document.getElementById(id.replace(/Map$/,'Results'));
+      check(results&&section.contains(results),'F1640 map requires its own result host',{id});
+      const picklists=[...section.querySelectorAll('.picklist')].map(node=>[node,node.innerHTML]);
       // The legacy route section is intentionally absent from the active menu.
       if(id==='tripMap')section.hidden=false;
       const createMap=window.L.map;
@@ -119,7 +122,7 @@ async function mapLayout(scan, mutation) {
         const repaint=()=>id==='tripMap'
           ? A.renderRoute({stops:destinations.map(row=>({...row,leg:10})),total:10},A.activeSavedBase(),
             host,document.getElementById('tripResults'),document.getElementById('tripStatus'))
-          : A.renderDestinations(destinations,host,section.querySelector('ul')||document.getElementById('destResults'),true);
+          : A.renderDestinations(destinations,host,results,true);
         repaint();
         await paint();
         const viewport=host.querySelector('.mapcanvas'),r=box(viewport),ratio=id==='spLookupMap'?8/7:8/5;
@@ -140,6 +143,8 @@ async function mapLayout(scan, mutation) {
         check(currentMap.getZoom()===zoom
           &&currentMap.project(center).distanceTo(currentMap.project(currentMap.getCenter()))<=1,
           'F1640 '+id+' viewport survives shared-renderer repaint',{zoom,actualZoom:currentMap.getZoom()});
+        check(picklists.every(([node,html])=>node.innerHTML===html),
+          'F1640 map fixture must not overwrite search picklists',{id});
         maps.push({id,...r,retainedZoom:zoom});
       } finally {window.L.map=createMap;}
     }

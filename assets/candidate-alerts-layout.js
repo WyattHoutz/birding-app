@@ -162,11 +162,15 @@ module.exports = async function candidateAlertsLayout(scan,preparePersonalFixtur
     whenStr:new Date(now-(i*30+site*5+10)*60000).toLocaleString('sv-SE').slice(0,16),
     subId:'SF1641'+i+site,count:1
   })));
-  A.renderSurge([],[],[],highlights,[],{observations:'retained',deferPhotos:true,suppressNotifications:true});
+  A.renderSurge([],[],[],highlights,[],{observations:'retained',foyRows:[],
+    deferPhotos:true,suppressNotifications:true});
   const fullCount=$('surgeFeed').children.length;
   A.showMenu();A.cancelStalledWork();A.updateRecentBirdGen();await frames();
   const cards=[...$('recentBirdGenRows').children];
-  check(fullCount===8 && cards.length===5,'F1641 five representatives must preserve all eight Full site events');
+  check(fullCount===8 && cards.length===5,'F1641 five representatives must preserve all eight Full site events: '
+    +JSON.stringify({fullCount,recentCount:cards.length,
+      full:[...$('surgeFeed').children].map(row=>({kind:row.dataset.alertKind,code:row.dataset.speciesCode,
+        latest:row.dataset.surgeLatest})),recent:cards.map(row=>row.textContent)}));
   check(cards.filter(row=>row.textContent.includes(taxa[0].name)).length===1,
     'F1641 same bird/type must occupy only one highlight');
   check(cards.some(row=>row.textContent.includes(taxa[4].name)),
