@@ -32740,7 +32740,7 @@ test('F1577 Top 100 keeps a visible count alert and live diagnostics only in Inf
     hold = true;
     const pending = A.loadRankings(true);
     await waitFor(() => held.length,'refresh in progress while Info is open');
-    assert.match(info.querySelector('#rankStatus').textContent,/Refreshing/);
+    assert.match(info.querySelector('#rankStatus').textContent,/^Cached leaderboard · updating/);
     hold = false;
     while (held.length) held.shift()();
     await pending;
@@ -32886,7 +32886,7 @@ test('F764 explicit Top 100 source refresh bypasses a warm cache and retains dat
   const freshRead = app.window.__app.loadRankings(true);
   await assert.doesNotReject(waitFor(() => release, 'fresh request'),
     'the refresh control must bypass the warm cache and request a fresh board');
-  assert.match(app.$('rankStatus').textContent, /Refreshing/);
+  assert.match(app.$('rankStatus').textContent, /^Cached leaderboard · updating/);
   assert.match(app.$('rankResults').textContent, /sally frandsen/);
   assert.ok(count() > before, 'refresh must issue a network read despite the warm cache');
   hold = false; release();
@@ -88621,7 +88621,7 @@ test('F499 Pro patches live fallback names scope in status without restoring met
   const rows = [{
     subId: 'S-hi-1', userDisplayName: 'Hawaii Regular',
     locId: 'L-hilo', locName: 'Hilo Bayfront',
-    lat: 19.73, lng: -155.08, isoObsDate: '2026-09-16T08:00:00',
+    lat: 19.73, lng: -155.08, isoObsDate: formatObsStamp(new Date(Date.now()-3600000)),
   }];
   const app = await boot({
     report: 'hi', sample: false,
@@ -88629,7 +88629,7 @@ test('F499 Pro patches live fallback names scope in status without restoring met
       'ebird_home_lat:hi': '19.92222',
       'ebird_home_lng:hi': '-155.88404',
     },
-    fetch: (url) => /product\/lists\/US-HI-001\?maxResults=1200/.test(url) ? rows
+    fetch: (url) => /product\/lists\/US-HI\?maxResults=1200/.test(url) ? rows
       : /ref\/hotspot\//.test(url) ? [{locId:'L-hilo',locName:'Hilo Bayfront',
         lat:19.73,lng:-155.08,subnational2Code:'US-HI-001',subnational1Code:'US-HI'}]
       : /\/top100\?/.test(url) ? dualRankFixture('spp',[
@@ -88637,7 +88637,12 @@ test('F499 Pro patches live fallback names scope in status without restoring met
       ],'US-HI',new URL(url).searchParams.get('year')) : [],
   });
   await app.window.__app.loadChoicePatches();
-  assert.match(app.$('patchStatus').textContent, /Hawaii County \(Big Island\)/);
+  assert.match(app.$('patchStatus').textContent, /recent public checklists in Hawaii ·/);
+  assert.match(app.$('patchStatus').textContent, /1 placed shown \/ 1 placed \/ 1 roster/);
+  const reads=app.state.fetches.filter(url=>/product\/lists\//.test(url)).map(url=>new URL(url));
+  assert.equal(reads.length,1,'administrative scope uses one bounded selected-region source');
+  assert.ok(reads[0].pathname.endsWith('/product/lists/US-HI'));
+  assert.equal(reads[0].searchParams.get('maxResults'),'1200');
   assert.equal(app.$('patchLead').textContent.trim(), '');
   assert.match(app.$('patchResults').textContent, /Hawaii Regular/);
   app.window.close();
@@ -89276,7 +89281,16 @@ test('F619 hydrated destination evidence recomputes yield, rarity, and target fa
       score: 1, rare: 0, species: [{ code: 'old4', comName: 'Old Four' }] },
   ], map, list, false, false);
   await waitFor(() => Array.from(list.querySelectorAll('[data-hsloc]')).every((card) =>
-    card.getAttribute('data-unseen-n') === '4'), 'all destination cards to hydrate');
+    card.getAttribute('data-unseen-n') === '4'), 'all destination cards to hydrate').catch(error=>{
+    error.message+=': '+JSON.stringify({
+      cards:[...list.querySelectorAll('[data-hsloc]')].map(card=>({
+        loc:card.dataset.hsloc,unseen:card.dataset.unseenN,score:card.dataset.hydratedScore,
+        facts:card.querySelector('.meta')?.textContent
+      })),fetches:app.state.fetches.filter(url=>/data\/obs\/L\d+\/recent|product\/lists\//.test(url)),
+      errors:app.state.errors
+    });
+    throw error;
+  });
   const facts = Array.from(list.querySelectorAll('[data-hsloc] .meta'),
     (node) => node.textContent.replace(/\s+/g, ' ').trim());
   assert.equal(new Set(facts).size, 1,
