@@ -28161,6 +28161,7 @@ test('F675 a later Find selection wins over a delayed Here result', async () => 
   app.click(findMode);
   app.$('anchorFind').value = 'Ann Arbor';
   app.click(app.$('anchorFindGo'));
+  await confirmAnchorFind(app);
   await waitFor(() => A.anchorLabel() === 'Ann Arbor', 'Find to become the active anchor');
 
   locationOk({ coords: { latitude: 42.5, longitude: -84.5 } });
@@ -40440,11 +40441,11 @@ test('a searched place is not confused with where you are standing', async () =>
     HTML.indexOf('function resolveFound('));
   const found = HTML.slice(HTML.indexOf('function resolveFound('),
     HTML.indexOf('function quickUseHere('));
-  assert.match(found, /quickFound = \{/, 'a searched place lands in its own anchor');
-  assert.ok(!/quickHere = \{/.test(found),
+  assert.match(found, /quickFound\s*=/, 'a searched place lands in its own anchor');
+  assert.ok(!/quickHere\s*=/.test(found),
     'and never overwrites the device-location anchor');
   assert.match(here, /quickHere = \{/, 'the device location lands in its own anchor');
-  assert.ok(!/quickFound = \{/.test(here),
+  assert.ok(!/quickFound\s*=/.test(here),
     'and never overwrites the searched place');
   assert.match(src, /loadQuickOuting\('find'\)/, 'then loads as the find origin');
   assert.match(HTML, /QUICK_ORIGINS = \{ home: 1, here: 1, find: 1 \}/,
@@ -57976,6 +57977,7 @@ test('F1629 Cold Patches Here Home and Find own ranking map and saved-base isola
       app.$('anchorFind').value='48.8, -122.3';
       app.$('anchorFind').dispatchEvent(new app.window.KeyboardEvent('keydown',{
         key:'Enter',bubbles:true,cancelable:true}));
+      await confirmAnchorFind(app);
       await waitFor(()=>A.anchorPoint()?.lat===48.8 && !app.$('coldBtn').disabled
         && ids().length===1,'Cold Patches uses the resolved Find origin');
       assert.deepEqual(ids(),['LF1629NORTH'],'Cold cutoff measures from Find, not saved Home');
@@ -58222,6 +58224,7 @@ test('F1627 Recent checklists Here Home and Find control distances filters and m
       app.click(button('find'));
       app.$('anchorFind').value = '48.95, -122.16';
       app.click(app.$('anchorFindGo'));
+      await confirmAnchorFind(app);
       await waitFor(()=>A.anchorPoint()?.lat===48.95 && !app.$('recentBtn').disabled,
         'Recent checklists reranked from Find');
       assert.deepEqual(ids(),['SF1627NORTH'],'chase filtering follows Find');
@@ -87788,8 +87791,9 @@ function f1633Source(url) {
     {locId:'LPROB',locName:'Far runner-up marsh',lat:48.6,lng:-122.16,
       subnational2Code:'US-WA-061',subnational1Code:'US-WA'}
   ];
-  if (/\/ref\/hotspot\//.test(url)) return sites.filter(row=>url.includes(row.subnational2Code));
-  if (/\/product\/lists\/US-WA-/.test(url)) return [
+  if (/\/ref\/hotspot\//.test(url)) return sites.filter(row=>
+    /\/hotspot\/US-WA\?/.test(url) || url.includes(row.subnational2Code));
+  if (/\/product\/lists\/US-WA(?:-\d+)?\?/.test(url)) return [
     {subId:'SPRO1',userDisplayName:'First Birder',locId:'LPROA',isoObsDate:recentObsStamp(1)},
     {subId:'SPRO2',userDisplayName:'First Birder',locId:'LPROB',isoObsDate:recentObsStamp(2)},
     {subId:'SPRO3',userDisplayName:'Second Birder',locId:'LPROA',isoObsDate:recentObsStamp(1)},
@@ -87814,7 +87818,9 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
     const names=()=>arr(app.$('patchResults').querySelectorAll('.patchwho')).map(node=>node.textContent);
     assert.deepEqual(names(),['First Birder','Second Birder','Third Birder','Low Effort Eligible']);
     assert.doesNotMatch(app.$('patchResults').textContent,/Excluded Birder|All regions|Leaderboard|Snohomish/);
-    assert.match(app.$('patchUnplaced').textContent,/Unplaced Birder/);
+    assert.match(app.$('patchUnplaced').textContent,/1 current-region top-100 birders.*no usable public-hotspot evidence.*does not mean they have no patch/s);
+    assert.doesNotMatch(app.$('patchUnplaced').textContent,/Unplaced Birder/,
+      'F1638 retain coverage counts without enumerating unplaced people');
     assert.equal(data.grand,115,'all-source baseline includes ineligible effort and deduplicates source rows');
     assert.equal(data.birders.find(row=>row.id==='pro-first').p.length,2,'retain all candidates internally');
     assert.equal(A.proPatchLeaders(data).find(row=>row.id==='pro-first').best.locId,'LPROA',
@@ -87845,6 +87851,179 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
     app.click(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] .hslink'));
     await waitFor(()=>app.$('stakeHs').value==='Near primary marsh','Pro hotspot opens exact Stakeout place');
     assert.equal(app.$('sec-stakeHsBtn').hidden,false);
+    A.cancelStalledWork();
+  } finally {app.window.close();}
+});
+
+async function confirmAnchorFind(app) {
+ await waitFor(()=>app.$('anchorFindPreview') && !app.$('anchorFindPreview').hidden,
+   'resolved Find preview before explicit confirmation');
+ app.click(app.$('anchorFindGo'));
+}
+
+test('F1640 actual Leaflet viewport survives late fit and same-scope Recent repaint', async () => {
+  const app=await boot({sample:false});
+  const L=app.window.L,create=L.map;
+  let map;
+  try {
+    const A=app.window.__app;
+    A.showSection('sec-recentBtn',{load:false});
+    L.map=function(...args){map=create.apply(this,args);return map;};
+    const rows=[{subId:'S1640A',isoObsDate:recentObsStamp(1),subnational1Code:'US-WA',
+      loc:{locId:'L1640A',name:'Viewport patch',isHotspot:true,latitude:47.8,longitude:-122.2}}];
+    A.renderRecentChecklistBatch(rows,1,2);
+    app.click(app.$('recentMap').querySelector('.leaflet-control-zoom-in'));
+    const zoom=map.getZoom();
+    await new Promise(resolve=>setTimeout(resolve,130));
+    assert.equal(map.getZoom(),zoom,'late initial fit must not undo an actual plus click');
+    map.setView([47.9,-122.3],12);
+    const center=map.getCenter();
+    A.renderRecentChecklistBatch([],1,2);
+    assert.equal(app.$('recentMap').querySelector('.mapcanvas'),null,'empty partial update cannot leave stale pins');
+    A.renderRecentChecklistBatch(rows.concat({...rows[0],subId:'S1640B'}),2,2);
+    await new Promise(resolve=>setTimeout(resolve,130));
+    assert.equal(map.getZoom(),12,'same-scope repaint preserves user zoom');
+    assert.ok(map.project(center).distanceTo(map.project(map.getCenter()))<=1,
+      'same-scope repaint preserves user pan within Leaflet pixel rounding');
+    assert.ok(app.$('recentMap').querySelector('.leaflet-marker-icon'),'fresh markers still render');
+    A.cancelStalledWork();
+  } finally {L.map=create;app.window.close();}
+});
+
+test('F1639 Find previews the resolved address before pointer or Enter confirmation', async () => {
+ for (const enter of [false,true]) {
+   const app=await boot({sample:false,fetch(url) {
+     if (/photon/.test(url)) return {features:[{
+       geometry:{coordinates:[-121.82,47.86]},
+       properties:{name:'Sultan',state:'Washington',country:'United States',
+         countrycode:'US',county:'Snohomish County'}
+     }]};
+     return [];
+   }});
+   try {
+     const A=app.window.__app;
+     A.showSection('sec-recentBtn',{load:false});
+     const saved=JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]);
+     const before=JSON.stringify(A.anchorPoint());
+     app.click(app.$('sec-recentBtn').querySelector('[data-anchor="find"]'));
+     const input=app.$('anchorFind'),go=app.$('anchorFindGo');
+     input.value='Sultan';
+     const submit=()=>enter
+       ? input.dispatchEvent(new app.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))
+       : app.click(go);
+     submit();
+     submit();
+     await waitFor(()=>!app.$('anchorFindPreview').hidden,'resolved address preview');
+     assert.equal(JSON.stringify(A.anchorPoint()),before,'preview must not apply the origin');
+     assert.equal(app.$('appSheet').hidden,false,'lookup does not skip confirmation');
+     assert.match(app.$('anchorFindAddress').textContent,/Sultan, Washington, United States.*Snohomish County/);
+     assert.equal(app.$('anchorFindCoordinates').textContent,'47.86000, -121.82000');
+     assert.equal(go.textContent,'Use this location');
+     assert.equal(app.document.activeElement,go,'preview dismisses input focus for confirmation');
+     assert.equal(app.state.fetches.filter(url=>/photon/.test(url)).length,1);
+     submit();
+     await waitFor(()=>app.$('appSheet').hidden && A.anchorPoint()?.lat===47.86,'confirmed Find applied');
+     assert.equal(A.anchorPoint().lng,-121.82);
+     assert.match(app.$('sec-recentBtn').querySelector('.anchororiginlabel').textContent,
+       /From: Sultan, Washington, United States/);
+     assert.equal(app.$('sec-recentBtn').querySelector('.anchororiginlabel').hidden,false);
+     assert.equal(app.state.fetches.filter(url=>/photon/.test(url)).length,1,'confirmation does not geocode twice');
+     assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
+     assert.equal(app.document.querySelector('.scoutinline'),null);
+     app.click(app.$('sec-recentBtn').querySelector('[data-anchor="find"]'));
+     app.$('anchorFind').value='48, -122';app.click(app.$('anchorFindGo'));
+     await waitFor(()=>!app.$('anchorFindPreview').hidden,'preview replacing an existing Find');
+     assert.equal(A.anchorPoint().lat,47.86,'preview must not apply the origin over a previous Find');
+     A.hideSheet();
+     assert.equal(A.anchorPoint().lat,47.86,'cancelling retains the previously confirmed Find');
+     A.cancelStalledWork();
+   } finally {app.window.close();}
+ }
+});
+
+test('F1639 Find rejects edited or closed previews and reports lookup errors', async () => {
+ let release;
+ const app=await boot({sample:false,fetch(url) {
+   if (/photon/.test(url)) {
+     if (new URL(url).searchParams.get('q')==='Old place') return new Promise(resolve=>{release=resolve;});
+     return {features:[]};
+   }
+   return [];
+ }});
+ try {
+   const A=app.window.__app;
+   A.showSection('sec-recentBtn',{load:false});
+   const before=JSON.stringify(A.anchorPoint());
+   const open=()=>app.click(app.$('sec-recentBtn').querySelector('[data-anchor="find"]'));
+   open();
+   app.click(app.$('anchorFindGo'));
+   assert.match(app.$('anchorFindMsg').textContent,/Enter a city/);
+   app.$('anchorFind').value='No matching place';app.click(app.$('anchorFindGo'));
+   await waitFor(()=>/^No match for/.test(app.$('anchorFindMsg').textContent),'visible lookup error');
+   assert.equal(app.$('anchorFindPreview').hidden,true);
+   assert.equal(app.$('anchorFindGo').disabled,false);
+   app.$('anchorFind').value='Old place';app.click(app.$('anchorFindGo'));
+   await waitFor(()=>release,'held obsolete lookup');
+   const input=app.$('anchorFind');
+   input.value='47.86, -121.82';input.dispatchEvent(new app.window.Event('input',{bubbles:true}));
+   app.click(app.$('anchorFindGo'));
+   await waitFor(()=>!app.$('anchorFindPreview').hidden,'replacement coordinates preview');
+   release({features:[{geometry:{coordinates:[-100,40]},properties:{name:'Old place'}}]});
+   await new Promise(resolve=>setTimeout(resolve,30));
+   assert.equal(app.$('anchorFindCoordinates').textContent,'47.86000, -121.82000',
+     'obsolete lookup cannot replace the preview');
+   input.value='48, -122';input.dispatchEvent(new app.window.Event('input',{bubbles:true}));
+   assert.equal(app.$('anchorFindPreview').hidden,true,'editing requires a new lookup and confirmation');
+   app.click(app.$('anchorFindGo'));
+   await waitFor(()=>!app.$('anchorFindPreview').hidden,'edited preview');
+   A.hideSheet();
+   assert.equal(JSON.stringify(A.anchorPoint()),before,'closing a preview cannot change the active origin');
+   open();
+   assert.equal(app.$('anchorFindPreview').hidden,true,'reopening does not retain an old confirmation');
+   A.hideSheet();
+   A.cancelStalledWork();
+ } finally {app.window.close();}
+});
+
+test('F1637 Pro evidence follows the selected administrative region rather than Home counties', async () => {
+  const outside={locId:'LPRO-OUTSIDE',locName:'Outside Home counties patch',lat:47.4,lng:-120.3,
+    subnational2Code:'US-WA-007',subnational1Code:'US-WA'};
+  const app=await boot({sample:false,fetch(url) {
+    const data=f1633Source(url);
+    if (/\/ref\/hotspot\/US-WA\?/.test(url)) return [...data,outside];
+    if (/\/product\/lists\/US-WA\?/.test(url)) return [...data,{
+      subId:'SPRO-OUTSIDE',profileId:'pro-missing',userDisplayName:'Unplaced Birder',
+      locId:outside.locId,isoObsDate:recentObsStamp(1)
+    }];
+    return data;
+  }});
+  try {
+    const A=app.window.__app;
+    await A.ensureActiveCountyCatalog();
+    A.showSection('sec-patchBtn',{load:false});
+    const saved=JSON.stringify([A.getHome(),A.tempHome()]);
+    let start=app.state.fetches.length;
+    const state=await A.loadChoicePatches();
+    assert.ok(state,app.$('patchStatus').textContent);
+    assert.deepEqual(arr(state.birders.find(row=>row.id==='pro-missing').p).map(row=>row[0]),[outside.locId],
+      'an eligible state-roster birder outside the Home counties must be placed');
+    assert.match(app.$('patchResults').textContent,/Outside Home counties patch/);
+    assert.equal(state.sourceLabel,'Washington');
+    const reads=app.state.fetches.slice(start).filter(url=>/\/(?:product\/lists|ref\/hotspot)\//.test(url));
+    assert.equal(reads.filter(url=>/\/product\/lists\/US-WA\?/.test(url)).length,1);
+    assert.equal(reads.filter(url=>/\/ref\/hotspot\/US-WA\?/.test(url)).length,1);
+    assert.equal(reads.filter(url=>/\/(?:product\/lists|ref\/hotspot)\/US-WA-\d/.test(url)).length,0,
+      'do not add statewide reads on top of the old county acquisition');
+    A.setCountyView('US-WA-033');
+    start=app.state.fetches.length;
+    const county=await A.loadChoicePatches();
+    assert.equal(county?.region,'US-WA-033',app.$('patchStatus').textContent);
+    assert.equal(county.birders.find(row=>row.id==='pro-missing').p.length,0);
+    assert.doesNotMatch(app.$('patchResults').textContent,/Outside Home counties patch/);
+    const countyReads=app.state.fetches.slice(start).filter(url=>/\/product\/lists\//.test(url));
+    assert.ok(countyReads.some(url=>/\/product\/lists\/US-WA-033\?/.test(url)));
+    assert.ok(countyReads.every(url=>/\/product\/lists\/US-WA-033\?/.test(url)));
+    assert.equal(JSON.stringify([A.getHome(),A.tempHome()]),saved);
     A.cancelStalledWork();
   } finally {app.window.close();}
 });
@@ -87920,7 +88099,7 @@ test('F1633 actual custom-region Pro sources never substitute the legacy Washing
       if (/\/top100\?/.test(url)) return available
         ? dualRankFixture('spp',[{rank:1,name:'Michigan Birder',profileId:'pro-mi',
           species:150,checklists:10}],'US-MI',new Date().getFullYear()) : '';
-      if (/product\/lists\/US-MI-161/.test(url)) return [{
+      if (/product\/lists\/US-MI(?:-161)?\?/.test(url)) return [{
         subId:'SPRO-MI',profileId:'pro-mi',userDisplayName:'Michigan Birder',
         locId:'LPRO-MI',isoObsDate:recentObsStamp(1)
       }];
@@ -87933,7 +88112,7 @@ test('F1633 actual custom-region Pro sources never substitute the legacy Washing
       const data=await A.loadChoicePatches();
       if (available) {
         assert.equal(data?.region,'US-MI',app.$('patchStatus').textContent);
-        assert.deepEqual(arr(data.counties),['US-MI-161']);
+        assert.deepEqual(arr(data.counties),['US-MI']);
         assert.match(app.$('patchResults').textContent,/Michigan Birder.*Michigan public patch/s);
       } else {
         assert.equal(data,null,'unavailable current-region board cannot become legacy fallback success');
@@ -87976,7 +88155,7 @@ test('F1633 retired parent checklist callbacks cannot repaint a newly selected c
   const held=[];
   let hold=true;
   const app=await boot({sample:false,fetch(url) {
-    if (hold && /product\/lists\/US-WA-/.test(url)) return new Promise(resolve=>held.push(()=>resolve(f1633Source(url))));
+    if (hold && /product\/lists\/US-WA(?:-\d+)?\?/.test(url)) return new Promise(resolve=>held.push(()=>resolve(f1633Source(url))));
     return f1633Source(url);
   }});
   try {
@@ -92787,6 +92966,7 @@ test('F994 Today Find ranks bounded top hotspots from the chosen place and resto
     app.click(app.$('destBtn').closest('section').querySelector('[data-anchor="find"]'));
     app.$('anchorFind').value = 'Everett, wa';
     app.click(app.$('anchorFindGo'));
+    await confirmAnchorFind(app);
     try {
       await waitFor(() => app.$('destResults').querySelectorAll('.hscard').length > 0, 'ranked Find results');
     } catch (error) {
@@ -92956,7 +93136,7 @@ test('the place search is wired to the fetch, not only to the ranking', () => {
 
   // The state has to survive resolveFound, or every scouted place looks
   // in-region and claims "you still need this" against the wrong list.
-  const rf = HTML.slice(HTML.indexOf('function resolveFound(q)'),
+  const rf = HTML.slice(HTML.indexOf('function resolveFound('),
                         HTML.indexOf('function quickUseHere()'));
   assert.match(rf, /state: r\.state/, 'the place\u2019s state is carried through');
 });

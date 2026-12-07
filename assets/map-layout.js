@@ -14,7 +14,11 @@ async function mapLayout(scan, mutation) {
     localStorage.setItem(A.homeKey('lat'),'46.4');localStorage.setItem(A.homeKey('lng'),'-120.4');
     const recentRow={subId:'S1395AUDIT',isoObsDate:A.todayStr()+' 09:00',numSpecies:12,subnational1Code:'US-WA',
       loc:{locId:'L1395AUDIT',name:'Representative public patch',isHotspot:true,latitude:46.5,longitude:-120.5}};
-    window.fetch=(url,init)=>/api\.ebird\.org/.test(String(url))?Promise.resolve({ok:true,status:200,
+    window.fetch=(url,init)=>/photon\.komoot\.io/.test(String(url))?Promise.resolve({ok:true,status:200,
+      json:()=>Promise.resolve({features:[{geometry:{coordinates:[-121.82,47.86]},
+        properties:{name:'Sultan',housenumber:'12345',street:'Representative Long Street Northeast',
+          city:'Sultan',county:'Snohomish County',state:'Washington',country:'United States',countrycode:'US'}}]})})
+      :/api\.ebird\.org/.test(String(url))?Promise.resolve({ok:true,status:200,
       headers:{get:()=>null},json:()=>Promise.resolve(/product\/lists\//.test(String(url))?[recentRow]:[])}):savedFetch(url,init);
     A.showSection('sec-destBtn',{load:false});
     const target=document.getElementById('destMap');
@@ -131,6 +135,66 @@ async function mapLayout(scan, mutation) {
     const recentBox=box(recent);
     check(recentBox.width>0&&Math.abs(recentBox.width/recentBox.height-8/5)<.025,
       'F1395 populated Recent map collapsed or changed ratio',recentBox);
+    const originBefore=JSON.stringify(A.anchorPoint());
+    document.querySelector('#sec-recentBtn [data-anchor="find"]').click();
+    const findInput=document.getElementById('anchorFind');
+    findInput.value='Sultan';
+    findInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    for(let i=0;i<200&&document.getElementById('anchorFindPreview').hidden;i++)
+      await new Promise(resolve=>setTimeout(resolve,25));
+    const preview=document.getElementById('anchorFindPreview'),confirm=document.getElementById('anchorFindGo');
+    check(!preview.hidden&&/47.86000/.test(preview.textContent)&&confirm.textContent==='Use this location',
+      'F1639 real Chrome resolved location preview missing',{text:preview.textContent});
+    check(JSON.stringify(A.anchorPoint())===originBefore,'F1639 preview changed the origin before confirmation',{});
+    confirm.scrollIntoView({block:'center'});await paint();
+    const confirmBox=confirm.getBoundingClientRect(),hit=document.elementFromPoint(
+      confirmBox.left+confirmBox.width/2,confirmBox.top+confirmBox.height/2);
+    check(confirmBox.height>=44&&confirm.contains(hit),'F1639 confirmation must be reachable and touch sized',
+      {height:confirmBox.height,hit:hit&&hit.id});
+    out.push(Object.assign(scan('F1639 resolved Find confirmation'),{
+      findConfirmationGeometry:{height:confirmBox.height,hit:confirm.contains(hit)}
+    }));
+    A.hideSheet();
+    const realMap=window.L.map;
+    let activeMap;
+    const mapRows=[recentRow,{...recentRow,subId:'S1640SECOND',
+      loc:{...recentRow.loc,locId:'L1640SECOND',latitude:46.8,longitude:-120.8}}];
+    let viewportProof;
+    try {
+      window.L.map=function(...args){activeMap=realMap.apply(this,args);return activeMap;};
+      A.renderRecentChecklistBatch(mapRows,1,2);
+      await new Promise(resolve=>setTimeout(resolve,120));
+      const initialZoom=activeMap.getZoom();
+      document.querySelector('#recentMap .leaflet-control-zoom-in').click();
+      await paint();
+      const userZoom=activeMap.getZoom();
+      check(userZoom===initialZoom+1,'F1640 actual plus control must zoom in',{initialZoom,userZoom});
+      activeMap.panBy([35,20],{animate:false});
+      const userCenter=activeMap.getCenter();
+      const centerShift=center=>activeMap.project(activeMap.getCenter()).distanceTo(activeMap.project(center));
+      A.renderRecentChecklistBatch([],1,2);
+      A.renderRecentChecklistBatch(mapRows.concat({...recentRow,subId:'S1640LATE'}),2,2);
+      await new Promise(resolve=>setTimeout(resolve,160));
+      check(activeMap.getZoom()===userZoom&&centerShift(userCenter)<=1,
+        'F1640 user zoom and pan survive delayed Recent repaint',
+        {userZoom,actualZoom:activeMap.getZoom(),userCenter,actualCenter:activeMap.getCenter()});
+      document.querySelector('#recentMap .leaflet-control-zoom-out').click();
+      await paint();
+      const minusZoom=activeMap.getZoom(),minusCenter=activeMap.getCenter();
+      await A.loadRecentChecklists();
+      await new Promise(resolve=>setTimeout(resolve,160));
+      check(activeMap.getZoom()===minusZoom&&centerShift(minusCenter)<=1,
+        'F1640 manual refresh retains the chosen viewport',
+        {minusZoom,actualZoom:activeMap.getZoom(),minusCenter,actualCenter:activeMap.getCenter()});
+      localStorage.setItem(A.homeKey('lat'),'47.8');
+      A.renderRecentChecklistBatch(mapRows,2,2);
+      await new Promise(resolve=>setTimeout(resolve,160));
+      check(activeMap.getBounds().contains([47.8,-120.4])
+        && activeMap.getCenter().distanceTo(minusCenter)>100,
+        'F1640 an intentional origin change must still frame the new origin',{center:activeMap.getCenter()});
+      viewportProof={initialZoom,userZoom,minusZoom,originChangeCenter:activeMap.getCenter()};
+    } finally {window.L.map=realMap;}
+    out.push(Object.assign(scan('F1640 retained Recent map viewport'),{viewportProof}));
     const savedL=window.L;
     try {window.L=undefined;A.renderRecentChecklistBatch([{subId:'S1395SVG',isoObsDate:A.todayStr()+' 09:00',subnational1Code:'US-WA',
       loc:{locId:'L1395SVG',name:'Representative fallback patch',isHotspot:true,latitude:46.5,longitude:-120.5}}],1,1);}

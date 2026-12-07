@@ -1377,6 +1377,9 @@
     #homeCandidateMap .mapcanvas, .saved-location-map .mapcanvas,
     #tempHomeCandidateMap .mapcanvas { height: 200px; }
     .savedbaselink { display: block; padding: 8px 0; overflow-wrap: anywhere; }
+    .anchororiginlabel { display: block; padding: 8px 0; overflow-wrap: anywhere; }
+    #anchorFind, #anchorFindGo { min-height: 44px; max-width: 100%; }
+    #anchorFindPreview p { overflow-wrap: anywhere; }
     #savedHomeMigration button { white-space: normal; overflow-wrap: anywhere; }
     #regionChooserCountySource { flex-basis: 100%; margin: 4px 0 0; }
     .regionpick { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; }
@@ -22997,6 +23000,14 @@
       // numbered bubbles matching the list ranks; home shows as a green "H".
       // Falls back to the abstract SVG scatter if Leaflet fails to load.
       var _leafletMaps = {};
+      var _leafletViews = {};
+      function rememberMapView(id) {
+        var map = _leafletMaps[id], view = _leafletViews[id];
+        if (map && view && view.user) {
+          view.center = map.getCenter();
+          view.zoom = map.getZoom();
+        }
+      }
       // The bubble's CSS box scales with the text-size setting, so Leaflet must
       // be told the same number — an iconSize that disagrees with the rendered
       // box anchors the pin off the coordinate it is marking.
@@ -23021,8 +23032,10 @@
       // no live Leaflet instance left holding the element. `renderMap` cannot
       // do this: given a home it draws the home marker, which on a "not being
       // seen" result would leave one pin implying a location.
-      function clearMap(el) {
+      function clearMap(el, keepView) {
         if (!el) return;
+        if (keepView) rememberMapView(el.id);
+        if (!keepView && el.id) delete _leafletViews[el.id];
         // ⚠️ WRAPPED, because this runs on the "nothing found" path and
         // `hydrateUnwatched` runs AFTER it. A throw here would abort the
         // historical list — the one thing that branch exists to offer — so a
@@ -23043,9 +23056,16 @@
         var h = (home && isFinite(home.lat) && isFinite(home.lng)) ? home : null;
         el.classList.add('embedded-map');
         if (!el.id) el.id = 'lmap-' + (renderMap._n = (renderMap._n || 0) + 1);
+        rememberMapView(el.id);
+        var viewContext = JSON.stringify([activeScope().cacheIdentity,
+          h && h.lat, h && h.lng, !!connect]);
+        var view = _leafletViews[el.id];
+        if (!view || view.context !== viewContext) {
+          view = _leafletViews[el.id] = {context:viewContext,user:false};
+        }
         if (_leafletMaps[el.id]) { try { _leafletMaps[el.id].remove(); } catch (e) {} delete _leafletMaps[el.id]; }
         el.innerHTML = '';
-        if (!points.length && !h) return;
+        if (!points.length && !h) { delete _leafletViews[el.id]; return; }
         var canvas = document.createElement('div');
         canvas.className = 'mapcanvas';
         el.appendChild(canvas);
@@ -23099,15 +23119,29 @@
           if (typeof p.onSelect === 'function') marker.on('click', p.onSelect);
           latlngs.push([p.lat, p.lng]);
         });
+        var fitting = false;
+        if (view.user) map.setView(view.center, view.zoom);
         function fit() {
           if (_leafletMaps[el.id] !== map || canvas.parentNode !== el || !canvas.isConnected) return;
           try {
+            fitting = true;
             map.invalidateSize();
+            if (view.user) return;
             if (latlngs.length === 1) map.setView(latlngs[0], 12);
             else if (latlngs.length > 1) map.fitBounds(latlngs, { padding: [26, 26], maxZoom: 14 });
           } catch (e) {}
+          finally { fitting = false; }
         }
         fit();
+        map.on('movestart zoomstart', function () {
+          if (!fitting) {
+            view.user = true;
+            rememberMapView(el.id);
+          }
+        });
+        map.on('moveend zoomend', function () {
+          if (!fitting) rememberMapView(el.id);
+        });
         setTimeout(fit, 80);
       }
       // WKWebView/Leaflet needs invalidateSize once a hidden map becomes visible.
@@ -29763,7 +29797,7 @@
         });
         return html.replace(/^<li\b/, '<li data-recent-sub="' + esc(sub) + '"');
       }
-      function paintRecentChecklists() {
+      function paintRecentChecklists(keepMapView) {
         var el = $('recentResults');
         if (!el) return [];
         var rows = recentChecklistVisibleRows();
@@ -29806,7 +29840,7 @@
             });
           });
           if (points.length) renderMap($('recentMap'), points, anchorPoint(), false);
-          else clearMap($('recentMap'));
+          else clearMap($('recentMap'), keepMapView);
           return rows;
         }
         if (!window.ProgressiveList) {
@@ -29838,7 +29872,7 @@
               });
             });
             if (points.length) renderMap($('recentMap'), points, anchorPoint(), false);
-            else clearMap($('recentMap'));
+            else clearMap($('recentMap'), keepMapView);
             if (_recentChecklistDetails) {
               showRecentChecklistDetails(list.parentNode);
             }
@@ -29946,7 +29980,7 @@
         }
         _recentChecklistRows = lists || [];
         var evidence = checklistScopeEvidence(_recentChecklistRows, _recentChecklistOwner);
-        var rows = paintRecentChecklists();
+        var rows = paintRecentChecklists(settled < total);
         var st = $('recentStatus'), el = $('recentResults');
         if (st) {
           st.textContent = rows.length + ' checklist' + (rows.length === 1 ? '' : 's')
@@ -29965,8 +29999,9 @@
         if (!st || !el) return;
         if (!getKey()) { st.textContent = 'Add your eBird API key in Settings first.'; return; }
         el.innerHTML = '';
-        clearMap($('recentMap'));
+        clearMap($('recentMap'), true);
         if (!hasCounties()) {
+          clearMap($('recentMap'));
           el.innerHTML = '<div class="status">Recent checklists come from the report\u2019s counties — not applicable to the <b>' + esc(getReport().label) + '</b> rarity tracker. Pick a region report.</div>';
           st.textContent = ''; return;
         }
@@ -30012,7 +30047,10 @@
             if (state) state.listeners = state.listeners.filter(function (fn) { return fn !== progress; });
           });
         }).catch(function (e) {
-          if (current()) st.textContent = 'Could not load checklists: ' + (e && e.message ? e.message : e);
+          if (current()) {
+            clearMap($('recentMap'));
+            st.textContent = 'Could not load checklists: ' + (e && e.message ? e.message : e);
+          }
         }).finally(function () { if (current() && btn) btn.disabled = false; });
       }
 
@@ -33364,7 +33402,7 @@
           return quickHere;
         });
       }
-      function resolveFound(q) {
+      function resolveFound(q, options) {
         var generation = _anchorResolveGeneration, report = getReportSlug();
         return geocodePlace(q).then(function (r) {
           if (generation !== _anchorResolveGeneration || report !== getReportSlug()) {
@@ -33379,10 +33417,12 @@
           // only thing that decides whether "you still need this" is being
           // judged against the right list. Dropping it here made every scouted
           // place look in-region.
-          quickFound = { lat: r.lat, lng: r.lng, label: (r.label || q).split(',')[0],
+          var found = { lat: r.lat, lng: r.lng, label: (r.label || q).split(',')[0],
+                         fullLabel: [r.label || q, r.detail].filter(Boolean).join(', '),
                          state: r.state || '', regionMatch: r.regionMatch,
                          manualCoordinates: r.manualCoordinates };
-          return quickFound;
+          if (!options || !options.preview) quickFound = found;
+          return found;
         });
       }
 
@@ -40924,22 +40964,10 @@
       // report is a document you scroll, so it prints one table and stops; a
       // phone can afford a hundred sub-pages because you only ever open one.
       //
-      // TWO CORRECTIONS ARE BAKED INTO THE DATA AND MUST BE SAID OUT LOUD:
-      //
-      //   1. The population is the top 100 by LOCAL EFFORT in these two
-      //      counties, not the statewide species leaderboard. Only 21 of the
-      //      100 are on that board. The board rank is an ANNOTATION on a row,
-      //      never the thing being ranked, or the section quietly claims the
-      //      two are the same population.
-      //   2. Coverage is part of the answer, not a footnote. This sees only the
-      //      checklists eBird publishes, so a birder whose lists are private
-      //      looks like they have no patch. `unmatched` are NAMED as not
-      //      placed — "no public data" and "no patch" are different answers and
-      //      only one of them is true.
-      //
-      // Head of 25 rows to match the Markdown table (report.py slices rows[:25]);
-      // the tail is an expander rather than a cut, because "every hotspot they
-      // used" is the claim the per-birder page makes and a silent cap breaks it.
+      // Current Pro uses the selected region's species top 100 and one
+      // count/recency-selected patch each. Administrative evidence follows that
+      // same region, not Home counties. Historical lift/report helpers remain
+      // separate; bounded public evidence is never complete personal history.
       var PATCH_ROWS = 25;
       var _renderedChoicePatchData = null;
 
@@ -40969,7 +40997,11 @@
         var base = getCounties();
         return base.length ? base : baseCounties();
       }
-      function choicePatchScopeCounties() {
+      function choicePatchScopeCounties(scope) {
+        scope = scope || activeScope();
+        if (/^[A-Z]{2}(?:-[A-Z0-9]+){0,2}$/.test(scope.effectiveRegion || '')) {
+          return Promise.resolve([{code:scope.effectiveRegion,label:scope.label}]);
+        }
         return Promise.resolve(choicePatchSelectedCounties());
       }
       function countyLookupResult(county, source) {
@@ -41130,7 +41162,7 @@
       function liveChoicePatchData(scope, work) {
         scope = scope || activeScope();
         var year = new Date().getFullYear();
-        return choicePatchScopeCounties().then(function (counties) {
+        return choicePatchScopeCounties(scope).then(function (counties) {
           counties = (counties || []).filter(function (county) { return county && county.code; });
           if (!counties.length) throw new Error('No county is selected for Pro patches');
           var board = fetchRank({key:'pro-' + scope.effectiveRegion,region:scope.effectiveRegion,
@@ -41348,8 +41380,7 @@
         $('patchUnplaced').innerHTML=d.unmatched.length
           ? '<h3>Unplaced in available evidence</h3><p class="hint">'+d.unmatched.length
             +' current-region top-100 birders have no usable public-hotspot evidence in this slice. '
-            +'This does not mean they have no patch.</p><p class="patchnames">'
-            +d.unmatched.map(esc).join(' · ')+'</p>' : '';
+            +'This does not mean they have no patch.</p>' : '';
         $('patchStatus').textContent=d.scope+' · current-region top 100 · '+shown.length+' placed shown / '
           +d.matched+' placed / '+d.board+' roster · recent public checklists in '
           +(d.sourceLabel || d.counties.map(rankRegionName).join(' + '))+(d.dateStart
@@ -65668,8 +65699,11 @@
             'City, address, or "lat, lng"',
             '<input id="anchorFind" type="search" placeholder="Name a place\u2026" '
             + 'autocomplete="off" style="width:100%;box-sizing:border-box" />'
-            + '<p class="hint" id="anchorFindMsg"></p>'
-            + '<button id="anchorFindGo" type="button">Rank from here</button>',
+            + '<p class="hint" id="anchorFindMsg" role="status" aria-live="polite"></p>'
+            + '<div id="anchorFindPreview" class="evnote" hidden>'
+            + '<b>Resolved location</b><p id="anchorFindAddress"></p>'
+            + '<p class="hint" id="anchorFindCoordinates"></p></div>'
+            + '<button id="anchorFindGo" type="button">Find location</button>',
             function () {
               if (findGeneration === _anchorResolveGeneration) {
                 ++_anchorResolveGeneration;
@@ -65677,12 +65711,31 @@
               }
             });
           try { $('anchorFind').focus(); } catch (e) {}
+          var findInput = $('anchorFind'), findGo = $('anchorFindGo');
+          var findMessage = $('anchorFindMsg'), findPreview = $('anchorFindPreview');
+          var pendingFind = null, findRequest = 0;
+          function findCurrent(request) {
+            return findGeneration === _anchorResolveGeneration && findInput.isConnected
+              && request === findRequest;
+          }
+          findInput.addEventListener('input', function () {
+            ++findRequest;
+            pendingFind = null;
+            findPreview.hidden = true;
+            findMessage.textContent = '';
+            findGo.disabled = false;
+            findGo.textContent = 'Find location';
+          });
           var go = function () {
-            var q = ($('anchorFind').value || '').trim();
-            if (!q) return;
-            $('anchorFindMsg').textContent = 'Looking up \u201C' + q + '\u201D\u2026';
-            resolveFound(q).then(function (found) {
-              if (findGeneration !== _anchorResolveGeneration) return;
+            if (findGo.disabled) return;
+            var q = (findInput.value || '').trim();
+            if (!q) {
+              findMessage.textContent = 'Enter a city, address, or "lat, lng" first.';
+              return;
+            }
+            if (pendingFind && pendingFind.query === q) {
+              var found = pendingFind.place;
+              quickFound = found;
               quickOrigin = 'find';
               // The pill has to move with the anchor. Without this the label
               // said "from Yakima" while Home stayed lit — the same heading
@@ -65700,13 +65753,31 @@
                   && open.id !== 'coldPanel')) {
                 autoScoutForAnchor(found);
               }
+              return;
+            }
+            var request = ++findRequest;
+            pendingFind = null;
+            findPreview.hidden = true;
+            findGo.disabled = true;
+            findMessage.textContent = 'Looking up \u201C' + q + '\u201D\u2026';
+            resolveFound(q, {preview:true}).then(function (found) {
+              if (!findCurrent(request)) return;
+              pendingFind = {query:q,place:found};
+              $('anchorFindAddress').textContent = found.fullLabel;
+              $('anchorFindCoordinates').textContent = found.lat.toFixed(5) + ', ' + found.lng.toFixed(5);
+              findPreview.hidden = false;
+              findMessage.textContent = 'Check this location, then confirm to rank from here.';
+              findGo.disabled = false;
+              findGo.textContent = 'Use this location';
+              findGo.focus();
             }).catch(function (e) {
-              if (findGeneration !== _anchorResolveGeneration || !$('anchorFindMsg')) return;
-              $('anchorFindMsg').textContent = (e && e.message) || String(e);
+              if (!findCurrent(request)) return;
+              findGo.disabled = false;
+              findMessage.textContent = (e && e.message) || String(e);
             });
           };
-          $('anchorFindGo').addEventListener('click', go);
-          $('anchorFind').addEventListener('keydown', function (kev) {
+          findGo.addEventListener('click', go);
+          findInput.addEventListener('keydown', function (kev) {
             if (kev.key === 'Enter') { kev.preventDefault(); go(); }
           });
           return;
@@ -65743,6 +65814,14 @@
           link.dataset.savedBaseEditor = savedBaseKind();
           link.textContent = 'From: ' + savedBaseLabel() + ' - edit saved location';
           link.hidden = quickOrigin !== 'home';
+          var foundLabel = link.nextElementSibling;
+          if (!foundLabel || !foundLabel.classList.contains('anchororiginlabel')) {
+            foundLabel = document.createElement('span');
+            foundLabel.className = 'anchororiginlabel hint';
+            link.after(foundLabel);
+          }
+          foundLabel.textContent = quickFound ? 'From: ' + (quickFound.fullLabel || quickFound.label) : '';
+          foundLabel.hidden = quickOrigin !== 'find' || !quickFound;
         });
       }
       // The radius FILTERS what is already fetched and, since F179, also

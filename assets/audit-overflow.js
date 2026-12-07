@@ -6242,9 +6242,12 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'maps') {
       console.log(JSON.stringify(report.map(r=>({label:r.label,mapGeometry:r.mapGeometry,
+        findConfirmationGeometry:r.findConfirmationGeometry,viewportProof:r.viewportProof,
         fixtureError:r.fixtureError,over:r.over,docScrollW:r.docScrollW,items:r.items})),null,2));
-      process.exit(report.length===1 && report[0].mapGeometry && !report[0].fixtureError
-        && report[0].over<=.5 && report[0].docScrollW<=WIDTH+.5 ? 0 : 1);
+      process.exit(report.length===3 && report.some(r=>r.mapGeometry)
+        && report.some(r=>r.findConfirmationGeometry) && report.some(r=>r.viewportProof)
+        && report.every(r=>!r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
+          && !['items','small','clipped','midword','crushed'].some(k=>(r[k]||[]).length)) ? 0 : 1);
     }
     if (process.env.AUDIT_FOCUS === 'forward') {
       console.log(JSON.stringify(report, null, 2));
