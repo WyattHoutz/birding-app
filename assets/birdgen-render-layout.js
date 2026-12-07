@@ -109,7 +109,13 @@ module.exports = async function birdGenRenderLayout(scan) {
         bodyHeight:document.documentElement.scrollHeight,feedHeight:bounds.height,
         anchorDelta:shown.top-top,images:imageCounts,warmAtBaseline:warmCount}));
       require(inView.length>0 && shown.bottom>document.getElementById('navbar').getBoundingClientRect().bottom
-        && shown.top<innerHeight, 'available lower cards disappeared from the viewport');
+        && shown.top<innerHeight, 'available lower cards disappeared from the viewport: '
+        +JSON.stringify({temperature:temperature,outcome:outcome,baselineTop:top,
+          shown:shown.toJSON(),feed:bounds.toJSON(),scrollY:window.scrollY,viewport:innerHeight,
+          navbar:document.getElementById('navbar').getBoundingClientRect().toJSON(),
+          activeElement:document.activeElement && document.activeElement.outerHTML.slice(0,500),
+          visibleRows:inView.length,connected:lower.isConnected,
+          sectionHidden:feed.closest('section').hidden,images:imageCounts}));
       require(Math.abs(shown.top-top)<=1, 'source completion moved the lower reading anchor');
       require(lowerCards.every(function(row){return row.parentElement===feed;}),
         'partial/error/complete source publication replaced unchanged lower cards');
