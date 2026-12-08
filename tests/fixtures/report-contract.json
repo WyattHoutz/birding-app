@@ -76,7 +76,7 @@
       "reportSub": "Where the top 100 actually bird",
       "map": null,
       "why": "the archived report retains its top-100/LIFT snapshot; F1645/F1651-F1653 give the app selectable curated cohorts, cached incomplete history, repeat personal patches and separately scored shared destinations, explicitly documented in PARITY.md",
-      "sub": "Curated birders: repeat patches and shared destinations"
+      "sub": "Curated patches and shared destinations"
     },
     {
       "at": "destBtn",

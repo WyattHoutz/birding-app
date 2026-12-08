@@ -42564,10 +42564,7 @@ function f821SourceRequests(app) {
 }
 
 function f821Page(rows = []) {
-  const month = new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
-  return '<div class="BirdList"><div class="StatsIcon">'
-    + '<span class="StatsIcon-label">This Month</span>'
-    + `<span class="StatsIcon-secondary">${month}</span></div><section class="BirdList-list">`
+  return '<div class="BirdList"><section class="BirdList-list">'
     + `<h3>Native and Naturalized (${rows.length})</h3><ol>`
     + rows.map((r, i) => `<li class="BirdList-list-list-item countable"><div class="Obs">
       <div class="Obs-species"><a href="https://ebird.org/species/${r.code || 'snogoo'}/${r.region || 'US-WA'}"><span class="Species-common">${r.name || 'Snow Goose'}</span></a></div>
@@ -42583,11 +42580,8 @@ function f821Hotspots() {
 }
 
 function f821State() {
-  const now = Date.now(), date = new Date(now);
-  const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-  const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
-  return now - 7 * 86400000 >= start + 12 * 3600000 && now < end - 14 * 3600000
-    ? 'ok' : 'partial';
+  // This fixture has no verified source period, even mid-month on the device.
+  return 'partial';
 }
 
 test('F821 reuses fresh evidence, expires it and honors forced refresh without poisoning last-good data', async () => {
@@ -61880,11 +61874,10 @@ test('F528 Stakeout never offers Add to Watchlist for a genuinely unseen bird', 
 test('F384 My Ticks gives every bird the shared watchlist action and full-size ordinal', async () => {
   const app = await boot({
     storage: { ebird_watchlist_v1: '[]' },
-    // Unrelated lazy photo requests must not race the personal-data fetch guard.
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
   });
   const A = app.window.__app;
   await seedSeen(app,['yrone','yrtwo'],['First Bird','Second Bird']);
+  A.showSection(app.$('myYearBody').closest('section').id);
   A.updateMyYear();
 
   let rows = [...app.$('myYearList').querySelectorAll(':scope > li')];

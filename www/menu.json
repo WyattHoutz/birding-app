@@ -16,7 +16,7 @@
   {"at":"stakeHsBtn","icon":"🏜️","title":"Stakeout Patches","subtitle":"Look up hotspot","group":"Stakeouts"},
   {"at":"lastNewBtn","icon":"☑️","title":"Leaderboard Ticks","subtitle":"Newest on the board","needs":"geo","group":"Rankings"},
   {"at":"rankBtn","icon":"🏆","title":"Top 100","subtitle":"Leaderboard","dynamicSubtitle":"leaderboard-scope","group":"Rankings"},
-  {"at":"patchBtn","icon":"💪","title":"Pro patches","subtitle":"Curated birders: repeat patches and shared destinations","needs":"county","group":"Rankings"},
+  {"at":"patchBtn","icon":"💪","title":"Pro patches","subtitle":"Curated patches and shared destinations","needs":"county","group":"Rankings"},
   {"at":"cklBtn","icon":"🦜","title":"Big days","subtitle":"Biggest day lists","needs":"county","group":"Rankings"},
   {"at":"wxBtn","icon":"🌤","title":"Twitch weather","subtitle":"Is today worth chasing","needs":"geo","group":"Birding Insights"},
   {"at":"bcBody","icon":"🌙","title":"Migration","subtitle":"Tonight, arrivals, and departures","needs":"county","group":"Birding Insights"},
