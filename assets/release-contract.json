@@ -2,6 +2,7 @@
   "requiredFiles": [
     "index.html",
     "logic.js",
+    "pro-history.js",
     "setup-prefetch.js",
     "personal-list-backup.js",
     "birdgen-notifications.js",
@@ -45,6 +46,12 @@
   "requiredText": {
     "index.html": [
       "APP_VERSION = '${version}'",
+      "<script src=\"pro-history.js\"></script>",
+      "id=\"dbgSaveConfig\"",
+      "id=\"dbgDefaults\"",
+      "id=\"dbgDurable\"",
+      "Shared Pro Destinations",
+      "Personal Pro Patches",
       "<script src=\"personal-list-backup.js\"></script>",
       "id=\"personalListBackup\"",
       "confirmAction('personal-lists-replace'",
@@ -173,6 +180,10 @@
   },
   "forbiddenText": {
     "index.html": [
+      "id=\"patchUnplaced\"",
+      "function loadTripPlanner(",
+      "function loadAllUnseen(",
+      "function loadActiveRarities(",
       "stakeoutPinCue",
       "'bc_p:' + profile",
       "id=\"abaDetail\"",
