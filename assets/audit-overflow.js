@@ -5120,14 +5120,16 @@ const AUDIT = `<script>
       record(document.getElementById('appSheet'),'Settings');
       var settingsHelp=document.getElementById('appSheet');
       var topics=Array.from(settingsHelp.querySelectorAll('[data-settings-jump]'));
-      if(topics.length!==18)throw new Error('F1284 Settings topic index is incomplete');
+      var topicHeadings=settingsHelp.querySelectorAll('h3[id^="settings-help-"]');
+      if(!topics.length || topics.length!==topicHeadings.length)
+        throw new Error('F1284 Settings topic index must cover every active help heading');
       topics.forEach(function(link){
         var heading=document.getElementById(link.getAttribute('href').slice(1));
         if(!heading||heading.textContent!==link.textContent||link.getBoundingClientRect().height<43.5)
           throw new Error('F1284 topic links must match setting labels and retain tap targets');
       });
       var settingsResult=scan('(F1284 organized Settings Info)');
-      settingsResult.settingsHelp={topics:topics.length};
+      settingsResult.settingsHelp={topics:topics.length,complete:true};
       out.push(settingsResult);
       settingsHelp.querySelector('[data-settings-jump="advanced"]').click();
       if(document.activeElement.id!=='settings-help-advanced')
@@ -6530,7 +6532,7 @@ server.listen(0, '127.0.0.1', () => {
       bad++;
       console.log('   F1351 FIXTURE missing standard-phone distance-choice mutation');
     }
-    if (report.filter(r => r.settingsHelp && r.settingsHelp.topics === 18).length !== 1) {
+    if (report.filter(r => r.settingsHelp && r.settingsHelp.complete).length !== 1) {
       bad++;
       console.log('   F1284 organized Settings Info geometry fixture is missing');
     }

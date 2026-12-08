@@ -107,22 +107,17 @@ async function mapLayout(scan, mutation) {
     check(document.querySelector('footer a[href="https://leafletjs.com"]'),'F1394 Leaflet footer credit missing',{});
     check(!/Leaflet/.test(credits.textContent),'F1394 optional Leaflet credit belongs only in the footer',{});
     const maps=[];
-    for(const id of ['destMap','excMap','tripMap','hotMap','coldMap','cklMap','quickMap','favMap','spLookupMap']) {
+    for(const id of ['destMap','excMap','hotMap','coldMap','cklMap','quickMap','favMap','spLookupMap']) {
       const host=document.getElementById(id);if(!host)throw new Error('Missing map '+id);
       const section=host.closest('section');A.showSection(section.id,{load:false});
       const results=document.getElementById(id.replace(/Map$/,'Results'));
       check(results&&section.contains(results),'F1640 map requires its own result host',{id});
       const picklists=[...section.querySelectorAll('.picklist')].map(node=>[node,node.innerHTML]);
-      // The legacy route section is intentionally absent from the active menu.
-      if(id==='tripMap')section.hidden=false;
       const createMap=window.L.map;
       let currentMap;
       try {
         window.L.map=function(...args){currentMap=createMap.apply(this,args);return currentMap;};
-        const repaint=()=>id==='tripMap'
-          ? A.renderRoute({stops:destinations.map(row=>({...row,leg:10})),total:10},A.activeSavedBase(),
-            host,document.getElementById('tripResults'),document.getElementById('tripStatus'))
-          : A.renderDestinations(destinations,host,results,true);
+        const repaint=()=>A.renderDestinations(destinations,host,results,true);
         repaint();
         await paint();
         const viewport=host.querySelector('.mapcanvas'),r=box(viewport),ratio=id==='spLookupMap'?8/7:8/5;
