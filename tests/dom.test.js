@@ -25040,14 +25040,6 @@ test('F386 bird and hotspot subjects route through Stakeout before external evid
   assert.doesNotMatch(today, /checklistLink\(r\.subId,\s*r\.name\)/,
     "Today's rarity name still owns an external checklist destination");
 
-  const weekly = HTML.slice(HTML.indexOf('var rareCard = function (r)'),
-    HTML.indexOf('var seenHtml ='));
-  assert.match(weekly,
-    /icon:\s*photoSlot\(r\.name,\s*r\.code,\s*\{\s*stakeout:\s*true\s*\}\)/,
-    'a weekly-rarity photo does not route to Species Stakeout');
-  assert.match(weekly, /name:\s*speciesLink\(r\.name,\s*r\.code\)/,
-    'a weekly-rarity name still opens its newest checklist');
-
   const ticks = HTML.slice(HTML.indexOf('function ownYearEntries()'),
     HTML.indexOf('// --- settings ---'));
   assert.match(ticks, /locId:\s*\(v\.h && v\.i\) \? v\.i : ''/,
@@ -38062,19 +38054,19 @@ test('F1039 retained filtering hides empty shortcut groups and restores only mat
 });
 
 test('F1039 unavailable pinned destinations remain saved without displaying an empty group', async () => {
-  const app = await boot({ storage: { [SHORTCUT_KEY]: JSON.stringify(['activeBtn']) } });
+  const app = await boot({ report: null, storage: { [SHORTCUT_KEY]: JSON.stringify(['surgeBtn']) } });
   try {
     assert.deepEqual(shortcutIds(app), []);
     assert.equal(app.$('menuShortcutsTitle').hidden, true, 'unavailable pins must not keep an empty heading visible');
     assert.equal(app.document.querySelector('.menuShortcutShelf').hidden, true);
     app.window.__app.showMenu();
-    assert.deepEqual(readPersistedFixture(app.window, SHORTCUT_KEY), ['activeBtn']);
-    const original = app.document.querySelector(ORIGINAL_MENU + '[data-at="surgeBtn"]');
+    assert.deepEqual(readPersistedFixture(app.window, SHORTCUT_KEY), ['surgeBtn']);
+    const original = app.document.querySelector(ORIGINAL_MENU + '[data-at="helpBody"]');
     shortcutMenu(app, original, true);
     app.$('menuShortcutAction').click();
     await app.$('menuShortcutAction')._shortcutSave;
-    assert.deepEqual(shortcutIds(app), ['surgeBtn']);
-    assert.deepEqual(readPersistedFixture(app.window, SHORTCUT_KEY), ['activeBtn', 'surgeBtn'],
+    assert.deepEqual(shortcutIds(app), ['helpBody']);
+    assert.deepEqual(readPersistedFixture(app.window, SHORTCUT_KEY), ['surgeBtn', 'helpBody'],
       'temporarily unavailable pins must remain saved preferences');
     assert.equal(app.$('menuShortcutsTitle').hidden, false);
     assert.deepEqual(app.state.errors, []);
@@ -42572,7 +42564,10 @@ function f821SourceRequests(app) {
 }
 
 function f821Page(rows = []) {
-  return '<div class="BirdList"><section class="BirdList-list">'
+  const month = new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return '<div class="BirdList"><div class="StatsIcon">'
+    + '<span class="StatsIcon-label">This Month</span>'
+    + `<span class="StatsIcon-secondary">${month}</span></div><section class="BirdList-list">`
     + `<h3>Native and Naturalized (${rows.length})</h3><ol>`
     + rows.map((r, i) => `<li class="BirdList-list-list-item countable"><div class="Obs">
       <div class="Obs-species"><a href="https://ebird.org/species/${r.code || 'snogoo'}/${r.region || 'US-WA'}"><span class="Species-common">${r.name || 'Snow Goose'}</span></a></div>
@@ -42588,8 +42583,11 @@ function f821Hotspots() {
 }
 
 function f821State() {
-  return new Date(Date.now() - 7 * 86400000).getMonth() !== new Date().getMonth()
-    ? 'partial' : 'ok';
+  const now = Date.now(), date = new Date(now);
+  const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+  const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  return now - 7 * 86400000 >= start + 12 * 3600000 && now < end - 14 * 3600000
+    ? 'ok' : 'partial';
 }
 
 test('F821 reuses fresh evidence, expires it and honors forced refresh without poisoning last-good data', async () => {
@@ -48523,7 +48521,6 @@ function holdBadgePreferenceEncoding(W, choice) {
 test('F247 badge preferences hydrate bare and native restart with explicit choices and safe defaults', async () => {
   for (const [key, id, choice, fallback] of [
     ['bc_report_menu_badges_v1', 'reportMenuBadges', 'hide', 'show'],
-    ['bc_nemesis_menu_badge_v1', 'nemesisMenuBadge', 'show', 'hide'],
   ]) {
     for (const dialect of ['bare', 'gzip']) {
       let saved = dialect === 'bare' ? choice
@@ -48657,7 +48654,6 @@ test('F247 borrowed badge preference migration preserves replacements and restor
 test('F247 actual badge preference controls publish only retained choices and recover after optional failures', async () => {
   for (const [key, id, previous, desired] of [
     ['bc_report_menu_badges_v1', 'reportMenuBadges', 'show', 'hide'],
-    ['bc_nemesis_menu_badge_v1', 'nemesisMenuBadge', 'hide', 'show'],
   ]) {
     for (const action of ['save', 'noop', 'profile']) {
       const app = await boot({ sample: false, nativeCompression: true });
@@ -48685,10 +48681,8 @@ test('F247 actual badge preference controls publish only retained choices and re
         assert.equal(await pending, action === 'save');
         assert.equal(control.disabled, false); assert.equal(control.hasAttribute('aria-busy'), false);
         assert.equal(control.value, action === 'save' ? desired : previous);
-        if (action === 'noop' && id === 'nemesisMenuBadge')
-          assert.match(app.$('nemesisMenuBadgeStatus').textContent, /could not be saved/);
-        if (action === 'profile' && id === 'nemesisMenuBadge')
-          assert.equal(app.$('nemesisMenuBadgeStatus').textContent, '', 'an old-owner receipt cannot report failure on the new profile');
+        if (action === 'noop')
+          assert.ok(W.__dbg.buf.some(row => /menu badge preference could not be saved/.test(row.msg)));
         assert.deepEqual(app.state.errors, []);
       } finally {
         proto.setItem = set; packing.restore(); packing.release();
@@ -61886,6 +61880,8 @@ test('F528 Stakeout never offers Add to Watchlist for a genuinely unseen bird', 
 test('F384 My Ticks gives every bird the shared watchlist action and full-size ordinal', async () => {
   const app = await boot({
     storage: { ebird_watchlist_v1: '[]' },
+    // Unrelated lazy photo requests must not race the personal-data fetch guard.
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
   });
   const A = app.window.__app;
   await seedSeen(app,['yrone','yrtwo'],['First Bird','Second Bird']);
@@ -61945,7 +61941,8 @@ test('F384 My Ticks gives every bird the shared watchlist action and full-size o
   );
   assert.equal(button.textContent.trim(), 'Add Watch');
   assert.equal(app.state.fetches.length, beforeFetches,
-    'changing the watchlist refetched My Ticks instead of repainting in place');
+    'changing the watchlist refetched My Ticks instead of repainting in place: '
+      + JSON.stringify(app.state.fetches.slice(beforeFetches)));
 
   const lookupStart = HTML.indexOf('function renderSpeciesLookup');
   const lookupSource = HTML.slice(lookupStart,
@@ -78785,7 +78782,7 @@ test('F247 actual fragment capture control preserves consent and waits for ackno
 
 function coveragePersistenceInput(kind) {
   return {
-    section: 'nemesis', state: 'results', report: 'hi', region: 'US-HI',
+    section: 'bird_gen', state: 'results', report: 'hi', region: 'US-HI',
     countyScope: ['US-HI-001'], filter: kind.toLowerCase(),
     capturedAt: '2026-09-30T09:03:19.579Z',
     visibleSpecies: Array.from({ length: 60 }, (_, i) => 'f247coverage' + kind.toLowerCase() + i)
@@ -82766,8 +82763,7 @@ test('the birder glossary is defined once, and says where each word is used (F14
     'pelagic', 'siesta time', 'SOB', 'butterbutt', 'purple pooper']) {
     assert.ok(by[term], `"${term}" from the source review is missing`);
   }
-  assert.match(by['nemesis bird'].def, /repeatedly eludes/i,
-    'nemesis bird regressed to meaning any currently unseen bird');
+  assert.equal(by['nemesis bird'], undefined, 'retired feature examples leave the packaged glossary');
   assert.match(by.SOB.where, /never used to label a person/i,
     'the potentially disparaging partner term lost its glossary-only safeguard');
   assert.match(by['purple pooper'].where, /never used as the app's species name/i,
@@ -86770,7 +86766,7 @@ test('F419 exports bounded scrubbed coverage through Copy all and Debug Clear', 
   const app = await boot();
   const A = app.window.__app;
   const states = [
-    ['nemesis', 'results'],
+    ['bird_gen', 'results'],
     ['common_birds', 'true-empty'],
     ['nearby_patches', 'partial'],
     ['todays_patches', 'failed'],
@@ -86813,13 +86809,13 @@ test('F419 exports bounded scrubbed coverage through Copy all and Debug Clear', 
   assert.deepEqual(states.map(([section]) => (
     parsed.sections.find((row) => row.section === section).state
   )), states.map(([, state]) => state), 'all five verdict states survive the export');
-  const nemesis = parsed.sections.find((row) => row.section === 'nemesis');
-  assert.deepEqual(arr(nemesis.visibleSpecies, (row) => row.code), ['hawama1']);
-  assert.deepEqual(arr(nemesis.hiddenSpecies, (row) => row.code), ['hawama2']);
-  assert.deepEqual(arr(nemesis.publicHotspots, (row) => ({
+  const birdGen = parsed.sections.find((row) => row.section === 'bird_gen');
+  assert.deepEqual(arr(birdGen.visibleSpecies, (row) => row.code), ['hawama1']);
+  assert.deepEqual(arr(birdGen.hiddenSpecies, (row) => row.code), ['hawama2']);
+  assert.deepEqual(arr(birdGen.publicHotspots, (row) => ({
     id: row.id, species: arr(row.species, (species) => species.code),
   })), [{ id: 'L123', species: ['hawama1', 'hawama2'] }]);
-  assert.deepEqual(nemesis.counts, {
+  assert.deepEqual(birdGen.counts, {
     listRows: 2,
     mapMarkers: 1,
     visibleSpecies: 1,
@@ -86867,7 +86863,7 @@ test('F419 exports bounded scrubbed coverage through Copy all and Debug Clear', 
 
   for (let i = 0; i < 30; i++) {
     await A.waitCoverage(A.recordCoverage({
-      section: 'nemesis', state: 'results', report: 'hi', region: 'US-HI',
+      section: 'bird_gen', state: 'results', report: 'hi', region: 'US-HI',
       filter: 'f' + i, visibleSpecies: [{ code: 'hawgoo' }],
     }));
   }
@@ -88749,8 +88745,10 @@ test('tapping a birder opens their patch page', async () => {
   assert.equal(res.querySelectorAll('ul.propatchlist').length,1);
   assert.equal(res.querySelectorAll('details.farplaces').length,0);
   for (const member of res.querySelectorAll('.pro-member')) {
-    assert.ok(app.document.getElementById(member.getAttribute('href').slice(1)),
-      'every shared name can reach its entry without a hidden progressive tail');
+    assert.equal(member.tagName, 'BUTTON');
+    assert.equal(member.type, 'button');
+    assert.ok([...who].some(row => row.dataset.birder === member.dataset.birder),
+      'every shared name owns a rendered curated birder identity');
   }
 
   // A BUTTON. An href-less <a> is not natively interactive, and that is what

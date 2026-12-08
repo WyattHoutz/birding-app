@@ -43,6 +43,17 @@ weekly Twitches screens and their feature-specific implementation from the
 app package. Their archived report output and notes remain historical
 reference; `retiredAppAts` declares this documentation projection explicitly.
 
+F1645/F1646/F1651-F1653 replace the app's historical Pro browse projection
+with cached complete-date acquisition, source-linked bounded reconciliation
+and selectable displayed species-board cohorts (250 by default). Personal
+patches require repeated checklist evidence; shared destinations use 30 complete
+dates, at least two attributable contributors and the sum of square roots of
+their checklist counts. Both lists initially show ten qualifying rows.
+Coverage remains explicitly incomplete, not equivalent to provider personal
+history or native leaderboard output. The archived report retains its
+top-100/LIFT snapshot and heading (`reportSub`); these device-owned acquisition,
+cohort and browse policies do not change a shared Python/JavaScript algorithm.
+
 F1137 keeps Nearby's existing 32-km/30-day device acquisition and distance
 ordering, but removes its additional five-mile display cutoff. Its All/Unseen
 control filters already loaded shared hotspot cards using confirmed personal
