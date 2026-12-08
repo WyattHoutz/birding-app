@@ -351,6 +351,7 @@
       jsonStoragePresent: jsonStoragePresent,
       peekJsonMetadata: peekJsonMetadata,
       listJson: listJson,
+      listKeys: function () { return adapter(text, 'list')(); },
       remove: function (key, controls) {
         controls = controls || {};
         if (controls.shouldWrite && !controls.shouldWrite()) return false;

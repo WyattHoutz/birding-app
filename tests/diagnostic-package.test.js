@@ -8,13 +8,108 @@ const vm = require('node:vm');
 const Diagnostics = require('../www/diagnostic-package.js');
 const Audit = require('../www/audit-log.js');
 const Performance = require('../www/performance-report.js');
+const { JSDOM } = require('jsdom');
+const Persistence = require('../www/persistence.js');
+
+function localCapture(storage = {}, persistence = Persistence) {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
+  const dom = new JSDOM('', { url: 'https://localhost', runScripts: 'outside-only' });
+  for (const [key, value] of Object.entries(storage)) dom.window.localStorage.setItem(key, value);
+  dom.window.eval(/<script>([\s\S]*?)<\/script>/.exec(html)[1]);
+  dom.window.__dbg.attachPersistence(persistence);
+  return dom;
+}
+
+test('F1648 local capture retains source detail but removes credential variants before retention', async () => {
+  const app = localCapture({bc_profile:'2','bcp:2:ebird_api_key':'CONFIGURED_SECRET_1650'});
+  try {
+    const debug = app.window.__dbg;
+    await debug.ready;
+    const detail = 'Home 47.76543,-122.16543 Jane Observer WATCH robgro https://ebird.org/checklist/S12345';
+    const secrets = [
+      'CONFIGURED_SECRET_1650', 'Bearer BEARER_SECRET_1650', 'Basic BASIC_SECRET_1650',
+      'Cookie: first=COOKIE_ONE_1650; second=COOKIE_TWO_1650',
+      'headers Cookie: first=COOKIE_ONE_1650; second=COOKIE_TWO_1650',
+      '{"password":"ESCAPED_\\"SECRET_1650"}',
+      '<input value="HTML_SECRET_1650" type="password">',
+      '<input value=HTML_SECRET_1650 type=password>',
+      '<input name="api_key" value="HTML_KEY_1650">',
+      'https://user:URL_SECRET_1650@example.org/?token=QUERY_SECRET_1650&x=visible'
+    ];
+    for (const secret of secrets) for (const encoded of [secret, encodeURIComponent(secret)]) {
+      debug.push('info', [detail + '\n' + encoded]);
+      const saved = debug.buf.at(-1).msg;
+      assert.ok(saved.startsWith(detail), 'useful local identity/location/source detail survives');
+      assert.doesNotMatch(saved, /(?:CONFIGURED|BEARER|BASIC|COOKIE_ONE|COOKIE_TWO|ESCAPED|HTML|HTML_KEY|URL|QUERY)_SECRET_1650|HTML_KEY_1650/);
+    }
+    debug.verdict('test', 'password=VERDICT_SECRET_1650');
+    assert.doesNotMatch(JSON.stringify(debug.verdicts), /VERDICT_SECRET_1650/);
+    debug.verdict('huge', 'x'.repeat(debug.metrics().verdictByteLimit));
+    assert.ok(debug.metrics().verdictBytes <= debug.metrics().verdictByteLimit);
+    assert.ok(debug.metrics().droppedVerdicts > 0);
+    assert.match(debug.verdicts.huge.msg, /byte safeguard/);
+  } finally { app.window.close(); }
+});
+
+test('F1649 restored history bounds and scrubs every evidence channel with explicit restore loss', async () => {
+  const saved = {
+    entries:Array.from({length:805},(_,i)=>({t:'12:00:00.000',msg:'Home evidence '+i})),
+    verdicts:Object.fromEntries(Array.from({length:45},(_,i)=>['section'+i,{msg:'token=RESTORE_SECRET'}])),
+    timings:{samples:Array.from({length:70},()=>({phase:'password=RESTORE_SECRET',elapsedMs:3,raw:'UNTRUSTED_PAYLOAD'}))},
+    raw:'UNTRUSTED_PAYLOAD'
+  };
+  const app = localCapture({
+    ebird_debug_config_v1:'800|64|0|1',ebird_debug_previous_v1:JSON.stringify(saved)
+  });
+  try {
+    const previous = await app.window.__dbg.ready;
+    assert.equal(previous.entries.length,800);
+    assert.equal(Object.keys(previous.verdicts).length,40);
+    assert.equal(previous.timings.samples.length,64);
+    assert.deepEqual(JSON.parse(JSON.stringify(previous.restoreLoss)),{entries:5,verdicts:5,samples:6});
+    assert.doesNotMatch(JSON.stringify(previous),/RESTORE_SECRET|UNTRUSTED_PAYLOAD/);
+    assert.match(previous.entries[0].msg,/Home evidence 5/);
+  } finally { app.window.close(); }
+});
+
+test('F1650 persistence Off retires an already compressing write and removes previous history', async () => {
+  let release, packing;
+  const held = {create(options) {
+    return Persistence.create({...options, codec:{
+      unpack: async value => JSON.parse(value.slice(2)),
+      pack(value) {
+        packing = true;
+        return new Promise(resolve => { release = () => resolve('j:' + JSON.stringify(value)); });
+      }
+    }});
+  }};
+  const app = localCapture({}, held);
+  try {
+    const debug = app.window.__dbg;
+    await debug.ready;
+    await debug.configure({entries:800,samples:64,timing:false,durable:true});
+    debug.push('info', ['retained before compression']);
+    const pending = debug.flush();
+    for (let i=0; i<10 && !packing; i++) await Promise.resolve();
+    assert.equal(packing, true, 'the real persistence codec must be in flight');
+    const off = debug.configure({entries:800,samples:64,timing:false,durable:false});
+    release();
+    await pending;
+    assert.equal(await off, true);
+    assert.equal(debug.metrics().durable, false, 'Off must disable future admission as well as retire the held write');
+    assert.equal(await debug.flush(), false);
+    assert.equal(app.window.localStorage.getItem(debug.storageKey()), null);
+    assert.equal(debug.metrics().persistWrites, 0);
+    assert.equal(debug.config().timing, false);
+  } finally { if (release) release(); app.window.close(); }
+});
 
 function productionScrubber() {
   const html = fs.readFileSync(path.join(__dirname, '..', 'www', 'index.html'), 'utf8');
   const start = html.indexOf('function scrubText(value)');
   const end = html.indexOf('function cleanEntry(', start);
   assert.ok(start >= 0 && end > start, 'the actual shared privacy functions must be loaded');
-  return vm.runInNewContext(html.slice(start, end) + '\nscrubText;', {
+  return vm.runInNewContext(html.slice(start, end) + '\nscrubAuditText;', {
     URL, window: { localStorage: { getItem: () => null } }
   });
 }
@@ -28,7 +123,7 @@ for (const [format, input] of [
   test('F1282 actual shared scrubber and package omit ' + format, () => {
     const scrub = productionScrubber(), before = globalThis.__dbg;
     try {
-      globalThis.__dbg = { scrubText: scrub };
+      globalThis.__dbg = { scrubAuditText: scrub };
       for (const raw of [input, encodeURIComponent(input),
         encodeURIComponent(encodeURIComponent(input)), '%ZZ ' + input]) {
         const metrics = ' received=224 elapsedMs=1500.25 queuedMs=12.75';

@@ -279,16 +279,18 @@
     "## 📅 Year-to-date ABA rarities": "BACKLOG: rarity-tracker-only archive of the whole year; the app shows the live ABA alert instead",
     "## 🚨 Twitches this week — Rarities this week": "F452: the app combines today's checklist list and the weekly bird/place grouping behind one Twitches — Rare Bird Alerts menu item; refreshBtn maps to the report's today heading and this second report heading is deliberately represented by the same unified app surface",
     "## 🛬 On passage — What’s arriving and leaving": "F642: the app merges On passage, Due back soon, and Nightly Migration into the one Migration screen; the archived report keeps its separately generated On passage section",
-    "## 🧭 Trip planner": "switched off behind a feature flag (enabled: false) pending a redesign - the code, the panel and the loader are all intact, so this is a hidden section rather than a removed one, and the report still emits it",
-    "## 🦅 Nemesis birds — Closest unseen birds reported now": "F1143 temporarily disables this app tool with enabled: false while preserving its implementation and saved data; the archived report remains unchanged"
+    "## 🧭 Trip planner": "F1655 removes the retired app screen and its implementation; the archived report retains its historical route output",
+    "## 🦅 Nemesis birds — Closest unseen birds reported now": "F1655 removes the retired app screen and its implementation; the archived report retains its historical unseen-bird output"
   },
   "menuOmittedAts": [
-    "activeBtn",
-    "allUnseenBtn",
-    "tripBtn",
     "scoutBtn",
     "dueBackBtn",
     "migBtn"
   ],
-  "_menuOmittedAtsWhy": "Sections switched off in the app behind `enabled: false` in MENU. They are NOT in `menu` (the app does not list them) but their panels remain for disabled features or internal data providers. F642 keeps Due back soon and On passage as data providers for the one Migration screen; the report still emits On passage separately."
+  "_menuOmittedAtsWhy": "Internal data providers outside the app menu. F642 keeps Due back soon and On passage as data providers for the one Migration screen; the report still emits On passage separately.",
+  "retiredAppAts": [
+    "tripBtn",
+    "allUnseenBtn",
+    "activeBtn"
+  ]
 }

@@ -38,8 +38,10 @@ Patches group without changing report order, saved data or destinations.
 
 F1145/F1146 rename and re-icon the app's Common birds opportunity surface as
 Birds I Need; the archived prevalence report and stable destination remain
-unchanged. F1143 temporarily disables Nemesis in the app without deleting
-its implementation or saved evidence.
+unchanged. F1655 removes the retired Nemesis, Trip planner and separate
+weekly Twitches screens and their feature-specific implementation from the
+app package. Their archived report output and notes remain historical
+reference; `retiredAppAts` declares this documentation projection explicitly.
 
 F1137 keeps Nearby's existing 32-km/30-day device acquisition and distance
 ordering, but removes its additional five-mile display cutoff. Its All/Unseen
@@ -51,7 +53,8 @@ crossing/access rule, global chase setting or report pipeline is changed.
 
 | Report section | App treatment | Reason |
 |---|---|---|
-| ## 🦅 Nemesis birds — Closest unseen birds reported now | ➖ Temporarily disabled | F1143 owner decision; reversible feature flag, with no change to the archived report. |
+| ## 🦅 Nemesis birds — Closest unseen birds reported now | ➖ Retired | F1655 removes the app implementation; the archived report is unchanged. |
+| ## 🧭 Trip planner | ➖ Retired | F1655 removes the app implementation; the archived report is unchanged. |
 
 F1104 replaces the app's Common birds prevalence presentation with an app-only
 seven-day public-hotspot opportunity feed. Each personally eligible bird/place
@@ -148,7 +151,7 @@ gets planned. A section that exists only in the app is simply ahead.
 
 | report section | app treatment |
 |---|---|
-| ➖ Twitches this week — Rarities this week | F452 combines this weekly bird/place view with the checklist-by-checklist today view under one **Twitches — Rare Bird Alerts (RBAs)** menu item. The content is present through **Grouped** mode; only the second menu tile was removed. |
+| ➖ Twitches this week — Rarities this week | F452 represents this content through **Grouped** mode in **Twitches — Rare Bird Alerts (RBAs)**. F1655 removes the inactive duplicate weekly screen and loader, preserving the active shared surface. |
 
 **App-only sections today**
 

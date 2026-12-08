@@ -23,7 +23,9 @@
     "massBtn": {
       "introduction": "A mass flock is an unusually large gathering of one kind of bird. This menu shows reported flocks that meet the app's size and evidence rules, including flocks that do not appear in Bird Gen.",
       "summary": "All qualifying high-count flocks in the active region, including those without a Bird Gen news qualifier.",
-      "inputs": ["the same current-month regional High Count page, verified public-hotspot directory and retained Mass evidence used by Bird Gen"],
+      "inputs": [
+        "the same current-month regional High Count page, verified public-hotspot directory and retained Mass evidence used by Bird Gen"
+      ],
       "how": [
         "Reuse Mass Flock count, recency, scope, independent-visit and public-location qualification. The current High Count source explicitly permits single-observation evidence.",
         "Do not apply Bird Gen's personal proximity/new-arrival admission gate. Each flock states whether it currently earns Bird Gen admission.",
@@ -38,7 +40,9 @@
     "ppteBtn": {
       "introduction": "When birders visit for one rare bird, they sometimes discover other unusual birds nearby. This is called the Patagonia Picnic Table Effect. This menu shows reported gatherings that match that pattern; the reports do not prove why the other birds were found.",
       "summary": "A dedicated feed of all qualified Patagonia Picnic Table Effect rarity gatherings.",
-      "inputs": ["the existing active-region/county RBA sources, matched public-hotspot identities and retained PPTE evidence"],
+      "inputs": [
+        "the existing active-region/county RBA sources, matched public-hotspot identities and retained PPTE evidence"
+      ],
       "how": [
         "Reuse the exact PPTE qualification: a celebrity-style rarity anchor followed by another rarity, with separate checklist and reporting-name corroboration and per-bird recency.",
         "Show qualified events independently of Bird Gen's category selection or ranking; do not relax the event definition to manufacture a longer feed.",
@@ -175,26 +179,26 @@
       ]
     },
     "patchBtn": {
-      "introduction": "One recorded patch per birder on the current region's species top-100 leaderboard, plus the selected patches shared by two or more of those birders.",
+      "introduction": "Personal Pro Patches show repeat use by curated regional birders. Shared Pro Destinations independently combine their recent public-hotspot checklist evidence.",
       "report": "## 💪 Pro patches — Where the top 100 actually bird",
-      "summary": "Selected public hotspots for the current-region top 100, based on the bounded recent checklist evidence available, not complete personal histories.",
+      "summary": "Separate personal repeat patches and shared 30-day destinations for a selectable current-region cohort; acquired public evidence is not complete personal history.",
       "inputs": [
-        "The verified current-region species leaderboard for the current year; only ranks 1-100 qualify",
-        "Up to 1,200 recent public checklists per supported acquisition county; no individual checklist-detail calls for selection or tie-breaking",
+        "The verified current-year regional species leaderboard: first 100, 200, 250 (default), 500 or 1,000 displayed birders, not a rank-number cutoff",
+        "Device-cached dated public checklist feeds over 30, 60, 90 (default) or 365 complete dates; capped parent dates query every administrative child, never only Home counties",
         "eBird's ref/hotspot index, to tell a hotspot from a personal pin",
-        "Recorded observation dates retained from those same checklist rows"
+        "Recorded dates, exact checklist IDs and attributable identities; bounded observation-linked exact-checklist validation can recover some missing evidence"
       ],
       "how": [
-        "Select exactly one public hotspot per birder: most recorded checklist visits, then latest recorded observation date. Equal or missing dates use stable hotspot name and identity ordering, not a claim of unique recency.",
-        "All and the configured mileage radius filter that already-selected patch, rather than substituting a nearby runner-up. Both tables use the same filter and active saved Home/Temp distance.",
-        "Shared ranks are consecutive within the displayed distance scope: unique birder count descending, best member's actual leaderboard rank, then stable hotspot name. Distance sorting preserves those shared-rank identities. Individual ranks remain actual eBird ranks and may tie or skip.",
-        "Hotspot and profile identities keep distinct places and birders separate. Shared names link to their individual entries; hotspot names open Stakeout Patches.",
-        "Supplementary preference lift retains the existing Wilson-bound formula and all-source checklist baseline. It does not choose the patch or replace recorded visits."
+        "Personal patches require at least two distinct checklists at a public hotspot. Select most recorded checklist visits, then latest recorded observation date, then stable hotspot name and identity; print checklist and distinct-date counts rather than claim proven preference.",
+        "Shared destinations use all attributable visits in the latest 30 complete dates, not personal winners. Require at least two contributors; score is sum(sqrt(each contributor's checklist count)), ordered at full precision, then contributor count, checklist count, name and ID.",
+        "All and the configured mileage radius filter already-qualified places without changing scores or substituting a nearby personal runner-up. Distance sorting preserves shared rank identities; personal ranks remain actual eBird ranks.",
+        "Show ten rows initially in each list; Show more reveals the next ten without changing qualification. Contributor buttons open owned birder details; hotspot names open Stakeout Patches.",
+        "History resumes from verified device checkpoints, refreshes the latest three dates daily and older dates weekly. The archived Python report retains its historical Wilson-bound/lift calculation; that is not the app's personal or shared ordering."
       ],
       "limits": [
-        "Unplaced means no usable public-hotspot evidence in the displayed slice, not no patch or inactivity. The source counties, observation-date window and read date are shown with the results.",
+        "No unplaced-person block is shown. Missing public evidence is not no patch or inactivity. Requested dates, acquired dates, unresolved caps and source-limited reconciliation are disclosed; even uncapped feeds omit directly readable checklists.",
         "The selected navbar region is the only area authority. A historical two-county bundle or another region's leaderboard never substitutes for unavailable current-region evidence.",
-        "When public checklist rows expose only a display name, match only an unambiguous current-roster name. Same-name profiles remain distinct and ambiguous evidence is left unplaced."
+        "Only explicit matching profile IDs or unique normalized roster names attribute evidence. An unmatched explicit ID cannot fall back to a name; ambiguous names are excluded. This is not a native eBird leaderboard or proven superior recommendation baseline."
       ]
     },
     "refreshBtn": {
@@ -216,21 +220,6 @@
       ],
       "limits": [
         "\"Notable\" is eBird's own review flag for the region; a bird that is rare to YOU but common locally will not appear here."
-      ]
-    },
-    "activeBtn": {
-      "report": "## 🚨 Twitches this week — Rarities this week",
-      "summary": "Every notable report in the last 7 days, not just today's.",
-      "inputs": [
-        "the same county + geo notable feeds, over the full 7-day window"
-      ],
-      "how": [
-        "Grouped by species, then by location, most recent first.",
-        "A multi-day presence is marked, because a bird seen on three separate days is a stakeout you can plan around rather than a fly-by.",
-        "Bird names and photos open Species Stakeout; public hotspot names open Stakeout hotspot; linked dates remain the explicit path to supporting eBird checklists."
-      ],
-      "limits": [
-        "This is the largest section in the report. Ten checklists at one pond is still one place to drive to; deduping it by location is open backlog work."
       ]
     },
     "abaBtn": {
@@ -303,21 +292,6 @@
       "limits": [
         "A leaderboard addition date is not a continued-presence guarantee or an observation acquisition timestamp.",
         "The website's maxResults parameter is undocumented and may need to fall back to default Top 100 acquisition. Coverage reports actual returned rows, not a promised 500."
-      ]
-    },
-    "tripBtn": {
-      "report": "## 🧭 Trip planner",
-      "summary": "A chained route of up to 4 stops that maximises NEW unseen birds per hop.",
-      "inputs": [
-        "unseen reports from the last 7 days"
-      ],
-      "how": [
-        "An anchor hotspot must hold at least 2 unseen species.",
-        "Each additional stop must be within 15 mi of the previous one AND add at least 2 species new to the route, or 1 new rarity — otherwise the hop is not worth driving.",
-        "Up to 10 target birds are listed per stop, and the whole route links out as a Google Maps itinerary."
-      ],
-      "limits": [
-        "Greedy, not optimal: it chains the best next hop rather than solving the whole route."
       ]
     },
     "destBtn": {
@@ -516,31 +490,6 @@
         "Stored on this device only — pins do not sync.",
         "One hotspot feed per active-region pin, loaded serially when the section opens; sorting or deleting a pin repaints from cache rather than refetching.",
         "An unresolved coordinate-only legacy favorite remains saved but hidden until it can be assigned safely; the app never infers a region from coordinates."
-      ]
-    },
-    "allUnseenBtn": {
-      "report": "## 🦅 Nemesis birds — Closest unseen birds reported now",
-      "summary": "Every unseen bird you could go and see today, grouped by species, with each hotspot and its checklists beneath it.",
-      "inputs": [
-        "all county and geo feeds"
-      ],
-      "how": [
-        "Bucketed by (species, DAY) first, then clustered to 250 m.",
-        "The day key is load-bearing: clustering without it merges Tuesday's bird into Saturday's pin and reports a stale sighting as current.",
-        "Places are then merged by HOTSPOT NAME, because eBird issues a separate location id for every personal location — one hotspot otherwise arrives as several rows with the same name, each holding one checklist.",
-        "Every checklist for a hotspot is kept and listed newest first, deduplicated by submission id.",
-        "Duplicate observers of the same bird, at the same spot, on the same day are merged into ONE row: six birders standing together at one stakeout is one place to drive to, not six leads.",
-        "The public hotspot name opens Stakeout hotspot. The linked date opens that row's supporting eBird checklist; map and explicitly labelled eBird actions remain available without making the place name leave the app.",
-        "The row shows the checklist time, the tally and how far away it is; a warning triangle marks a report eBird has not yet reviewed.",
-        "Filtered to the shared chase radius; places beyond it are collapsed into an expander rather than dropped.",
-        "The five most recent places show under each bird and the rest fold into a second expander, so one bird reported at 66 places does not bury the next species.",
-        "The first 12 species cards and their photo slots paint immediately; one labelled Show-more control appends the next 12 into the same list without refetching.",
-        "Species sorted nearest first, places within a species by date."
-      ],
-      "limits": [
-        "Distance is straight-line, not drive time — a ferry or a lake can make a near place far.",
-        "Beyond the chase radius the list is still complete, just collapsed; it is not a claim that nothing is out there.",
-        "Only the initial batch is in the document at first; Show more remains available until every species is appended."
       ]
     },
     "spLookupBtn": {

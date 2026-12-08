@@ -1327,7 +1327,7 @@ test('fixture families use shared card components and accessible state labels', 
     'fixture states are written in words, not encoded by colour alone');
 });
 
-test('F504-F509 release fixtures show the current Twitches and Nemesis card contract', () => {
+test('F504-F509 release fixtures show the current Twitches card contract', () => {
   const speciesFixture = source.slice(
     source.indexOf('function speciesRows('),
     source.indexOf('function fillSpeciesHost('));

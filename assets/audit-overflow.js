@@ -81,6 +81,9 @@ const BOOTSTRAP = `<script>
     return /^Are you sure you want to close setup\\?/.test(message) || nativeConfirm.call(window,message);
   };
   try {
+    if (${process.env.AUDIT_FOCUS === 'debug-capture'}) {
+      localStorage.setItem('ebird_debug_config_v1', ${JSON.stringify(process.env.AUDIT_DEBUG_CONFIG || '800|64|0|0')});
+    }
     if (${process.env.AUDIT_FOCUS === 'logout'} && sessionStorage.getItem('logout-reload-probe')==='pending')
       throw new Error('Preserve the post-logout state instead of reseeding fixtures.');
     localStorage.setItem('ebird_api_key', 'AUDITKEY');
@@ -1353,6 +1356,18 @@ const AUDIT = `<script>
     }
     auditStage('run started');
     var A = window.__app, out = [];
+    if (${process.env.AUDIT_FOCUS === 'pro-history'}) {
+      try { out.push(...await proHistoryLayout(scan)); }
+      catch(error) { out.push({label:'F1645 F1653 Pro history',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
+    if (${process.env.AUDIT_FOCUS === 'debug-capture'}) {
+      try { out.push(await debugCaptureLayout(scan)); }
+      catch(error) { out.push({label:'F1648 F1650 diagnostics',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'setup-acquisition'}) {
       try {
         A.applyCapturedIdentity({status:'ok',displayName:'Sample Birder',profileId:'representative-owner'});
@@ -3756,10 +3771,7 @@ const AUDIT = `<script>
         geoNotableKm:logic.geoNotableDistKm(profile), speciesCodes:codes,
         rows:files, cv:A.computeChaseRows(profile,'wa',files,codes)});
     }
-    var weekEnabled = document.getElementById('sec-activeBtn')._enabled !== false;
-    for (var mode of ['list','grouped','week'].filter(function (value) {
-      return value !== 'week' || weekEnabled;
-    })) {
+    for (var mode of ['list','grouped']) {
       var rows = Array.from({length:45}, function (_, i) { return obs(i, false); });
       rows.forEach(function (row) {
         A.seedEbirdCache('product/checklist/view/' + row.subId,
@@ -3768,14 +3780,14 @@ const AUDIT = `<script>
       A.setRarityInflight(null);
       A.seedChase('wa',snapshot(rows));
       A.setTwitchView(mode === 'grouped' ? 'grouped' : 'list');
-      var week = mode === 'week', host = document.getElementById(week ? 'activeResults' : 'results');
-      var button = document.getElementById(week ? 'activeBtn' : 'refreshBtn');
-      var load = week ? A.loadActiveRarities : A.refresh;
-      A.showSection(week ? 'sec-activeBtn' : 'sec-refreshBtn');
+      var host = document.getElementById('results');
+      var button = document.getElementById('refreshBtn');
+      var load = A.refresh;
+      A.showSection('sec-refreshBtn');
       load();
       await until(function () { return !button.disabled && cards(host).length >= 10; }, mode + ' initial');
       var refresh = button.closest('section').querySelector('.refreshbtn');
-      check(!document.getElementById(week ? 'activeFetchLatest' : 'twitchFetchLatest'),
+      check(!document.getElementById('twitchFetchLatest'),
         'F1322 the existing RBA refresh icon must not have a duplicate action');
       check(refresh && refresh.textContent.trim() === '\u21bb' && refresh.getAttribute('aria-label'),
         'F1322 selected notable source needs its accessible heading refresh icon');
@@ -3854,7 +3866,7 @@ const AUDIT = `<script>
       check(noteCard.getBoundingClientRect().height > noteHeight + 20, mode + ': note did not change geometry');
       retained(host,saved,mode + ' delayed checklist note',true);
 
-      if (!week) {
+      {
         saved = anchor(cards(host)[6]);
         A.setDisplayProfile(profileName === 'standard' ? 'high-visibility' : 'standard');
         await pause(100);
@@ -3891,9 +3903,7 @@ const AUDIT = `<script>
       check(window.scrollY === 0 && !document.getElementById('sec-nvResults').hidden,
         mode + ': hidden refresh undid navigation');
     }
-    for (var groupedMode of ['grouped','week'].filter(function (value) {
-      return value !== 'week' || weekEnabled;
-    })) {
+    for (var groupedMode of ['grouped']) {
       A.setRarityInflight(null);
       A.setTwitchView('grouped');
       mode = 'expanded-' + groupedMode;
@@ -3903,15 +3913,13 @@ const AUDIT = `<script>
         return row;
       });
       A.seedChase('wa',snapshot(groupRows));
-      var weekly = groupedMode === 'week';
-      var groupHost = document.getElementById(weekly ? 'activeResults' : 'results');
-      var groupBtn = document.getElementById(weekly ? 'activeBtn' : 'refreshBtn');
-      var groupLoad = weekly ? A.loadActiveRarities : A.refresh;
-      A.showSection(weekly ? 'sec-activeBtn' : 'sec-refreshBtn'); groupLoad();
+      var groupHost = document.getElementById('results');
+      var groupBtn = document.getElementById('refreshBtn');
+      var groupLoad = A.refresh;
+      A.showSection('sec-refreshBtn'); groupLoad();
       await until(function () { return !groupBtn.disabled && groupHost.querySelector('.ckmore'); },
         mode + ' collapsed group');
       var group = cards(groupHost)[0];
-      if (weekly) group.querySelector('.ckall > summary').click();
       group.querySelector('.ckmore > summary').click();
       var sub = groupRows[18].subId;
       var evidence = group.querySelector('[data-ev-sub="' + sub + '"]');
@@ -3937,6 +3945,101 @@ const AUDIT = `<script>
     Object.assign(result,scan(result.label));
     result.twitchReading = true;
     if (errors.length) result.fixtureError = errors.join('; ');
+  }
+  async function proHistoryLayout(scan) {
+    auditStage('Pro history fixture setup');
+    await new Promise(function(resolve){setTimeout(resolve,0);});
+    var A=window.__app, places={}, birders=[];
+    for(var i=0;i<16;i++) {
+      var id='L165300'+i;
+      places[id]=['Representative public destination with a long place name '+i,20,47.76+i/1000,-122.16];
+      birders.push({id:'person-'+i,n:'Representative Contributor '+i,r:i+1,t:10,
+        p:[[id,3,Date.now(),2]]});
+    }
+    birders.forEach(function (birder,index) {
+      birder.p.push(['L165300'+((index+1)%16),2,Date.now(),2]);
+    });
+    var data={v:4,populationKind:'region-top100',region:A.activeScope().effectiveRegion,
+      scope:'Washington',generated:new Date().toISOString(),counties:['US-WA'],
+      places:places,birders:birders,board:16,matched:16,grand:80,cohort:250};
+    A.showSection('sec-patchBtn',{load:false});
+    A.cancelStalledWork();
+    A.renderRegionChoicePatches(data);
+    auditStage('Pro history initial render');
+    await new Promise(function(resolve){setTimeout(resolve,0);});
+    if(document.querySelectorAll('[data-pro-shared]').length!==10
+        || document.querySelectorAll('[data-pro-birder]').length!==10) throw new Error('Initial ten-row disclosure failed');
+    var out=[scan('F1653 Pro initial ten rows')];
+    auditStage('Pro history initial scan');
+    await new Promise(function(resolve){setTimeout(resolve,0);});
+    document.getElementById('proMoreDestinations').click();
+    document.getElementById('proMorePersonal').click();
+    if(document.querySelectorAll('[data-pro-shared]').length!==16
+        || document.querySelectorAll('[data-pro-birder]').length!==16) throw new Error('Show more lost qualified rows');
+    out.push(scan('F1653 Pro expanded rows'));
+    auditStage('Pro history expanded scan');
+    await new Promise(function(resolve){setTimeout(resolve,0);});
+    document.querySelector('.pro-member').click();
+    if(document.getElementById('patchDetail').hidden) throw new Error('Contributor action did not open detail');
+    out.push(scan('F1653 Pro contributor detail'));
+    auditStage('Pro history detail scan');
+    out.forEach(function (row) {row.proHistory=true;});
+    A.showMenu();
+    auditStage('Pro history complete');
+    return out;
+  }
+  async function debugCaptureLayout(scan) {
+    var A=window.__app, debug=window.__dbg, errors=[], copied='';
+    var started=performance.now(), initial=debug.buf.length, first=debug.buf[0] && debug.buf[0].msg;
+    function check(ok,message) { if(!ok) errors.push(message); }
+    for (var at of ['settingsPanel','helpBody','refreshBtn','easyBtn']) {
+      A.showMenu();
+      var menu=document.querySelector('#menuList .toclink[data-at="'+at+'"]');
+      check(!!menu,'Missing actual menu '+at);
+      if(menu) menu.click();
+      await new Promise(function(resolve){setTimeout(resolve,30);});
+      A.cancelStalledWork();
+    }
+    A.showSection('settingsPanel',{load:false});
+    var suffix=' END_OF_FULL_DIAGNOSTIC_1650';
+    debug.push('info',['workflow '+('source detail '.repeat(100))+suffix]);
+    var openStart=performance.now();
+    document.getElementById('openDebugBtn').click();
+    await new Promise(function(resolve){setTimeout(resolve,120);});
+    var openMs=performance.now()-openStart;
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:function(text){copied=text;return Promise.resolve();}
+    }});
+    var copyStart=performance.now();
+    document.getElementById('dbgCopy').click();
+    await new Promise(function(resolve){setTimeout(resolve,0);});
+    var copyMs=performance.now()-copyStart;
+    check(copied.includes(suffix),'Copy lost the message ending');
+    check(copied.includes('workflow '),'Copy lacks the retained workflow');
+    check(initial>0 && !!first,'Startup capture missing');
+    var writeStart=performance.now();
+    await debug.flush();
+    var writeMs=performance.now()-writeStart, metrics=debug.metrics();
+    check(metrics.durable ? metrics.persistWrites>0 : metrics.persistWrites===0,'Durability default/opt-in mismatch');
+    check(!/failed/i.test(metrics.storage),'Storage operation failed: '+metrics.storage);
+    check(debug.config().timing || debug.phaseSnapshot().samples.length===0,'Timing Off still captured');
+    var report=scan('F1648 F1650 app-open menus and Copy all');
+    report.debugCapture=true;
+    report.measurement={configuration:debug.config(),startupEntries:initial,first:first,
+      entries:debug.buf.length,bytes:metrics.bytes,copyChars:copied.length,
+      menuAndCopyMs:performance.now()-started,openIncluding120msWait:openMs,
+      copyIncludingTaskTurnMs:copyMs,explicitFlushMs:writeMs,timings:debug.phaseSnapshot().samples.length,
+      writes:metrics.persistWrites};
+    var stressStart=performance.now();
+    for(var i=0;i<13000;i++) debug.push('info',['bounded source detail '+i+' '+suffix]);
+    report.measurement.capture13000Ms=performance.now()-stressStart;
+    debug.push('info',['x'.repeat(metrics.byteLimit)]);
+    var stress=debug.metrics();
+    check(stress.droppedEntries>0 && stress.bytes<=stress.byteLimit,'Byte/count safeguard did not disclose loss');
+    report.measurement.safeguards=stress;
+    report.debugErrors=errors;
+    if(errors.length) throw new Error(errors.join('; '));
+    return report;
   }
   function recentChecklistLocationLayout(scan) {
     var A = window.__app;
@@ -5138,7 +5241,7 @@ const AUDIT = `<script>
         var load = sec.id === 'sec-quickBtn' ? document.getElementById('quickBtn')
           : sec.querySelector(':scope > .row[hidden] button:not(.secondary):not(.pressbtn):not(.sortbtn):not([hidden])');
         var direct = (!load && /^(stakeHsRefresh|spLookupRefresh)$/.test(refresh.id))
-          || (load && /^(refreshBtn|activeBtn)$/.test(load.id));
+          || (load && load.id === 'refreshBtn');
         if (direct) load = refresh;
         if (!load) throw new Error('F1140 original refresh action missing: ' + sec.id);
         var forwarded = 0, disabled = load.disabled;
@@ -5615,7 +5718,9 @@ const AUDIT = `<script>
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','patches-forward','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['pro-history','debug-capture','batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','patches-forward','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
+    try { out.push(...await proHistoryLayout(scan)); }
+    catch(error) { out.push({label:'F1653 Pro history',fixtureError:String(error.stack || error)}); }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await coldPatchLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
@@ -6088,6 +6193,18 @@ server.listen(0, '127.0.0.1', () => {
     server.close();
     if (!report) { console.error('audit never reported (page did not run)'); process.exit(3); }
     let bad = 0;
+    if (process.env.AUDIT_FOCUS === 'pro-history') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===3 && report.every(r=>r.proHistory && !r.fixtureError
+        && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'debug-capture') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===1 && report.every(r=>r.debugCapture && !r.fixtureError
+        && !r.debugErrors.length && r.over<=.5 && r.docScrollW<=WIDTH+.5
+        && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
     if (process.env.AUDIT_FOCUS === 'recent-checklists') {
       console.log(JSON.stringify(report,null,2));
       process.exit(report.length===1 && report.every(r=>r.recentChecklistLocations

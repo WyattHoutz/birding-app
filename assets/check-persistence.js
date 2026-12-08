@@ -11,6 +11,7 @@ const scalarKeys = new Set([
   'RARITY_SORT_KEY', 'RARITY_NOTES_KEY', 'TWITCH_VIEW_KEY', 'BIRDIEST_RADIUS_KEY',
   'CACHE_LOG_KEY', 'IDENTITY_REV_KEY', 'SETUP_STEP_KEY', 'SEEN_SETUP_SKIP_KEY',
   'PATCH_BOARD_KEY', 'PATCH_SORT_KEY', 'PATCH_REGION_KEY', 'PATCH_RANGE_KEY', 'ABA_SORT_KEY',
+  'PRO_COHORT_KEY', 'PRO_WINDOW_KEY', 'DEBUG_CONFIG_KEY', 'DEBUG_API_KEY',
   'MEGA_VIEW_KEY', 'K.api', 'K.field', 'K.report', '"bc_profile"',
   '"ebird_api_key"', '"ebird_display_name"', '"ebird_aba_sid"',
   '"ebird_seed_dismissed"', '"ebird_home_migrated_v1"', '"bc_setup_dismissed_v1"',
@@ -19,7 +20,7 @@ const scalarKeys = new Set([
 ]);
 const rawReaders = new Set([
   'localStorage.getItem', '_persistence.text.read', '_persistence.text.write', 'storedBytes',
-  '_debugPersistence.text.read', '_debugPersistence.text.write',
+  '_debugPersistence.text.read', '_debugPersistence.text.write', '_debugPersistence.text.remove',
   'storeWithReclaim', 'cacheDiagnostics', 'storeReport', 'storeComposition',
   'zcActivityReport'
 ]);

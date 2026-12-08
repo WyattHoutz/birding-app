@@ -618,7 +618,6 @@
   var SETTINGS_HELP = [
     ['display', 'Display', '<p>Scales text, photos, tap targets, spacing and contrast together. High visibility also reflows crowded cards and controls. Changes apply immediately.</p>'],
     ['badges', 'Report menu badges', '<p>Hides report-menu badges only. Bird Gen alerts, report counts and data loading stay unchanged.</p>'],
-    ['nemesis', 'Nemesis birds menu badge', '<p>When the Nemesis beta setting is available, opt in to its menu count here. The global Hide notification counts setting takes precedence; the tool and its data stay available.</p>'],
     ['theme', 'Theme', '<p>System follows your phone. Light or Dark wins until you choose System again.</p>'],
     ['maps', 'Maps app', '<p>Open in Maps links and trip routes use the selected app immediately. OpenStreetMap directions support only a start and end; multi-stop routes disclose that limitation rather than silently dropping intermediate stops.</p>'],
     ['distance', 'How far will you drive for a bird?', '<p>Adjust the saved chase distance in five-mile steps or reset to the selected region\'s default. Nearby opportunities use the active Home or Temp Home, or an explicitly selected one-off origin. Bird Gen always uses the active saved base. This is straight-line distance, not a promised driving time.</p>'],

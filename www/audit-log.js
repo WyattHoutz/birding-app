@@ -33,7 +33,7 @@
 
   function text(value, max) {
     var string = String(value == null ? '' : value);
-    var scrub = global.__dbg && global.__dbg.scrubText;
+    var scrub = global.__dbg && global.__dbg.scrubAuditText;
     return (scrub ? scrub(string) : string).slice(0, max || 160);
   }
 

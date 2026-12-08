@@ -116,7 +116,7 @@ what it *fetches*; results are keyed by file, which is what makes that safe.
 
 A view built from notable feeds alone is complete for rarities and badly
 incomplete for everything else. `_chase` is what every other section reads, so
-the partial lives in `_chaseRarity` and only `refreshBtn` / `activeBtn`
+the partial lives in `_chaseRarity` and only `refreshBtn`
 repaint on it. "All unseen reports" rendering from notable feeds alone would
 confidently show almost nothing — the failure mode this project keeps hitting.
 

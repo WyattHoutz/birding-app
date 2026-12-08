@@ -5,7 +5,7 @@
    The other card family; birds live in cards-species.js. Every section that
    answers "which PLACE should I drive to, and what is there?" renders through
    this file: Top destinations, Closest spots with unseen birds, Quick outing,
-   Top excursions, Trip planner, Hot & Cold hotspots and Favorite hotspots.
+   Top excursions, Hot & Cold hotspots and Favorite hotspots.
    They were seven lookalike layouts written seven times; now they differ only
    in what they put in the icon and the sub-header.
 

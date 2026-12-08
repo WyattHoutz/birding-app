@@ -49,16 +49,15 @@ Sizes are a **rank of attention**, not a rank of importance:
 | `medium` | `refresh` | 🌅 Today's rarity reports |
 | `medium` | `renderMegaIndex` | 🦤 Mega rarities — one species-index row; photo, name, chevron and unclaimed row space route by exact eBird code |
 | `medium` | `renderSpeciesLookup` | 🔎 Stakeout bird Compact — exactly one scannable species card with its 64×76 photo, nearest distance and actions |
-| `medium` | `loadActiveRarities` | ⭐ Active rarities |
 | `medium` | `lastNewCard` | 🔭 Leader Board Ticks |
-| `medium` | `birdReportGroupCard` | Nemesis birds and Common birds — top-level grouped rows are species cards, not checklist cards |
+| `medium` | `birdReportGroupCard` | Common birds and grouped Twitches — top-level grouped rows are species cards, not checklist cards |
 | `large` | `renderSpeciesLookup` | 🔎 Stakeout bird Details — one bird in depth, with a page-width hero photo before its checklists, evidence, references and Iconic hotspots |
 
 ### HotspotCards — a row is a place
 
 | template | built by | section |
 |---|---|---|
-| `medium` | `hotspotCard` | 🥇 Top destinations · 🚗 Top excursions · 🧭 Trip planner · 🚶 Quick outing · 📍 Closest spots · 🔥 Hot hotspots · ❄️ Cold hotspots — **every** hotspot list in the app goes through this one builder |
+| `medium` | `hotspotCard` | 🥇 Top destinations · 🚗 Top excursions · 🚶 Quick outing · 📍 Closest spots · 🔥 Hot hotspots · ❄️ Cold hotspots — **every** hotspot list in the app goes through this one builder |
 | `small` | `renderConvoys` | 👥 Birder convoys — the numbered stops on one route, each badge cloning that convoy's map pin |
 | `small` | `spLookupIconicHtml` | 🔍 Stakeout bird → *By odds* — the historically-good places for one bird. A hotspot card rather than a species card because these rows have **no checklist behind them**: they are places, and often places with no recent report at all |
 | `medium` | `spLookupPlaceCards` | 🔍 Stakeout bird recent reports — one numbered four-mile locality, with every source checklist retaining its own place and metadata |
@@ -69,7 +68,7 @@ Sizes are a **rank of attention**, not a rank of importance:
 
 | template | built by | section |
 |---|---|---|
-| `small` | `birdReportChecklistCard` | Nemesis birds, Common birds and Twitches — nested checklist evidence beneath the species/place cards |
+| `small` | `birdReportChecklistCard` | Common birds and Twitches — nested checklist evidence beneath the species/place cards |
 | `small` | `stakeoutChecklistRow` | Stakeout Bird — grouped source checklists and timestamp-first ungrouped checklists with explicit locality references |
 | `small` | `renderStakeHs` | Stakeout Patches — the selected hotspot's own recent and observation-linked checklists |
 | `small` | `stakeHsNearbyHtml` | Stakeout Patches — separate nearby personal-location evidence; never attributed to the selected hotspot |
@@ -92,7 +91,7 @@ Leader Board Ticks uses species rows without nested checklist cards.
 
 The older helpers `speciesPlacesCard` and `unseenPlacesHtml` remain in the
 source. Their legacy names are not additional menus: the current visible
-menus are Nemesis birds and Target Birds.
+menus include Target Birds.
 
 ## Template adoption history
 

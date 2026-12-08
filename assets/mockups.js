@@ -3100,8 +3100,6 @@ const BOOTSTRAP = `
         'ABA CODE 4', 'First state record · 2 independent reports'],
       lastNewBtn: ['Northern Waterthrush', 'norwat', 'Parkesia noveboracensis',
         'NEW TICK', '2 of the Top 100 added it this week'],
-      allUnseenBtn: ['Semipalmated Sandpiper', 'semsan', 'Calidris pusilla',
-        'NEEDED', '3 places · latest Sep 1 at 5:10 PM'],
       easyBtn: ['Semipalmated Sandpiper', 'semsan', 'Calidris pusilla',
         'COMMON MISS', 'Reported on 18 of 30 days · 7 spots'],
       nvResults: ['Semipalmated Sandpiper', 'semsan', 'Calidris pusilla',
@@ -3119,7 +3117,7 @@ const BOOTSTRAP = `
     var secondCode = 'solsan';
     var secondBird = stubBird(secondCode);
     var firstBird = stubBird(cfg[1]);
-    var isBirdReport = at === 'refreshBtn' || at === 'allUnseenBtn';
+    var isBirdReport = at === 'refreshBtn';
     return [
       SC.medium({ sci: cfg[2], icon: mockPhoto(cfg[1]),
         name: cfg[0],
