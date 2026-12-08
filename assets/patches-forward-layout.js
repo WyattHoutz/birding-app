@@ -46,19 +46,19 @@ module.exports = async function patchesForwardLayout(scan) {
       LFAR:['Representative distant wetland and wildlife observation boardwalk',10,48.8,-122.16],
       LNEAR:['Representative nearby public marsh and observation trail',10,47.76,-122.16]
     },birders:[
-      {id:'geometry-one',n:'Representative Observer One',r:1,t:2,p:[['LFAR',2,2]]},
-      {id:'geometry-two',n:'Representative Observer Two',r:1,t:2,p:[['LFAR',2,2]]},
-      {id:'geometry-three',n:'Representative Observer Three',r:3,t:2,p:[['LNEAR',2,2]]},
-      {id:'geometry-four',n:'Representative Observer Four',r:4,t:2,p:[['LNEAR',2,2]]}
+      {id:'geometry-one',n:'Representative Observer One',r:1,t:2,p:[['LFAR',2,2,2]]},
+      {id:'geometry-two',n:'Representative Observer Two',r:1,t:2,p:[['LFAR',2,2,2]]},
+      {id:'geometry-three',n:'Representative Observer Three',r:3,t:2,p:[['LNEAR',2,2,2]]},
+      {id:'geometry-four',n:'Representative Observer Four',r:4,t:2,p:[['LNEAR',2,2,2]]}
     ]};
   localStorage.removeItem('ebird_pro_patch_range_v1');
   localStorage.removeItem('ebird_patch_sort_v2');
   A.renderRegionChoicePatches(data);
   const rowsNow=()=>[...document.querySelectorAll('[data-pro-shared]')];
   check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LFAR,LNEAR',
-    'shared initial rank must use best member, not distance');
+    'shared initial rank must use the destination blend, not distance');
   check([...document.querySelectorAll('.proshared th')].map(cell=>cell.textContent).join(',')
-    ==='Rank,Patch,Names,Distance','approved shared columns must render');
+    ==='Rank,Patch,Contributors / score,Distance','approved shared columns must render');
   document.querySelector('[data-pro-sort="distance"]').click();
   check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LNEAR,LFAR',
     'Distance must reorder both shared rows');
@@ -67,14 +67,8 @@ module.exports = async function patchesForwardLayout(scan) {
   document.querySelector('[data-pro-range="near"]').click();
   check(rowsNow().length===1 && document.querySelectorAll('[data-pro-birder]').length===2,
     'configured radius must filter both sections');
-  check(rowsNow()[0].cells[0].textContent==='1','radius scope must have consecutive shared ranks');
+  check(rowsNow()[0].cells[0].textContent==='2','radius must preserve the destination score rank');
   document.querySelector('[data-pro-range="all"]').click();
-  const member=document.querySelector('.pro-member');
-  member.click();
-  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  check(location.hash===member.hash,'shared member link must navigate to its exact profile entry');
-  const target=document.getElementById(member.getAttribute('href').slice(1));
-  check(target && target.getBoundingClientRect().width>0,'shared member target must actually be rendered');
   const tableViewport=document.querySelector('.prosharedwrap');
   check(tableViewport.tabIndex===0 && tableViewport.getAttribute('aria-label'),
     'wide shared table must be a named keyboard-focusable scrolling region');
@@ -98,6 +92,14 @@ module.exports = async function patchesForwardLayout(scan) {
     const box=button.getBoundingClientRect();
     return box.width>0 && box.left>=0 && box.right<=innerWidth+.5;
   }),'all shared controls must remain visible within the viewport');
+  const member=document.querySelector('.pro-member'), name=member.textContent;
+  member.click();
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const detail=document.getElementById('patchDetail');
+  check(!detail.hidden && detail.getBoundingClientRect().width>0
+    && document.getElementById('patchDetailBody').textContent.includes(name),
+    'shared member must open its exact owned birder detail');
+  A.patchCloseBirder();
   out.push({...pro,forwardPatchGeometry:{proRows:4,sharedRows:2,memberNavigation:true}});
   A.cancelStalledWork();
   return out;
