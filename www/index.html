@@ -47436,6 +47436,8 @@
             .map(function (h) {
               var m = meta[h.locId];
               h.name = m.locName || h.name; h.lat = +m.lat; h.lng = +m.lng;
+              h.locationPrivate = megaLocationPrivate(m) === true;
+              h.coordinatesWithheld = sourceCoordinatesWithheld(m);
               h.dist = haversineMi(input.home.lat, input.home.lng, h.lat, h.lng);
               return h;
             });
@@ -53132,6 +53134,12 @@
             }, 0)
           });
           var d = toDest(normalized);
+          var place = BL.pickCanonicalLoc(cluster.records || []);
+          if (place && place.locId===d.locId && place.lat===d.lat && place.lon===d.lng) {
+            d.locationPrivate = megaLocationPrivate(place);
+            d.coordinatesMissing = place.coordinatesMissing === true;
+            d.coordinatesWithheld = sourceCoordinatesWithheld(place);
+          }
           d.speciesGroups = surgePatchSpeciesGroups(cluster.records || cluster.species);
           return d;
         }).filter(function (d) {
@@ -67860,6 +67868,7 @@
         facetCounts: facetCounts, iconicBoxFacet: iconicBoxFacet,
         renderHot: renderHot, renderCold: renderCold, splitHotspotBirds: splitHotspotBirds,
         surgeObservedResult: surgeObservedResult,
+        surgeHighYieldPatches: surgeHighYieldPatches,
         surgeObservedResultAsync: surgeObservedResultAsync,
         readTwitchJournal: readTwitchJournal,
         twitchObservedAlerts: twitchObservedAlerts, twitchJournalKey: twitchJournalKey,

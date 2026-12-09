@@ -2303,17 +2303,19 @@ test('F1545 Full feed and refresh preserve retained cards through the feedback p
   try {
     await seedSeen(app, []);
     const now = Date.now();
-    await A.saveSurgeRetainedPart('favorite', {state:'ok',rows:[{
-      code:'margod',name:'Marbled Godwit',time:now,when:formatObsStamp(new Date(now-60000)),
-      locId:'LF1545PAINT',locName:'Public marsh',checklistId:'SF1545PAINT',
-      lat:47.75,lng:-122.16,state:'US-WA'
-    }]});
+    const scope={...A.activeScope(),publicEvidence:true};
+    await A.zcPut(A.hotCacheKey(scope),{t:now,patchScope:scope.cacheIdentity,hot:[],cold:[],busy:[{
+      locId:'LF1545PAINT',name:'Public marsh',locationPrivate:false,
+      observers:10,baseline:2,ratio:5,latest:formatObsStamp(new Date(now-60000)),
+      lat:47.75,lng:-122.16
+    }],busyState:{at:now,pending:false,partial:false}});
     A.LOADERS.surgeBtn.reachability = false;
-    A.loadSurge();
+    await A.loadSurge();
     A.showMenu();
     W.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
     const retained = app.$('surgeFeed');
-    assert.ok(retained && /Marbled Godwit/.test(retained.textContent));
+    assert.ok(retained && retained.querySelector('[data-alert-kind="hotspot"][data-hsloc="LF1545PAINT"]'),
+      'feedback ownership requires a genuinely qualified retained alert');
     const start = performance.now();
     app.$('recentBirdGenOpen').click();
     console.log('F1545 Full feed handler', performance.now()-start);
@@ -10850,7 +10852,7 @@ test('F1255 full and Recent Bird Gen require actual inclusive five-times activit
   const app = await boot({ sample: false });
   try {
     const A = app.window.__app, latest = formatObsStamp(new Date(Date.now() - 60000));
-    const base = { lat: 47.7, lng: -122.2, dist: 5, latest };
+    const base = { lat: 47.7, lng: -122.2, dist: 5, latest, locationPrivate: false };
     const rows = [
       { ...base, locId: 'LF1236ROUND', loc: 'Rounded only', observers: 10, baseline: 2.00001, ratio: 5 },
       { ...base, locId: 'LF1236EXACT', loc: 'Exactly five', observers: 10, baseline: 2, ratio: 5 },
@@ -10994,10 +10996,137 @@ test('F1262 both Stakeout views resolve PLVI from checked taxonomy when the regi
   } finally { app.window.close(); }
 });
 
+test('F1658 actual Busy producer preserves registry provenance and conflicting privacy restrictions', async () => {
+  const sites = [
+    {locId:'LF1658PUBLIC',locName:'Registry public marsh'},
+    {locId:'LF1658PRIVATE',locName:'Explicit private marsh',locationPrivate:true},
+    {locId:'LF1658WITHHELD',locName:'Withheld registry marsh',obsSensitive:true}
+  ].map(site=>({...site,lat:47.8,lng:-122.1}));
+  const rows = sites.flatMap(site=>[0,7,14,21,28,35].flatMap(days=>
+    Array.from({length:days ? 1 : 6},(_,i)=>{
+      const date=new Date(); date.setDate(date.getDate()-days); date.setMinutes(date.getMinutes()-10-i);
+      return {...site,isoObsDate:formatObsStamp(date),subId:site.locId+'-'+days+'-'+i,
+        userDisplayName:site.locId+'-person-'+i,numSpecies:20+i};
+    })));
+  const app = await boot({sample:false,fetch(url) {
+    if (/product\/lists\/US-/.test(url)) return rows.filter(row=>/-0-/.test(row.subId));
+    const list=/product\/lists\/(LF1658[A-Z]+)/.exec(url);
+    if (list) return rows.filter(row=>row.locId===list[1]);
+    return /api\.ebird|api\.gbif/.test(url) ? [] : null;
+  }});
+  const A=app.window.__app;
+  try {
+    const scope={...A.activeScope(),publicEvidence:true};
+    await A.ensurePatchScope(scope);
+    rows.forEach(row=>A.seedChecklistView(row.subId,{...row,obsDt:row.isoObsDate,groupId:row.subId,obs:[]}));
+    const result=await A.startBusyPatches({codes:['US-WA-033'],home:A.getHome(),meta:sites,
+      context:A.hotspotContextKey(null,null,null,scope),patchScope:scope,
+      cacheKey:A.hotCacheKey(scope),reportSlug:A.getReportSlug()});
+    assert.equal(result.busy.length,3,'each metadata variant needs genuinely qualifying acquired activity');
+    A.renderSurge([],[],result.busy.map(row=>({...row,loc:row.name})),[],[],
+      {observations:'ok',suppressNotifications:true});
+    const cards=[...app.$('surgeFeed').querySelectorAll('[data-alert-kind="hotspot"]')];
+    const byName=name=>cards.find(card=>card.textContent.includes(name));
+    const publicCard=byName(sites[0].locName), privateCard=byName(sites[1].locName);
+    assert.equal(publicCard.dataset.hsloc,sites[0].locId);
+    assert.equal(publicCard.querySelector('.hslink').dataset.loc,sites[0].locId,
+      'the owned registry producer must retain public navigation without an unrelated directory cache');
+    assert.ok(privateCard.querySelector('.surge-private-place'));
+    assert.ok(privateCard.querySelector('.maplink'),'explicit permitted point coordinates retain Maps');
+    assert.equal(privateCard.querySelector('.hslink'),null,'conflicting private metadata fails closed');
+    const withheld=byName(sites[2].locName);
+    assert.ok(!withheld.dataset.hsloc,'withheld metadata cannot leave an actionable public hotspot ID');
+    assert.equal(withheld.querySelector('.hslink,.maplink'),null,
+      'raw sensitive registry metadata must survive activity normalization');
+    assert.equal(app.$('recentBirdGenRows').querySelectorAll('.hslink').length,1);
+    assert.deepEqual(app.state.errors,[]);
+  } finally { A.cancelStalledWork(); app.window.close(); }
+});
+
+test('F1658 actual normalized Crowd producer preserves private, missing, withheld, zero and public points', async () => {
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app,BL=app.window.BirdLogic;
+    await seedSeen(app,[]);
+    for (const [flags,privatePlace,maps,publicPlace] of [
+      [{locationPrivate:false},false,false,true],
+      [{location_private:true},true,true,false],
+      [{isPrivate:true,obsSensitive:true},true,false,false],
+      [{locationPrivate:true,lat:null,lng:null},true,false,false],
+      [{locationPrivate:true,lat:0,lng:0},true,true,false],
+      [{},false,false,false]
+    ]) {
+      const source=Array.from({length:4},(_,i)=>({
+        speciesCode:'syntheticcrowd',comName:'Synthetic Crowd Bird',
+        locId:'LF1658CROWD',locName:'Supplied Crowd locality',lat:47.75,lng:-122.16,
+        obsDt:formatObsStamp(new Date(Date.now()-(60-i)*60000)),
+        userDisplayName:'Independent Crowd observer '+i,subId:'SF1658CROWD-'+i,
+        ...flags
+      }));
+      const merged=BL.mergeSnapshot([{kind:'recent',src:'fixture',rows:source}]);
+      const events=BL.surgeEvents(merged,{now:Date.now()});
+      assert.equal(events.length,1,'each provenance variant must genuinely qualify before rendering');
+      A.renderSurge(events,[],[],[],merged,{observations:'ok',suppressNotifications:true});
+      const card=app.$('surgeFeed').querySelector('[data-alert-kind="crowd"]');
+      assert.ok(card,'the actual acquired/normalized source must reach its Crowd consumer');
+      assert.equal(!!card.querySelector('.surge-private-place'),privatePlace);
+      assert.equal(!!card.querySelector('.maplink'),maps);
+      assert.equal(!!card.querySelector('.hslink'),publicPlace);
+      if (maps) {
+        assert.match(card.querySelector('.maplink').getAttribute('aria-label'),/Open Maps/);
+        assert.equal(card.querySelector('.maplink').dataset.q,flags.lat===0 ? '0,0' : '47.75,-122.16');
+      }
+    }
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1658 actual scored Top Patch projection preserves canonical point provenance without borrowing identity', async () => {
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app,BL=app.window.BirdLogic;
+    await seedSeen(app,[],null,[{code:'trokin',name:'Tropical Kingbird'},
+      {code:'verfly',name:'Vermilion Flycatcher'}]);
+    for (const [flags,privatePlace,maps,publicPlace] of [
+      [{location_private:false},false,false,true],
+      [{location_private:true},true,true,false],
+      [{location_private:true,coordinatesMissing:true},true,false,false],
+      [{location_private:true,coordinatesWithheld:true},true,false,false],
+      [{location_private:null},false,false,false],
+      [{location_private:false,mismatch:true},false,false,false]
+    ]) {
+      const merged=Array.from({length:4},(_,i)=>({
+        code:i%2 ? 'verfly' : 'trokin',name:i%2 ? 'Vermilion Flycatcher' : 'Tropical Kingbird',
+        kind:'Rarity',valid:true,dateStr:formatObsStamp(new Date(Date.now()-(60-i)*60000)),
+        locId:'LF1658SCORED',loc:'Canonical supplied patch',lat:47.75,lon:-122.16,distMi:5,
+        subnational1Code:'US-WA',observer:'Independent patch observer '+i,
+        subId:'SF1658SCORED-'+i,...flags
+      }));
+      merged.push(...Array.from({length:5},(_,i)=>({
+        ...merged[0],locId:'LF1658BASE'+i,loc:'Comparison patch '+i,
+        lat:47.8+i*0.03,
+        location_private:false,coordinatesMissing:false,coordinatesWithheld:false
+      })));
+      const destinations=BL.scoreDestinationClusters(merged);
+      if (flags.mismatch) destinations[0].locId='LF1658UNRELATED';
+      const patches=A.surgeHighYieldPatches(destinations);
+      assert.equal(patches.length,1,'each provenance control must have a genuinely scored high-yield patch');
+      A.renderSurge([],[],[],[],[],{observations:'ok',suppressNotifications:true},patches);
+      const card=app.$('surgeFeed').querySelector('[data-alert-kind="patch"]');
+      assert.ok(card);
+      assert.equal(!!card.querySelector('.surge-private-place'),privatePlace);
+      assert.equal(!!card.querySelector('.maplink'),maps);
+      assert.equal(!!card.querySelector('.hslink'),publicPlace);
+      if (maps) assert.equal(card.querySelector('.maplink').dataset.q,'47.75,-122.16');
+    }
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1217 F1462 offline Bird Gen restores its canonical scoped Busy without painting another patch view', async () => {
   const first = await boot({ sample: false });
   const A1 = first.window.__app, at = Date.now() - 60000;
-  const row = { locId: 'L-CANONICAL', name: 'Canonical cached patch',
+  const row = { locId: 'L-CANONICAL', name: 'Canonical cached patch', locationPrivate: false,
     observers: 7, baseline: 1, ratio: 7,
     latest: formatObsStamp(new Date(at)), lat: 47.7, lng: -122.2, dist: 5 };
   const below = { ...row, locId: 'L-MENU-ONLY', name: 'Below alert threshold', baseline: 3, ratio: 7 / 3 };
@@ -12988,14 +13117,17 @@ test('F997 bounded automatic Menu and direct notable acquisition preserve their 
     assert.match(app.$('recentBirdGenStatus').textContent, /Notable sightings checked.*other sources retained, not refreshed/);
     await seedSeen(app, [], null, [{ code: 'verfly', name: 'Vermilion Flycatcher' }]);
     await A.refreshRecentBirdGen(true);
-    A.renderSurge([], [], [], [], [], {
-      observations: 'ok', favorites: 'ok', suppressNotifications: true,
-    }, [], [{
+    const favorite = {
       code: 'norwat', name: 'Northern Waterthrush', locId: 'LMENURETAINED',
       locName: 'Example saved public patch', lat: 47.75, lng: -122.16,
-      count: 1, when: formatObsStamp(new Date(now - 1200000)), checklistId: 'SMENURETAINED',
-    }]);
-    assert.match(app.$('recentBirdGenRows').textContent, /Northern Waterthrush/);
+      count: 1, time: now - 1200000,
+      when: formatObsStamp(new Date(now - 1200000)), checklistId: 'SMENURETAINED',
+    };
+    await A.saveSurgeRetainedPart('favorite', {state:'ok',rows:[favorite]});
+    A.renderSurge([], [], [], [], [], {
+      observations: 'ok', favorites: 'ok', suppressNotifications: true,
+    }, [], [favorite]);
+    assert.equal(A.loadSurgeRetained().favorite.rows[0].code,'norwat');
     observations = [{ speciesCode: 'verfly', comName: 'Vermilion Flycatcher',
       sciName: 'Pyrocephalus rubinus', obsDt: formatObsStamp(new Date(now - 600000)),
       locId: 'LMENU997', locName: 'Example Menu patch', subId: 'SMENU997',
@@ -13014,8 +13146,8 @@ test('F997 bounded automatic Menu and direct notable acquisition preserve their 
       /Unreviewed report/, 'F1438 full and compact cards omit the redundant review line');
     assert.ok(app.$('recentBirdGenRows').querySelector('[data-recent-kind="twitch"]'),
       'actual new acquisition, not seeded renderSurge paint, produces a TWITCH');
-    assert.match(app.$('recentBirdGenRows').textContent, /Northern Waterthrush/,
-      'notable freshness retains independently acquired Favorite evidence');
+    assert.equal(A.loadSurgeRetained().favorite.rows[0].code,'norwat',
+      'notable freshness retains independently acquired Favorite opportunity evidence');
     assert.equal(app.$('surgeResults').dataset.sourceFavorites, 'retained');
     assert.ok(app.$('surgeBtn').closest('section').hidden);
     const retained = app.$('recentBirdGenRows').textContent;
@@ -13806,7 +13938,8 @@ test('F1011 internal full refresh retains forced acquisition through the optiona
         });
         assert.fail(error.message);
       });
-    assert.match(app.$('recentBirdGenRows').textContent, /Marbled Godwit/);
+    assert.equal(A.loadSurgeRetained().favorite.rows[0].code,'margod',
+      'failed Favorite acquisition retains its positive last-good opportunity evidence');
     assert.equal(app.$('surgeResults').dataset.sourceFavorites, 'failed');
     let settled = false;
     pending.then(() => { settled = true; });
@@ -13865,7 +13998,7 @@ test('F1011 internal full refresh retains forced acquisition through the optiona
       'a partial BirdCast result is not fresh successful acquisition history');
     for (const [re, before] of warm) assert.ok(count(re) > before,
       'explicit full refresh reused a warm source instead of acquiring: ' + re);
-    assert.doesNotMatch(app.$('recentBirdGenRows').textContent, /Marbled Godwit/,
+    assert.equal(A.loadSurgeRetained().favorite.rows.length,0,
       'a successful empty Favorite refresh replaces retained evidence');
     assert.equal(published.length, scheduled,
       'repaints and an unchanged episode must not notify again');
@@ -14162,7 +14295,7 @@ test('F1085/F1086/F1032 the five-row preview uses source order and compact acces
         + `${p(date.getHours())}:${p(date.getMinutes())}`;
     };
     const patches = Array.from({ length: 7 }, (_, i) => ({
-      loc: `Actual public patch ${i}`, locId: `LPREVIEW${i}`, observers: 16,
+      loc: `Actual public patch ${i}`, locId: `LPREVIEW${i}`, observers: 16, locationPrivate: false,
       baseline: 3.2, ratio: 5, reason: 'surge', latest: stamp(now - (i + 1) * 60000),
       eventAt: now - (i + 1) * 60000,
     }));
@@ -14279,10 +14412,10 @@ test('F1311 actual Recent TOP PATCH reuses its full-feed yield explanation witho
     const name = 'Representative Estuary and Upper Woodland Wildlife Observation Reserve';
     const before = app.state.fetches.length;
     A.renderSurge([], [], [{
-      loc: 'Representative busy patch', locId: 'LF1311BUSY',
+      loc: 'Representative busy patch', locId: 'LF1311BUSY', locationPrivate: false,
       observers: 12, baseline: 2, ratio: 6, latest: stamp,
     }], [], [], { observations: 'ok', hotspots: 'ok', suppressNotifications: true }, [{
-      locId: 'LF1311YIELD', locName: name, species: [
+      locId: 'LF1311YIELD', locName: name, locationPrivate: false, species: [
         { code: 'snogoo', comName: 'Snow Goose', dateStr: stamp, count: 3 },
         { code: 'amepip', comName: 'American Pipit', dateStr: stamp, count: 1 },
       ],
@@ -19599,6 +19732,7 @@ test('F1401 fresh local MEGA, Cascade and Crowd evidence wins; Cascade falls bac
     const input=[true,false].flatMap(near=>Array.from({length:4},(_,i)=>{
       const r=observation(near,(near?120:10)+i,'SC'+near+i);
       return {code:'syntheticcrowd',name:'Synthetic Crowd Bird',dateStr:r.obsDt,loc:r.locName,locId:r.locId,
+        location_private:r.locationPrivate,
         subId:r.subId,lat:r.lat,lon:r.lng,distMi:near?1:140,observer:'Synthetic '+near+i,kind:'Recent'};
     }));
     const events=BL.surgeEvents(input,{now:Date.now(),seen:{}});
@@ -20212,11 +20346,11 @@ test('F1443 Cascade keeps local preference but uses the most recent outside repo
   try {
     const A = app.window.__app;
     const stamp = mins => formatObsStamp(new Date(Date.now()-mins*60000));
-    const closer = {locId:'LCLOSE1443',locName:'Closer Public Marsh',lat:46.8,lng:-122.16,
+    const closer = {locId:'LCLOSE1443',locName:'Closer Public Marsh',locationPrivate:false,lat:46.8,lng:-122.16,
       obsDt:stamp(120),subId:'SCLOSE1443',howMany:2};
-    const newest = {locId:'LNEW1443',locName:'Newest Public Marsh',lat:45.75,lng:-122.16,
+    const newest = {locId:'LNEW1443',locName:'Newest Public Marsh',locationPrivate:false,lat:45.75,lng:-122.16,
       obsDt:stamp(10),subId:'SNEW1443',howMany:9};
-    const local = {locId:'LLOCAL1443',locName:'Local Public Park',lat:47.76,lng:-122.16,
+    const local = {locId:'LLOCAL1443',locName:'Local Public Park',locationPrivate:false,lat:47.76,lng:-122.16,
       obsDt:stamp(60),subId:'SLOCAL1443',howMany:3};
     const show = recent => {
       A.renderSurge([],[{code:'amepip',species:'American Pipit',latest:stamp(10),earliest:stamp(120),
@@ -20342,7 +20476,7 @@ function cascadeJumpFixture(app) {
     A.renderSurge([],taxa.map(bird=>({code:bird.code,species:bird.name,latest:stamp,earliest:stamp,
       birders:Array.from({length:5},(_,i)=>({name:'Synthetic contributor '+i,rank:i+1})),
       recent:[{locId:'LF1589',locName:'Synthetic public marsh',lat:point.lat,lng:point.lng,
-        subnational1Code:A.activeScope().parentRegion,
+        subnational1Code:A.activeScope().parentRegion,locationPrivate:false,
         obsDt:stamp,subId:'S1589',howMany:1}]})),[],[],[],
       {leaderboard:'ok',observations:'ok',suppressNotifications:true});
     A.updateRecentBirdGen();
@@ -20653,7 +20787,7 @@ test('F1442 F1526 F1539 bird icon shows unchanged leaderboard count then checkma
       const label = String(count) + '\u2714';
       A.renderSurge([],[{code:'amepip',species:'American Pipit',latest:stamp,earliest:stamp,
         birders:Array.from({length:count},(_,i)=>({name:'Synthetic birder '+i,rank:101+i})),
-        recent:[{locId:'LF1442',locName:'Example Public Park',lat:47.76,lng:-122.16,
+        recent:[{locId:'LF1442',locName:'Example Public Park',locationPrivate:false,lat:47.76,lng:-122.16,
           obsDt:stamp,howMany:37,subId:'SF1442'}]}],[],[],[],
         {leaderboard:'retained',observations:'ok',suppressNotifications:true});
       const row = app.$('surgeFeed').querySelector('[data-alert-kind="cascade"]');
@@ -24659,7 +24793,7 @@ test('Bird gen is wired and renders every alert source it detects', async () => 
     events.push({
       code: 'tufpuf', name: 'Tufted Puffin', kind: 'Rarity', dateStr: at(0, 7 + i % 10),
       observer: 'birder' + i, subId: 'S' + i, locId: 'L1', loc: 'Edmonds Waterfront',
-      lat: 47.811, lon: -122.394,
+      lat: 47.811, lon: -122.394, location_private: false,
     });
   }
   const detected = BL.surgeEvents(events, { now });
@@ -32141,7 +32275,8 @@ test('F913 Bird Gen excludes hybrids across species lanes while retaining specie
           {foyRows:kind === 'foy' ? [row] : []},
           [],kind === 'favorite' ? [row] : [],kind === 'mass' ? [row] : []);
         const found = app.$('surgeResults').querySelector('[data-alert-kind="' + kind + '"]');
-        if (!excluded) assert.ok(found,kind + ': ' + name);
+        if (kind === 'favorite') assert.equal(found,null,'ordinary Favorite opportunities no longer emit news');
+        else if (!excluded) assert.ok(found,kind + ': ' + name);
         else assert.equal(found,null,kind + ': ' + name);
       }
     }
@@ -42576,6 +42711,16 @@ function f801Days(rows = []) {
   ]));
 }
 
+function f801ObservedRows(hours = 1, code = 'trokin', name = 'Tropical Kingbird') {
+  return Array.from({length:4},(_,i)=>({
+    code,name,kind:'Rarity',valid:true,
+    dateStr:formatObsStamp(new Date(Date.now()-hours*3600000+i*60000)),
+    locId:'LF801OBSERVED',loc:'Public retained shore',lat:47.75,lon:-122.16,distMi:5,
+    subnational1Code:'US-WA',location_private:false,
+    observer:'Independent retained observer '+i,subId:'SF801OBSERVED-'+code+'-'+i,count:i+1
+  }));
+}
+
 test('F801 cold shell precedes both render frames and all source requests', async () => {
   const app = await boot({ storage: f801Days(), fetch: () => [] });
   assert.equal(app.state.fetches.filter((url) => /birdcast\.org/.test(url)).length, 0,
@@ -42734,6 +42879,8 @@ test('F801 stale retained alerts paint immediately and reapply observation age, 
   const A = app.window.__app;
   await seedSeen(app, []);
   const stamp = Date.now();
+  await A.saveSurgeRetainedPart('observed',{state:'ok',retainedAt:stamp-2*3600000,
+    merged:[...f801ObservedRows(),...f801ObservedRows(240,'blksco2','Black Scoter')]});
   await A.saveSurgeRetainedPart('favorite', { state: 'ok', retainedAt: stamp - 2 * 3600000, rows: [
     { code: 'margod', name: 'Marbled Godwit', time: stamp, when: f801Day() + ' 00:01',
       locId: 'LF801', locName: 'Public marsh', checklistId: 'SF801',
@@ -42741,8 +42888,11 @@ test('F801 stale retained alerts paint immediately and reapply observation age, 
     { code: 'old', name: 'Expired control', time: stamp - 10 * 86400000 },
   ] });
   A.loadSurge();
-  assert.match(app.$('surgeResults').textContent, /Marbled Godwit/);
-  assert.doesNotMatch(app.$('surgeResults').textContent, /Expired control/);
+  assert.ok(app.$('surgeResults').querySelector('[data-alert-kind="need"][data-species-code="trokin"]'),
+    'independently qualifying retained news must paint before any API result');
+  assert.equal(app.$('surgeResults').querySelector('[data-species-code="blksco2"]'),null);
+  assert.deepEqual(Array.from(A.loadSurgeRetained().favorite.rows,row=>row.code),['margod'],
+    'Favorite opportunities retain only genuinely fresh unseen evidence');
   assertSurgeDiagnostic(app, /Earlier results retained from/,
     'retained production source dates must remain in debug logs');
   assert.equal(app.$('surgeResults').querySelector('[data-surge-retained]'), null);
@@ -42864,27 +43014,24 @@ test('F801 a failed source keeps retained cards and a successful empty Retry rem
       { id: 'keep', locId: 'LF801KEEP', locName: 'Retained marsh', region: 'US-WA' },
     ]),
   }, fetch(url) {
-    if (/data\/obs\/LF801KEEP/.test(url)) return failing ? { unreadable: true } : [];
+    if (/data\/obs\//.test(url)) return failing ? { __status:400 } : [];
     return [];
   } });
   const A = app.window.__app;
   await seedSeen(app, []);
-  await A.saveSurgeRetainedPart('favorite', { state: 'ok', rows: [
-    { code: 'margod', name: 'Marbled Godwit', time: Date.now(), when: f801Day() + ' 00:01',
-      locId: 'LF801KEEP', locName: 'Retained marsh', checklistId: 'SF801KEEP',
-      lat:47.75,lng:-122.16,state:'US-WA' },
-  ] });
+  await A.saveSurgeRetainedPart('observed',{state:'ok',merged:f801ObservedRows()});
   await A.loadSurge();
-  assert.equal(app.$('surgeResults').dataset.sourceFavorites, 'failed');
-  assert.match(app.$('surgeResults').textContent, /Marbled Godwit/);
-  assert.equal(A.loadSurgeRetained().favorite.rows.length, 1, 'failure overwrote the durable last-good result');
+  assert.equal(app.$('surgeResults').dataset.sourceObservations, 'failed');
+  assert.ok(app.$('surgeResults').querySelector('[data-alert-kind="need"][data-species-code="trokin"]'));
+  assert.equal(A.loadSurgeRetained().observed.needs.length,1,
+    'failure overwrote the durable independently qualifying last-good result');
   await waitFor(() => A.performanceReport({ sectionId: 'sec-surgeBtn' })
     .samples[0].outcome === 'ok', 'failed sources settled');
   failing = false;
-  app.click(surgeSourceRoot(app).querySelector('[data-source-retry="favorites"]'));
-  await waitFor(() => app.$('surgeResults').dataset.sourceFavorites === 'ok', 'successful empty replacement');
-  assert.doesNotMatch(app.$('surgeResults').textContent, /Marbled Godwit/);
-  assert.equal(A.loadSurgeRetained().favorite.rows.length, 0,
+  app.click(surgeSourceRoot(app).querySelector('[data-source-retry="observations"]'));
+  await waitFor(() => app.$('surgeResults').dataset.sourceObservations === 'ok', 'successful empty replacement');
+  assert.equal(app.$('surgeResults').querySelector('[data-species-code="trokin"]'),null);
+  assert.equal(A.loadSurgeRetained().observed.merged.length, 0,
     'append-only retention ignored a successful empty source');
   app.window.close();
 });
@@ -42892,11 +43039,7 @@ test('F801 a failed source keeps retained cards and a successful empty Retry rem
 test('F801 durable retained results survive reopen without an API response', async () => {
   const first = await boot();
   await seedSeen(first, []);
-  await first.window.__app.saveSurgeRetainedPart('favorite', { state: 'ok', rows: [
-    { code: 'margod', name: 'Marbled Godwit', time: Date.now(), when: f801Day() + ' 00:01',
-      locId: 'LF801', locName: 'Retained marsh', checklistId: 'SF801',
-      lat:47.75,lng:-122.16,state:'US-WA' },
-  ] });
+  await first.window.__app.saveSurgeRetainedPart('observed',{state:'ok',merged:f801ObservedRows()});
   const storage = Object.fromEntries(Object.keys(first.window.localStorage)
     .filter((key) => key.startsWith('ebird_surge_retained_v1:'))
     .map((key) => [key, first.window.localStorage.getItem(key)]));
@@ -42904,17 +43047,17 @@ test('F801 durable retained results survive reopen without an API response', asy
   const second = await boot({ storage });
   await seedSeen(second, []);
   second.window.__app.loadSurge();
-  await waitFor(() => second.$('surgeResults').textContent.includes('Marbled Godwit'),
+  await waitFor(() => second.$('surgeResults').querySelector('[data-alert-kind="need"][data-species-code="trokin"]'),
     'decompressed retained result');
-  assert.match(second.$('surgeResults').textContent, /Marbled Godwit/);
-  assert.equal(second.$('surgeResults').dataset.sourceFavorites, 'loading',
+  assert.ok(second.$('surgeResults').querySelector('[data-alert-kind="need"][data-species-code="trokin"]'));
+  assert.equal(second.$('surgeResults').dataset.sourceObservations, 'loading',
     'retained evidence must not disguise the new pending acquisition');
-  const loadingFavorite = second.$('surgeResults').querySelector('[data-count-kind="favorite"]');
-  assert.equal(Number(loadingFavorite.querySelector('.presslabel').textContent.match(/\d+/)[0]), 1);
-  assert.match(loadingFavorite.getAttribute('aria-label'), /FAVORITE PATCH/i);
-  assert.match(loadingFavorite.textContent, /⌛/);
-  assert.doesNotMatch(loadingFavorite.textContent, /loading/);
-  assert.match(loadingFavorite.getAttribute('aria-label'), /loading, results not complete/);
+  const loadingAlert = second.$('surgeResults').querySelector('[data-count-kind="need"]');
+  assert.equal(Number(loadingAlert.querySelector('.presslabel').textContent.match(/\d+/)[0]), 1);
+  assert.match(loadingAlert.getAttribute('aria-label'), /CELEBRITY/i);
+  assert.match(loadingAlert.textContent, /⌛/);
+  assert.doesNotMatch(loadingAlert.textContent, /loading/);
+  assert.match(loadingAlert.getAttribute('aria-label'), /loading, results not complete/);
   second.window.close();
 });
 
@@ -42923,23 +43066,25 @@ test('F801 a changed Home supersedes active work and retained cards reapply seen
   const A = app.window.__app;
   await seedSeen(app, []);
   app.window.requestAnimationFrame = () => 1;
+  await A.saveSurgeRetainedPart('observed',{state:'ok',merged:f801ObservedRows()});
   await A.saveSurgeRetainedPart('favorite', { state: 'ok', rows: [
     { code: 'margod', name: 'Marbled Godwit', time: Date.now(), when: f801Day() + ' 00:01',
       locId: 'LF801', locName: 'Retained marsh', checklistId: 'SF801',
       lat:47.75,lng:-122.16,state:'US-WA' },
   ] });
   const first = A.loadSurge();
-  assert.match(app.$('surgeResults').textContent, /Marbled Godwit/);
+  assert.ok(app.$('surgeResults').querySelector('[data-alert-kind="need"][data-species-code="trokin"]'));
+  assert.equal(A.loadSurgeRetained().favorite.rows[0].code,'margod');
   const home = app.window.localStorage.getItem(A.homeKey('lat'));
   app.window.localStorage.setItem(A.homeKey('lat'), String(Number(home) + 1));
   assert.notEqual(A.loadSurge(), first, 'a new Home joined the previous Home work owner');
-  assert.doesNotMatch(app.$('surgeResults').textContent, /Marbled Godwit/,
+  assert.equal(app.$('surgeResults').querySelector('[data-species-code="trokin"]'),null,
     'the old Home DOM survived the new context first frame');
   app.window.localStorage.setItem(A.homeKey('lat'), home);
   await seedSeen(app, ['margod']);
   A.loadSurge();
-  assert.doesNotMatch(app.$('surgeResults').textContent, /Marbled Godwit/,
-    'retained DOM bypassed current seen eligibility');
+  assert.equal(A.loadSurgeRetained().favorite.rows.length,0,
+    'retained opportunities bypassed current seen eligibility');
   app.window.close();
 });
 
@@ -43298,7 +43443,7 @@ test('F807 quota failure keeps the durable snapshot, serves memory, and recovers
     'failed Favorite refresh preserving its retained rows');
   assertSurgeDiagnostic(app, /available in this session.*could not be saved/,
     'memory-only production results must be logged');
-  assert.match(app.$('surgeResults').textContent, /Replacement bird 0/,
+  assert.equal(A.loadSurgeRetained().favorite.rows[0].name,'Replacement bird 0',
     'the usable in-memory retained rows disappeared during refresh');
   assert.equal(app.$('surgeResults').querySelector('[data-surge-retention-warning]'), null);
   assert.doesNotMatch(app.$('surgeResults').textContent, /available in this session|could not be saved/);
@@ -43387,13 +43532,13 @@ test('F801 reopening reapplies eligibility without repeating fresh HTTP requests
   app.open(/Bird Gen/);
   await waitFor(() => A.performanceReport({ sectionId: 'sec-surgeBtn' })
     .samples[0]?.outcome === 'ok', 'initial Bird Gen settlement');
-  assert.match(app.$('surgeResults').textContent, /Marbled Godwit/);
+  assert.equal(A.loadSurgeRetained().favorite.rows[0].code,'margod');
   const requests = app.state.fetches.length;
   app.click(app.$('navBack'));
   await seedSeen(app, ['margod']);
   app.open(/Bird Gen/);
-  assert.doesNotMatch(app.$('surgeResults').textContent, /Marbled Godwit/,
-    'reopening kept an ineligible card from the previous DOM');
+  assert.equal(A.loadSurgeRetained().favorite.rows.length,0,
+    'reopening kept ineligible opportunities from the previous personal list');
   await waitFor(() => A.performanceReport({ sectionId: 'sec-surgeBtn' })
     .samples[1]?.outcome === 'ok', 'warm reopen settlement');
   assert.equal(app.state.fetches.length, requests,
@@ -50197,7 +50342,7 @@ test('F274 renders one ranked small-card feed with every alert type and count', 
     [{ species: 'Terek Sandpiper', code: 'tersan', birders, latest: localStamp(80),
       recent: [{ obsDt: localStamp(80), locName: 'Stanwood STP',
         lat: 47.77, lng: -122.18, subId: 'SK1' }] }],
-    [{ loc: 'Montlake Fill', locId: 'LHOT', observers: 16, baseline: 16 / 5.1, ratio: 5.1, reason: 'surge',
+    [{ loc: 'Montlake Fill', locId: 'LHOT', locationPrivate: false, observers: 16, baseline: 16 / 5.1, ratio: 5.1, reason: 'surge',
       latest: hotspotLatest, eventAt: Date.parse(hotspotLatest.replace(' ', 'T')) }],
     [{ code: 'sposan', name: 'Spotted Sandpiper', sightings: 4, nPlaces: 1,
       distMi: 6.2, locName: 'Marymoor Park', subId: 'SN1', whenStr: localStamp(180) }],
@@ -50307,15 +50452,16 @@ test('F864 category toggles use shared styling, hide empty sources and reappear 
   const app = await boot();
   const A = app.window.__app;
   await seedSeen(app, []);
-  const favorite = { code: 'bcnher', name: 'Black-crowned Night Heron', locId: 'L1',
-    locName: 'Favorite marsh', when: recentObsStamp(), count: 1, lat: 47.6, lng: -122.3 };
+  const crowd = { code: 'bcnher', name: 'Black-crowned Night Heron', locId: 'L1',
+    loc: 'Public marsh', latest: recentObsStamp(), count: 1, lat: 47.6, lon: -122.3,
+    observers:5,checklists:5,baseline:1,ratio:5,location_private:false };
   const mass = { code: 'snogoo', name: 'Snow Goose', locId: 'L2', locName: 'Boe Rd.',
     locations: [{ locId: 'L2', locName: 'Boe Rd.' }], when: recentObsStamp(),
     time: Date.now(), minCount: 600, maxCount: 600, evidenceCount: 1,
     singleObservation: true, distanceMi: 10, insideChase: true };
   const states = Object.fromEntries(['mega','birdcast','observations','leaderboard','hotspots',
     'favorites','mass','foy','ppte'].map(key => [key,'ok']));
-  const paint = () => A.renderSurge([], [], [], [], [], states, [], [favorite], [mass]);
+  const paint = () => A.renderSurge([crowd], [], [], [], [], states, [], [], [mass]);
   const toggle = kind => app.$('surgeResults').querySelector(`[data-count-kind="${kind}"]`);
   const visible = () => [...app.$('surgeFeed').children].filter(row => !row.hidden)
     .map(row => row.dataset.alertKind).sort();
@@ -50324,7 +50470,7 @@ test('F864 category toggles use shared styling, hide empty sources and reappear 
   app.window.__BC_MOCKUP_MODE__ = false;
   paint();
   const allKinds = visible();
-  assert.ok(allKinds.includes('mass') && allKinds.includes('favorite'));
+  assert.ok(allKinds.includes('mass') && allKinds.includes('crowd'));
   const before = app.state.fetches.length;
   assert.equal(toggle('mass').tagName, 'BUTTON');
   app.click(toggle('mass'));
@@ -50335,18 +50481,18 @@ test('F864 category toggles use shared styling, hide empty sources and reappear 
     'selected state needs a visible non-colour indication');
   paint();
   assert.deepEqual(visible(), ['mass'], 'progressive repaint must preserve the active selection');
-  app.click(toggle('favorite'));
-  assert.deepEqual(visible(), ['favorite']);
+  app.click(toggle('crowd'));
+  assert.deepEqual(visible(), ['crowd']);
   assert.equal(toggle('mass').getAttribute('aria-pressed'), 'false');
-  app.click(toggle('favorite'));
+  app.click(toggle('crowd'));
   assert.deepEqual(visible(), allKinds, 'second click must clear selection');
   assert.equal(app.$('surgeFilterStatus').hidden, true);
   assert.equal(toggle('mega'),null,'zero-result categories do not have a filter button');
   assert.equal(app.state.fetches.length, before, 'filtering must not request data');
   app.click(toggle('mass'));
-  A.renderSurge([],[],[],[],[],states,[],[favorite],[]);
+  A.renderSurge([crowd],[],[],[],[],states,[],[],[]);
   assert.equal(toggle('mass'),null,'a category disappears when its results disappear');
-  assert.deepEqual(visible(),['favorite'],'a missing selection cannot hide unrelated results');
+  assert.deepEqual(visible(),['crowd'],'a missing selection cannot hide unrelated results');
   paint();
   assert.ok(toggle('mass').querySelector('.pressicon'));
   assert.ok(toggle('mass').querySelector('.presslabel'));
@@ -50397,7 +50543,7 @@ test('F302/F954 Bird Gen renders one always-visible news card with facts below i
       latest: localStamp(80),
       recent: [{ obsDt: localStamp(80), locName: 'Seattle-Winslow Ferry',
         locId: 'LFERRY', lat: 47.61, lng: -122.43, subId: 'SK1' }] }],
-    [{ loc: 'Montlake Fill', locId: 'LHOT', observers: 16, baseline: 16 / 5.1, ratio: 5.1,
+    [{ loc: 'Montlake Fill', locId: 'LHOT', locationPrivate: false, observers: 16, baseline: 16 / 5.1, ratio: 5.1,
       reason: 'surge', latest: localStamp(20),
       eventAt: Date.parse(localStamp(20).replace(' ', 'T')) }],
     [{ code: 'amgplo', name: 'American Golden-Plover', sightings: 4, nPlaces: 1,
@@ -50406,7 +50552,7 @@ test('F302/F954 Bird Gen renders one always-visible news card with facts below i
     [{ locId: 'LBOE', subId: 'SN1', code: 'amgplo',
       name: 'American Golden-Plover', dateStr: localStamp(30), kind: 'Rarity' }],
     { mega: 'ok', observations: 'ok', leaderboard: 'ok', hotspots: 'ok' },
-    [{ locId: 'LPATCH', locName: 'Marymoor Park', lat: 47.66, lng: -122.12,
+    [{ locId: 'LPATCH', locName: 'Marymoor Park', locationPrivate: false, lat: 47.66, lng: -122.12,
       dist: 8.4, score: 18, rare: 1,
       species: [
         { code: 'shtsan', comName: 'Sharp-tailed Sandpiper', rare: true,
@@ -50604,7 +50750,7 @@ test('F967 Bird Gen keeps connectors regular and bird and place links equally bo
       }
     }
     A.renderSurge([],[],[],[],[],{},[{
-      locId:'L967',locName:'Example public marsh',band:'high yield',species:[
+      locId:'L967',locName:'Example public marsh',locationPrivate:false,band:'high yield',species:[
         {code:'example',comName:'Example bird',count:1,dateStr:recentObsStamp(),subId:'S967'}
       ]
     }]);
@@ -50818,7 +50964,7 @@ test('F956 Top Patch uses only distinct patch birds, prefers proven unseen and l
     const birds=taxa.map((row,i)=>({...row,comName:row.name,dateStr:day+' '+String(18-i).padStart(2,'0')+':00'}));
     function render(species) {
       A.renderSurge([],[],[],[],[],{deferPhotos:true},[{
-        locId:'LF956',locName:'Owned patch',band:'high yield',species
+        locId:'LF956',locName:'Owned patch',locationPrivate:false,band:'high yield',species
       }]);
       return app.$('surgeFeed').querySelector('[data-alert-kind="patch"]');
     }
@@ -50875,7 +51021,7 @@ test('F1017 actual patch acquisition groups suffixes before qualification, count
     speciesCode: code, comName: name, obsDt: stamp,
     subId: `S1017${i}${j}`, obsId: `OBS1017${i}${j}`,
     locId: `L1017${i}`, locName: `Synthetic public patch ${i}`,
-    lat: 47.75 + i * 0.03, lng: -122.16, howMany: 1,
+    lat: 47.75 + i * 0.03, lng: -122.16, howMany: 1, locationPrivate: false,
     subnational2Code: 'US-WA-033',
   })));
   const taxa = raw.map(row => ({ code: row.speciesCode, name: row.comName }));
@@ -51043,7 +51189,7 @@ test('F1219 Busy Patch prioritizes count and excess and rejects unscored retaine
   const app=await boot();
   try {
     app.window.__app.renderSurge([],[],[
-      {loc:'Busy public patch',locId:'LHOT',observers:9,baseline:1.8,ratio:5,latest:stamp}
+      {loc:'Busy public patch',locId:'LHOT',locationPrivate:false,observers:9,baseline:1.8,ratio:5,latest:stamp}
     ],[],[],{},[
       {locId:'LTOP',locName:'Example top patch',band:'high yield',species:[
         {code:'snogoo',comName:'Snow Goose',count:1,dateStr:'2026-09-02 11:00'}
@@ -51116,7 +51262,7 @@ test('F302 Bird Gen bird and hotspot links open their Stakeout sections', async 
 
   const hotspotApp = await boot();
   hotspotApp.window.__app.renderSurge(
-    [], [], [{ loc: 'Montlake Fill', locId: 'LHOT', observers: 16, baseline: 16 / 5.1, ratio: 5.1,
+    [], [], [{ loc: 'Montlake Fill', locId: 'LHOT', locationPrivate: false, observers: 16, baseline: 16 / 5.1, ratio: 5.1,
       reason: 'surge', latest: stamp, eventAt: Date.parse(stamp.replace(' ', 'T')) }],
     [], []);
   const hotspot = hotspotApp.$('surgeFeed').querySelector(
@@ -51129,7 +51275,7 @@ test('F302 Bird Gen bird and hotspot links open their Stakeout sections', async 
 
   const patchApp = await boot();
   patchApp.window.__app.renderSurge([], [], [], [], [], null, [{
-    locId: 'LPATCH', locName: 'Marymoor Park', lat: 47.66, lng: -122.12,
+    locId: 'LPATCH', locName: 'Marymoor Park', locationPrivate: false, lat: 47.66, lng: -122.12,
     dist: 8.4, score: 18, rare: 1,
     species: [{ code: 'shtsan', comName: 'Sharp-tailed Sandpiper',
       dateStr: stamp, subId: 'SP1' }],
@@ -51445,7 +51591,7 @@ test('F1429 Celebrity merges checked parent/form identities without losing the l
         return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
       };
       const make = (code,name,minutes,id) => ({code,name,sightings:4,knownParties:4,nPlaces:1,
-        distMi:2,locName:'North Creek Park',locId:'LF1429',subId:id,count:1,
+        distMi:2,locName:'North Creek Park',locId:'LF1429',locationPrivate:false,subId:id,count:1,
         whenStr:stamp(minutes),latestStr:stamp(minutes),latest:Date.parse(stamp(minutes).replace(' ','T'))});
       const parent=make('gnatparent','Blue-gray Gnatcatcher',parentNewest?5:60,'SPARENT');
       const form=make('gnateastern','Blue-gray Gnatcatcher (Eastern)',parentNewest?60:5,'SFORM');
@@ -51692,7 +51838,7 @@ test('Bird Gen hotspot news performs no hidden species or checklist hydration', 
     { locId: 'L999', subId: 'S3', code: 'amerob', name: 'American Robin' },
     { locId: 'L998', subId: 'S4', code: 'amerob', name: 'American Robin' },
   ];
-  app.window.__app.renderSurge([], [], [{ loc: 'Cedar River mouth', locId: 'L123', observers: 20, baseline: 2, ratio: 10 }],
+  app.window.__app.renderSurge([], [], [{ loc: 'Cedar River mouth', locId: 'L123', locationPrivate: false, observers: 20, baseline: 2, ratio: 10 }],
     [], merged);
 
   const hotspot = app.$('surgeFeed').querySelector('[data-alert-kind="hotspot"]');
@@ -53028,18 +53174,21 @@ test('F309 refreshing Bird Gen preserves current cards while feeds update', asyn
     if (/top100/.test(url)) return fs.readFileSync(
       path.join(__dirname, 'fixtures', 'top100-wa.html'), 'utf8');
     if (/alert\/summary/.test(url)) return otherStateMegaAlertHtml();
-    return /data\/obs\/LF309/.test(url) ? [{
-      speciesCode: 'vesspa', comName: 'Vesper Sparrow', locId: 'LF309',
-      lat:47.75,lng:-122.16,subnational1Code:'US-WA',
-      obsDt: f801Day() + ' 00:01', subId: 'SF309', howMany: 2,
-    }] : [];
+    return /data\/obs\//.test(url) ? Array.from({length:4},(_,i)=>({
+      speciesCode: 'vesspa', comName: 'Vesper Sparrow', locId: 'LF309', locName:'Jefferson Park',
+      lat:47.75,lng:-122.16,subnational1Code:'US-WA',locationPrivate:false,
+      obsDt:formatObsStamp(new Date(Date.now()-(60+i*30)*60000)),
+      subId:'SF309-'+i,userDisplayName:'Independent observer '+i,howMany:i+1,
+    })) : [];
   } });
   const A = app.window.__app;
-  await seedSeen(app, []);
+  await seedSeen(app, [], null, [{code:'vesspa',name:'Vesper Sparrow'}]);
   A.LOADERS.surgeBtn.reachability = false;
   app.open(/Bird Gen/);
   await waitFor(() => A.performanceReport({ sectionId: 'sec-surgeBtn' })
     .samples[0]?.outcome === 'ok', 'the first F309 live feed');
+  assert.ok(A.loadSurgeRetained().observed.needs.some(row=>row.code==='vesspa'),
+    'the refresh control needs independently qualifying observed news, not an ordinary Favorite opportunity');
   assert.match(app.$('surgeFeed').textContent, /Vesper Sparrow/);
   const requests = app.state.fetches.length;
   app.window.requestAnimationFrame = () => 1;
@@ -61189,9 +61338,10 @@ test('F787 chronology handles date-only, invalid, deterministic ties and late ma
   paint(base, [{ code: 'favorite', name: 'favorite', when: '2026-10-04 11:00',
     time: 1, count: 1, locId: 'L-F', locName: 'Fixture favorite', lat: 47.75, lng: -122.16 }],
   [flock('old-mass', '2026-10-03 09:00'), flock('new-mass', '2026-10-04 12:00')]);
-  assert.deepEqual(order().slice(0, 3), ['new-mass', 'favorite', 'a-tie'],
+  assert.deepEqual(order().slice(0, 3), ['new-mass', 'a-tie', 'z-tie'],
     'late-arriving sources or stored fetch times defeated event chronology');
-  assert.equal(order().length, 9, 'chronology dropped qualifying rows');
+  assert.equal(order().length, 8, 'chronology dropped independently qualifying rows');
+  assert.equal(app.$('surgeFeed').querySelector('[data-alert-kind="favorite"]'),null);
   paint([crowd('second-old', '2026-10-04 12:00:01'),
     crowd('second-new', '2026-10-04 12:00:02'),
     crowd('invalid-time', '2026-10-04 12:00:99')]);
@@ -74000,7 +74150,7 @@ test('F979 F1462 notifications require complete source intake, remain private an
   const needs=[{
     code: 'chclon', name: 'Chestnut-collared Longspur', sightings: 4,
     reports: 4, nPlaces: 1, latest: Date.now(), latestStr: recentObsStamp(0, 10),
-    locId: 'L123', locName: 'Marymoor Park', distMi: 5
+    locId: 'L123', locName: 'Marymoor Park', locationPrivate:false, distMi: 5
   }];
   const beforePartial=bridge.syncs.length;
   A.renderSurge([],[],[],needs,[],{observations:'partial',mega:'notApplicable'});
