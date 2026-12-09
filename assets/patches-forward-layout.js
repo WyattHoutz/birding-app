@@ -51,23 +51,35 @@ module.exports = async function patchesForwardLayout(scan) {
       {id:'geometry-three',n:'Representative Observer Three',r:3,t:2,p:[['LNEAR',2,2,2]]},
       {id:'geometry-four',n:'Representative Observer Four',r:4,t:2,p:[['LNEAR',2,2,2]]}
     ]};
+  data.destinations={places:data.places,birders:Array.from({length:33},(_,i)=>({
+    id:'shared-geometry-'+i,n:'Representative Shared Observer '+i,r:i+1,t:2,
+    p:i<18 ? [['LFAR',1,2,1],['LNEAR',1,2,1]] : [['LFAR',1,2,1]]
+  }))};
+  data.birders=data.birders.concat(data.destinations.birders.map(b=>({...b,p:[]})));
   localStorage.removeItem('ebird_pro_patch_range_v1');
   localStorage.removeItem('ebird_patch_sort_v2');
   A.renderRegionChoicePatches(data);
   const rowsNow=()=>[...document.querySelectorAll('[data-pro-shared]')];
   check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LFAR,LNEAR',
     'shared initial rank must use the destination blend, not distance');
-  check([...document.querySelectorAll('.proshared th')].map(cell=>cell.textContent).join(',')
-    ==='Rank,Patch,Contributors / score,Distance','approved shared columns must render');
+  check([...document.querySelectorAll('.proshared:not(.propersonal) th')].map(cell=>cell.textContent).join(',')
+    ==='Support,Patch,Birders,Distance','approved shared columns must render');
+  check(!document.querySelector('[data-pro-shared] .pro-member'),
+    '33-member destination must stay compact instead of eagerly enumerating birders');
+  const patchLink=document.querySelector('[data-pro-shared] .hslink'), style=getComputedStyle(patchLink);
+  const accent=document.createElement('span');accent.style.color='var(--accent)';document.body.appendChild(accent);
+  check(style.color===getComputedStyle(accent).color && +style.fontWeight>=700
+    && style.textDecorationLine==='none','owned patch uses theme accent, bold, no underline');
+  accent.remove();
   document.querySelector('[data-pro-sort="distance"]').click();
   check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LNEAR,LFAR',
     'Distance must reorder both shared rows');
-  check(rowsNow().map(row=>row.cells[0].textContent).join(',')==='2,1',
+  check(rowsNow().map(row=>row.dataset.proRank).join(',')==='2,1',
     'Distance must preserve shared rank identities');
   document.querySelector('[data-pro-range="near"]').click();
   check(rowsNow().length===1 && document.querySelectorAll('[data-pro-birder]').length===2,
     'configured radius must filter both sections');
-  check(rowsNow()[0].cells[0].textContent==='2','radius must preserve the destination score rank');
+  check(rowsNow()[0].dataset.proRank==='2','radius must preserve the destination score rank');
   document.querySelector('[data-pro-range="all"]').click();
   const tableViewport=document.querySelector('.prosharedwrap');
   check(tableViewport.tabIndex===0 && tableViewport.getAttribute('aria-label'),
@@ -92,7 +104,9 @@ module.exports = async function patchesForwardLayout(scan) {
     const box=button.getBoundingClientRect();
     return box.width>0 && box.left>=0 && box.right<=innerWidth+.5;
   }),'all shared controls must remain visible within the viewport');
-  const member=document.querySelector('.pro-member'), name=member.textContent;
+  document.querySelector('[data-pro-members="LFAR"]').click();
+  check(document.querySelectorAll('#appSheet .pro-member').length===33,'all 33 ranked birders remain available');
+  const member=document.querySelector('#appSheet .pro-member'), name=member.textContent;
   member.click();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const detail=document.getElementById('patchDetail');
@@ -101,6 +115,28 @@ module.exports = async function patchesForwardLayout(scan) {
     'shared member must open its exact owned birder detail');
   A.patchCloseBirder();
   out.push({...pro,forwardPatchGeometry:{proRows:4,sharedRows:2,memberNavigation:true}});
+  const expanded={...data,destinations:data.destinations,
+    birders:Array.from({length:205},(_,i)=>({id:'continuity-'+i,n:'Long synthetic observer '+i,
+      r:i+1,t:2,p:[['LNEAR',2,2,2]]}))};
+  localStorage.removeItem('ebird_patch_sort_v2');
+  A.renderRegionChoicePatches(expanded);
+  document.getElementById('proMorePersonal').click();
+  const reading=document.querySelector('[data-pro-birder="continuity-150"]');
+  reading.scrollIntoView();
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const before=reading.getBoundingClientRect().top, scroll=window.scrollY;
+  A.renderRegionChoicePatches({...expanded,generated:new Date().toISOString()});
+  check(reading.isConnected && Math.abs(reading.getBoundingClientRect().top-before)<=1
+    && Math.abs(window.scrollY-scroll)<=1,'progressive same-scope paint preserves expanded visible row and scroll');
+  const pending=A.loadChoicePatches();
+  check(reading.isConnected && Math.abs(reading.getBoundingClientRect().top-before)<=1,
+    'actual refresh never collapses the scrolled Personal table');
+  A.cancelStalledWork();
+  out.push({...scan('F1664 continuous expanded Pro reader'),
+    forwardPatchGeometry:{continuousRow:true,scrollBefore:scroll,anchorBefore:before,
+      anchorAfter:reading.getBoundingClientRect().top}});
+  // The offline harness owns cancellation; do not await intentionally blocked network.
+  pending.catch(error=>{throw error;});
   A.cancelStalledWork();
   return out;
 };

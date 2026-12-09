@@ -51,6 +51,29 @@ test('F1645 failed readback and superseded ownership cannot advance covered date
   await assert.rejects(Pro.scan(cancelled.options),/superseded/);
   assert.equal(cancelled.cache.size,0);
 });
+test('F1661 interrupted capped history resumes retained parent and completed children without repeating acquisition',async()=>{
+  let live=true,interrupt=true;
+  const calls=[];
+  const h=harness({days:1,current:()=>live,
+    children:async()=>[{code:'US-WA-001'},{code:'US-WA-003'}],
+    fetchDay:async(region,date)=>{
+      calls.push(region);
+      if(region==='US-WA')return Array.from({length:2000},(_,i)=>row(i,date));
+      if(region==='US-WA-003' && interrupt)live=false;
+      return [row(region==='US-WA-001'?2001:2002,date)];
+    }});
+  await assert.rejects(Pro.scan(h.options),/superseded/);
+  assert.ok(h.cache.has('US-WA:2026-12-07'),'capped parent is durable before child cancellation');
+  assert.equal(h.cache.get('US-WA:2026-12-07').resolved,false);
+  assert.ok(h.cache.has('US-WA-001:2026-12-07'));
+  assert.equal(h.cache.has('US-WA-003:2026-12-07'),false);
+  live=true;interrupt=false;
+  const result=await Pro.scan(h.options);
+  assert.deepEqual(calls,['US-WA','US-WA-001','US-WA-003','US-WA-003']);
+  assert.equal(result.days[0].resolved,true);
+  assert.equal(result.days[0].rows.length,2002);
+  assert.equal(result.calls,1,'coverage advances only after the remaining child readback');
+});
 test('F1653 shared destinations use full precision sum-of-roots, not selected personal winners or a ten-row cutoff',()=>{
   const places={},birders=Array.from({length:3},(_,i)=>({id:'person'+i,n:'Person '+i,r:i+1,p:[]}));
   for(let i=0;i<15;i++){

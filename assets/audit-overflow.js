@@ -6244,7 +6244,8 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'patches-forward') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===2 && report.every(r=>r.forwardPatchGeometry
+      process.exit(report.length===3 && report.some(r=>r.forwardPatchGeometry?.continuousRow)
+        && report.every(r=>r.forwardPatchGeometry
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }

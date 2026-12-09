@@ -79,8 +79,10 @@
       var stale = age >= (i < 3 ? 86400000 : 7 * 86400000);
       var refreshed = !day || stale || !day.resolved;
       if (refreshed) {
-        var fresh = await read(options.region, date);
+        var fresh = day && !stale ? day : await read(options.region, date);
         if (!fresh.resolved) {
+          // Retain the capped parent before cancellable child acquisition.
+          await retain(key, fresh);
           var children = await options.children(options.region);
           if (!Array.isArray(children)) throw new Error('Administrative child catalog unavailable');
           var childDays = [];

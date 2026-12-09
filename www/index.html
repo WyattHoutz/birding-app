@@ -3908,11 +3908,22 @@
        background are stripped, the type is inherited so it matches the card,
        and the underline does the work of saying it is tappable. */
     .prosharedwrap { max-width: 100%; overflow-x: auto; }
-    .proshared { width: 100%; border-collapse: collapse; font-size: min(calc(13px * var(--s)), 18px); }
+    .proshared { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: min(calc(13px * var(--s)), 18px); }
     .proshared th, .proshared td { padding: 6px 4px; text-align: left; vertical-align: top; }
-    .proshared th { white-space: nowrap; }
+    .proshared th, .proshared td { overflow-wrap: anywhere; }
     .proshared td { border-top: 1px solid var(--line); }
     .proshared .hslink, .proshared .pro-member { font-size: inherit; }
+    .proshared .hslink { color: var(--accent); font-weight: 700; text-decoration: none; }
+    .proshared .patchwho, .pro-birders { font: inherit; }
+    .pro-birders { border: 0; background: none; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; }
+    .prosignal { display: inline-flex; flex-direction: column; align-items: center; border: 1px solid currentColor;
+      border-radius: 7px; padding: 3px; color: var(--safe-blue); max-width: 100%; font-weight: 700; }
+    .prosignal svg { width: 3em; max-width: 100%; height: 1.2em; }
+    .propersonal th:first-child { width: 12%; }
+    .propersonal th:last-child { width: 20%; }
+    .proshared:not(.propersonal) th:first-child { width: 21%; }
+    .proshared:not(.propersonal) th:nth-child(3) { width: 18%; }
+    .proshared:not(.propersonal) th:last-child { width: 20%; }
     .pro-member { color: var(--link); }
     .propatchlist > li { padding: 10px 0; }
     .propatchlist .patchwho { font-size: inherit; }
@@ -6213,7 +6224,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.27.0';
+      var APP_VERSION = '2.28.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -14141,7 +14152,9 @@
           county: o.subnational2Code || '',
           state: o.subnational1Code || '',
           country: o.countryCode || '',
-          location_private: typeof o.locationPrivate === 'boolean' ? o.locationPrivate : null,
+          location_private: megaLocationPrivate(o),
+          coordinatesMissing: o.lat == null || o.lng == null || o.lat === '' || o.lng === '',
+          coordinatesWithheld: sourceCoordinatesWithheld(o),
           __stateRba: true
         };
         row.distMi = rarityRecordDistance(row, home);
@@ -32304,7 +32317,7 @@
         document.body.appendChild(el);
         el.addEventListener('keydown', function (event) {
           if (['bird-gen-feed', 'settings-help', 'setup-help', 'setup-account-connected', 'setup-key-verified', 'setup-home-confirmed',
-            'setup-home-replace', 'setup-seen-ready', 'setup-seen-skip', 'temp-home-region-clear']
+            'setup-home-replace', 'setup-seen-ready', 'setup-seen-skip', 'temp-home-region-clear', 'pro-destination']
               .indexOf(el.dataset.infoId) < 0 || event.key !== 'Tab') return;
           var controls = [].slice.call(el.querySelectorAll('button, a[href], summary'))
             .filter(function (control) {
@@ -40725,11 +40738,11 @@
         value = Number(value);
         return isFinite(value) ? Math.round(value * 100) / 100 : null;
       }
-      function projectChoicePatchData(board, parts, scope) {
+      function projectChoicePatchData(board, parts, scope, ownedOnly) {
         var roster = [], identities = {}, byName = {}, places = {}, seen = {}, grand = 0;
         (board.rows || []).forEach(function (row,index) {
           var rank = Number(row.rank), id = String(row.profileId || '');
-          if (!(rank >= 1) || roster.length >= proPatchCohort() || id && identities[id]) return;
+          if (!ownedOnly && !(rank >= 1) || roster.length >= proPatchCohort() || id && identities[id]) return;
           // Name-only rows need a local target, not a fabricated provider profile.
           var birder = {id:id || 'roster-row.'+index,profileId:id,
             n:row.name,r:rank,t:0,p:[],visits:Object.create(null)};
@@ -40759,7 +40772,7 @@
             if (isFinite(time) && time > 0) dates.push(stamp);
             var candidates = byName[patchNameKey(row.userDisplayName)] || [];
             var birder = row.profileId ? identities[row.profileId]
-              : candidates.length === 1 ? candidates[0] : null;
+              : !ownedOnly && candidates.length === 1 ? candidates[0] : null;
             if (!birder) return;
             birder.t++;
             var visit = birder.visits[loc] || (birder.visits[loc] = [loc,0,0,{}]);
@@ -40879,6 +40892,15 @@
           var days=progress.days, rows=ProHistory.merge(days.map(function (day) { return day.rows; }).concat([recovered]));
           var part={county:{code:region,label:scope.label},hotspots:hotspots,rows:rows};
           var data=projectChoicePatchData(board,[part],scope);
+          data.viewContext=proViewContext();
+          data.acquiring=true;
+          var owner=getIdentityMeta();
+          if (owner && owner.source==='ebird-bird-list' && owner.profileId) {
+            var ownerBoard=board.rows.filter(function (row) {return row.profileId===owner.profileId;});
+            var ownerRow={profileId:owner.profileId,name:getDisplayName(),
+              rank:ownerBoard.length===1 ? ownerBoard[0].rank : null};
+            data.ownerBirder=projectChoicePatchData({rows:[ownerRow]},[part],scope,true).birders[0];
+          }
           var recentDates=new Set(ProHistory.dates(now,30));
           data.destinations=projectChoicePatchData(board,[Object.assign({},part,{rows:rows.filter(function (row) {
             return recentDates.has(String(row.isoObsDate || '').slice(0,10));
@@ -40976,6 +40998,7 @@
             +' pending readers retained for resume; source-limited, not complete history';
           project(result);
         }
+        latest.acquiring=false;
         return latest;
       }
 
@@ -41119,9 +41142,79 @@
         var distance=patchDistMi(row);
         return distance == null ? 'Unknown' : distance.toFixed(1) + ' mi';
       }
-      var _proDestinationRows=10, _proPersonalRows=10;
+      var _proDestinationRows=10, _proPersonalRows=100, _proRenderedContext='';
+      function proViewContext() {
+        return JSON.stringify([activeScope().cacheIdentity,activeScope().generation,
+          bcProfile(),identityRevision(),activeSavedBase(),chaseMaxMi(),proPatchCohort(),proPatchWindow()]);
+      }
+      function proSignalHtml(group) {
+        var count=group.members.length, level=count>=10 ? 'High' : count>=5 ? 'Medium' : 'Low';
+        var birds=level==='High' ? 3 : level==='Medium' ? 2 : 1;
+        var path='M-12 -5 L-8 -4 -3 -1 -1 -3 0 -5 1 -3 3 -1 8 -4 12 -5 8 0 3 2 1 3 0 7 -1 3 -3 2 -8 0Z';
+        return '<span class="prosignal" title="'+level+' observed participation support; '
+          +count+' attributable birders, not probability or destination quality">'
+          +'<svg viewBox="0 0 78 22" fill="currentColor" aria-hidden="true" focusable="false">'
+          +Array.from({length:birds},function (_,i) {
+            return '<path d="'+path+'" transform="translate('+(birds===1 ? 39 : birds===2 ? 25+i*28 : 13+i*26)+' 10) scale(.8)"/>';
+          }).join('')+'</svg><span>'+level+'</span></span>';
+      }
+      function proSharedSheet(group, trigger) {
+        showSheet(group.patch.name,'Observed participation support, not probability or destination quality.',
+          '<p>'+esc(group.members.length)+' attributable birders in acquired Shared history. '
+          +'Low: 2-4; Medium: 5-9; High: 10 or more. Counts may grow as history is acquired. '
+          +'Shared order uses diminishing-return checklist participation, not these bands.</p><ol>'
+          +group.members.slice().sort(function (a,b) {return a.r-b.r || a.n.localeCompare(b.n) || a.id.localeCompare(b.id);})
+            .map(function (birder) {
+              return '<li><span>#'+esc(birder.r)+'</span> <button type="button" class="patchwho pro-member"'
+                +' data-birder="'+esc(birder.id)+'">'+esc(birder.n)+'</button></li>';
+            }).join('')+'</ol>',function () {if (trigger.isConnected) trigger.focus();});
+        sheetEl().dataset.infoId='pro-destination';
+        sheetEl().querySelectorAll('[data-birder]').forEach(function (button) {
+          button.onclick=function (event) {
+            event.stopPropagation();hideSheet();patchOpenBirder(button.dataset.birder);
+          };
+        });
+      }
+      function paintProResults(html) {
+        var box=$('patchResults'), section=box.closest('section'), anchor=null;
+        if (section && !section.hidden && window.scrollY) {
+          var top=$('navbar').getBoundingClientRect().bottom;
+          Array.from(box.querySelectorAll('[data-pro-shared], [data-pro-birder]')).some(function (row) {
+            var rect=row.getBoundingClientRect();
+            if (rect.height && rect.bottom>top && rect.top<window.innerHeight) {
+              anchor={attribute:row.hasAttribute('data-pro-shared') ? 'data-pro-shared' : 'data-pro-birder',
+                id:row.getAttribute('data-pro-shared') || row.getAttribute('data-pro-birder'),top:rect.top};
+              return true;
+            }
+          });
+        }
+        var focus=document.activeElement, focusId=focus && focus.id;
+        var template=document.createElement('template');template.innerHTML=html;
+        var retained=new Map();
+        box.querySelectorAll('[data-pro-shared], [data-pro-birder]').forEach(function (row) {
+          retained.set(row.outerHTML,row);
+        });
+        template.content.querySelectorAll('[data-pro-shared], [data-pro-birder]').forEach(function (row) {
+          var old=retained.get(row.outerHTML);
+          if (old) row.replaceWith(old);
+        });
+        box.replaceChildren(template.content);
+        if (focus && box.contains(focus)) focus.focus({preventScroll:true});
+        else if (focusId && $(focusId) && box.contains($(focusId))) $(focusId).focus({preventScroll:true});
+        if (anchor) Array.from(box.querySelectorAll('['+anchor.attribute+']')).some(function (row) {
+          if (row.getAttribute(anchor.attribute)!==anchor.id) return false;
+          window.scrollBy(0,row.getBoundingClientRect().top-anchor.top);return true;
+        });
+      }
       function renderRegionChoicePatches(d) {
-        if (d.region !== activeScope().effectiveRegion) return false;
+        if (d.region !== activeScope().effectiveRegion || d.viewContext && d.viewContext!==proViewContext()) return false;
+        if (d.acquiring && !d.grand && _renderedChoicePatchData && _renderedChoicePatchData.grand
+            && _proRenderedContext===proViewContext()) {
+          $('patchStatus').textContent='Refreshing acquired history; previous results retained from '
+            +_renderedChoicePatchData.generated+'. Requested coverage is not yet complete.';
+          return true;
+        }
+        _proRenderedContext=proViewContext();
         _renderedChoicePatchData=d;
         var leaders=proPatchLeaders(d), near=proPatchRange()==='near', sort=patchSort();
         var shown=leaders.filter(function (birder) {
@@ -41163,48 +41256,71 @@
           +[30,60,90,365].map(function (n) {
             return '<option value="'+n+'"'+(n===proPatchWindow() ? ' selected' : '')+'>'+n+' days</option>';
           }).join('')+'</select></label></div>';
-        var table='<h3>Shared Pro Destinations</h3>'+(shared.length
+        var table='<h3>Shared Pro Destinations</h3><p class="hint">Latest 30 complete dates only; '
+          +'Personal history below does not extend this window. Support describes acquired participation, '
+          +'not quality, probability or independent trips.</p>'+(shared.length
           ? '<div class="prosharedwrap" role="region" aria-label="Shared Pro Destinations" tabindex="0">'
-            +'<table class="proshared"><thead><tr><th scope="col">Rank</th><th scope="col">Patch</th>'
-            +'<th scope="col">Contributors / score</th><th scope="col">Distance</th></tr></thead><tbody>'
+            +'<table class="proshared"><thead><tr><th scope="col">Support</th><th scope="col">Patch</th>'
+            +'<th scope="col">Birders</th><th scope="col">Distance</th></tr></thead><tbody>'
             +shared.slice(0,_proDestinationRows).map(function (group) {
-              return '<tr data-pro-shared="'+esc(group.patch.locId)+'"><td>'+group.rank+'</td><td>'
+              return '<tr data-pro-shared="'+esc(group.patch.locId)+'" data-pro-rank="'+group.rank+'"><td>'+proSignalHtml(group)+'</td><td>'
                 +stakeHotspotLink(group.patch.locId,group.patch.name,true)+'</td><td>'
-                +group.members.slice().sort(function (a,b) { return a.r-b.r || a.n.localeCompare(b.n); })
-                  .map(function (birder) {
-                    return '<button type="button" class="patchwho pro-member" data-birder="'+esc(birder.id)+'">'
-                      +esc(birder.n)+'</button>';
-                  }).join(', ')+'<div class="hint">'+group.members.length+' contributors; '+group.lists
-                    +' checklists; score '+group.score.toFixed(2)+'</div></td><td>'+proPatchDistance(group.patch)+'</td></tr>';
+                +'<button type="button" class="pro-birders" data-pro-members="'+esc(group.patch.locId)+'">'
+                +group.members.length+' birders</button></td><td>'+proPatchDistance(group.patch)+'</td></tr>';
             }).join('')+'</tbody></table></div>'
             +(shared.length>_proDestinationRows ? '<button id="proMoreDestinations" type="button">Show more destinations</button>' : '')
           : '<p class="hint">No shared destinations in the acquired 30-day evidence.</p>');
-        $('patchLead').innerHTML='';
-        $('patchResults').innerHTML=selection+controls+table+'<h3>Personal Pro Patches</h3>'
-          +(shown.length ? '<ul class="obs propatchlist">'+shown.slice(0,_proPersonalRows).map(function (birder) {
+        function personalRow(birder, own) {
             var row=birder.best;
-            return '<li id="'+esc(proPatchTarget(birder.id))+'" data-pro-birder="'+esc(birder.id)+'">'
-              +'<div><b>#'+birder.r+'</b> <button type="button" class="patchwho" data-birder="'+esc(birder.id)+'">'
-              +esc(birder.n)+'</button></div><div class="propatchplace">'
-              +stakeHotspotLink(row.locId,row.name,true)+' <span>'+proPatchDistance(row)+'</span></div>'
-              +'<div class="hint">'+row.mine+' recorded public checklists on '+row.days+' dates'
-              +'; '+birder.t+' acquired lists for this birder. Observed repeat use, not proven preference.</div></li>';
-          }).join('')+'</ul>'
+            return '<tr id="'+esc(proPatchTarget(birder.id))+'" data-pro-birder="'+esc(birder.id)+'"'
+              +(own ? ' data-pro-you="true"' : '')+'><td>'+(birder.r ? '#'+esc(birder.r)
+                : '<span aria-label="Leaderboard rank unknown">—</span>')+'</td><td>'
+              +'<button type="button" class="patchwho" data-birder="'+esc(birder.id)+'">'
+              +esc(own ? 'You' : birder.n)+'</button></td><td>'+stakeHotspotLink(row.locId,row.name,true)
+              +'</td><td>'+proPatchDistance(row)+'</td></tr>';
+        }
+        var owner=d.ownerBirder, owned=owner && proPatchLeaders({birders:[owner],places:d.places,grand:d.grand})[0];
+        if (owner) shown=shown.filter(function (birder) {return birder.id!==owner.id;});
+        var ownDistance=owned && patchDistMi(owned.best);
+        var ownVisible=owned && (!near || ownDistance!=null && ownDistance<=chaseMaxMi());
+        var ownEmpty=!owner ? 'You: verified owned checklist identity is unavailable.'
+          : !owned ? 'You: no repeat-qualified public patch in acquired history.'
+          : 'You: your acquired repeat patch is outside this distance filter or its distance is unknown.';
+        $('patchLead').innerHTML='';
+        paintProResults(selection+controls+table+'<h3>Personal Pro Patches</h3>'
+          +'<p class="hint">One most-used repeat patch per birder, not every visited hotspot. '
+          +'History is acquired progressively; a longer request does not prove complete coverage.</p>'
+          +(!ownVisible ? '<p class="hint" data-pro-you-empty>'+esc(ownEmpty)+'</p>' : '')
+          +'<div class="prosharedwrap" role="region" aria-label="Personal Pro Patches" tabindex="0">'
+          +'<table class="proshared propersonal"><thead><tr><th scope="col">Rank</th><th scope="col">Birder</th>'
+          +'<th scope="col">Hotspot</th><th scope="col">Distance</th></tr></thead><tbody>'
+          +(ownVisible ? personalRow(owned,true) : '')
+          +shown.slice(0,_proPersonalRows).map(function (birder) {return personalRow(birder,false);}).join('')
+          +'</tbody></table></div>'
+          +(shown.length
+            ? ''
+            : '<p class="hint">No repeat-qualified personal patches in this distance scope.</p>')
             +(shown.length>_proPersonalRows ? '<button id="proMorePersonal" type="button">Show more personal patches</button>' : '')
-            : '<p class="hint">No repeat-qualified personal patches in this distance scope.</p>');
+        );
+        $('patchResults').querySelectorAll('[data-pro-members]').forEach(function (button) {
+          button.onclick=function () {
+            var group=shared.find(function (item) {return item.patch.locId===button.dataset.proMembers;});
+            if (group) proSharedSheet(group,button);
+          };
+        });
         $('proCohort').onchange=function () {
           localStorage.setItem(PRO_COHORT_KEY,this.value);
-          _proDestinationRows=10;_proPersonalRows=10;loadChoicePatches();
+          _proDestinationRows=10;_proPersonalRows=100;loadChoicePatches();
         };
         $('proWindow').onchange=function () {
           localStorage.setItem(PRO_WINDOW_KEY,this.value);
-          _proDestinationRows=10;_proPersonalRows=10;loadChoicePatches();
+          _proDestinationRows=10;_proPersonalRows=100;loadChoicePatches();
         };
         if ($('proMoreDestinations')) $('proMoreDestinations').onclick=function () {
           _proDestinationRows+=10;renderRegionChoicePatches(d);
         };
         if ($('proMorePersonal')) $('proMorePersonal').onclick=function () {
-          _proPersonalRows+=10;renderRegionChoicePatches(d);
+          _proPersonalRows+=100;renderRegionChoicePatches(d);
         };
         $('patchControls').onclick=function (event) {
           var range=event.target.closest('[data-pro-range]'), order=event.target.closest('[data-pro-sort]');
@@ -41405,15 +41521,24 @@
 
       function patchBirderHtml(b, d) {
         if (d.populationKind === 'region-top100') {
-          var selected=proPatchLeaders(d).filter(function (row) { return row.id===b.id; })[0];
+          var selected=proPatchLeaders({birders:[b],places:d.places,grand:d.grand})[0];
+          var visited=patchRowsFor(b,d).sort(function (a,z) {
+            return z.mine-a.mine || a.name.localeCompare(z.name) || a.locId.localeCompare(z.locId);
+          });
           return '<h3>'+esc(b.n)+'</h3>'+(selected
             ? '<p class="hint">Observed repeat use, not proven preference or complete personal history.</p><ul class="obs">'
               +HotspotCards.medium({num:1,name:stakeHotspotLink(selected.best.locId,selected.best.name),
-                distance:patchDistMi(selected.best),sub:selected.best.mine+' recorded checklists on '
-                  +selected.best.days+' dates; '+b.t+' acquired lists for this birder',
-                tag:'SELECTED REPEAT PATCH'})+'</ul>'
+                distance:patchDistMi(selected.best),sub:'<b>SELECTED REPEAT PATCH</b> · '
+                  +selected.best.mine+' recorded checklists on '
+                  +selected.best.days+' dates; '+b.t+' acquired lists for this birder'})+'</ul>'
             : '<p class="hint">'+b.t+' acquired public-hotspot checklist'+(b.t===1?'':'s')
-              +'; no repeat-qualified personal patch in this window. A single visit can still contribute to a shared destination.</p>');
+              +'; no repeat-qualified personal patch in this window. A single visit can still contribute to a shared destination.</p>')
+            +'<h4>All acquired public places</h4><p class="hint">A visited place need not be this birder\'s selected repeat patch. '
+            +'Missing dates and private places are not reconstructed.</p><ul class="obs">'
+            +visited.map(function (row,index) {
+              return HotspotCards.medium({num:index+1,name:stakeHotspotLink(row.locId,row.name),
+                distance:patchDistMi(row),sub:row.mine+' acquired public checklists'});
+            }).join('')+'</ul>';
         }
         var rows = patchRowsFor(b, d);
         var head = '<div class="patchhead">'
@@ -41451,8 +41576,9 @@
         var d = _renderedChoicePatchData || choicePatchData();
         if (!d) return false;
         var b = null;
-        for (var i = 0; i < d.birders.length; i++) {
-          if ((d.birders[i].id || d.birders[i].n) === name) { b = d.birders[i]; break; }
+        var candidates=d.birders.concat(d.ownerBirder ? [d.ownerBirder] : []);
+        for (var i = 0; i < candidates.length; i++) {
+          if ((candidates[i].id || candidates[i].n) === name) { b = candidates[i]; break; }
         }
         if (!b) return false;
         var detail = $('patchDetail'), body = $('patchDetailBody');
@@ -41494,6 +41620,7 @@
       var _proPatchGeneration=0;
       function loadChoicePatches() {
         var scope=activeScope(), generation=++_proPatchGeneration;
+        var context=proViewContext();
         var work=navWork('current-region Pro Patches'), navigation=work.navGeneration;
         var cancellation=work.cancelGeneration, savedBase=JSON.stringify(activeSavedBase());
         work.current=function () {
@@ -41501,10 +41628,16 @@
             && navigation===_navGeneration && cancellation===_workCancelGeneration
             && scopeCurrent(scope) && savedBase===JSON.stringify(activeSavedBase());
         };
-        patchCloseBirder();
-        _renderedChoicePatchData=null;
-        $('patchLead').innerHTML=''; $('patchResults').innerHTML='';
-        $('patchStatus').textContent='Loading curated region roster and cached historical evidence…';
+        var retained=_renderedChoicePatchData && _proRenderedContext===context;
+        if (!retained) {
+          patchCloseBirder();
+          _renderedChoicePatchData=null;
+          _proDestinationRows=10;_proPersonalRows=100;
+          $('patchLead').innerHTML=''; $('patchResults').innerHTML='';
+        }
+        $('patchStatus').textContent=retained
+          ? 'Refreshing; results retained from '+_renderedChoicePatchData.generated+'. Acquisition is incomplete.'
+          : 'Loading curated region roster and cached historical evidence…';
         return ensurePatchScope(scope).then(function () {
           if (!workCurrent(work)) return null;
           return liveChoicePatchData(scope,work);
@@ -41513,7 +41646,11 @@
           renderChoicePatchData(data);
           return data;
         }).catch(function (error) {
-          if (!workCurrent(work) || error && error.queueCancelled) return null;
+          if (generation!==_proPatchGeneration || context!==proViewContext()) return null;
+          if (!workCurrent(work) || error && error.queueCancelled) {
+            if (_renderedChoicePatchData) $('patchStatus').textContent+=' · acquisition paused/cancelled; retained results are incomplete.';
+            return null;
+          }
           dbg('warn','Pro Patches: '+((error && error.message) || error));
           if (_renderedChoicePatchData && _renderedChoicePatchData.region===scope.effectiveRegion) {
             $('patchStatus').textContent+=' · acquisition paused: '+netErr(error)+'. Reopen to resume retained dates.';
@@ -52287,6 +52424,7 @@
         if (/single.observation|one reported high count/i.test(evidenceText.textContent)) {
           warnings.push('Single report - flock may have moved');
         }
+        var favoriteContext = surgeFavoriteContext(a);
         return SpeciesCards.small({
           icon: icon,
           name: (a.kind === 'sensitive'
@@ -52305,7 +52443,9 @@
           sub: (a.kind === 'hotspot' || a.kind === 'patch' ? '<span class="surge-essential">'
               + esc(a.sub || '') + '</span>' : '')
             + (warnings.length ? '<span class="surge-essential">'
-              + esc(warnings.join(' · ')) + '</span>' : ''),
+              + esc(warnings.join(' · ')) + '</span>' : '')
+            + (favoriteContext ? '<span class="surge-essential surge-favorite-context">'
+              + favoriteContext + '</span>' : ''),
           right: surgeKindRight(a.kind, ageTime, ageLabel, cascadeAttrs, cascadeLabel),
           below: '<template data-surge-evidence>' + evidence + '</template>',
           data: data
@@ -52357,6 +52497,9 @@
             checklistId: row.checklistId, distance: row.distance,
             ageTime: row.ageTime, eventCount: row.eventCount,
             locationId: row.locationId,
+            locationPrivate: row.locationPrivate,
+            coordinatesWithheld: row.coordinatesWithheld,
+            patchLocationIds: row.patchLocationIds,
             locationScoped: row.locationScoped === true,
             locationLocal: row.locationLocal === true, placeConnector: row.placeConnector
           };
@@ -52873,14 +53016,17 @@
         }
         return locId ? stakeHotspotLink(locId, name, keyboard) : esc(name);
       }
+      function sourceCoordinatesWithheld(source) {
+        return !!(source.coordinatesWithheld || source.obsSensitive || source.sensitive);
+      }
       function megaHasCoordinates(m) {
-        return !m.coordinatesWithheld && [m.lat,m.lng].every(function(value) {
+        return !m.coordinatesMissing && !sourceCoordinatesWithheld(m) && [m.lat,m.lng].every(function(value) {
           return (typeof value === 'number' || typeof value === 'string')
             && String(value).trim() !== '' && Number.isFinite(Number(value));
         }) && Math.abs(Number(m.lat)) <= 90 && Math.abs(Number(m.lng)) <= 180;
       }
       function megaPublicHotspotId(m) {
-        if (m.locationPrivate === true) return '';
+        if (megaLocationPrivate(m) === true || sourceCoordinatesWithheld(m)) return '';
         if (m.locationPrivate === false) return m.locId || '';
         if (!megaHasCoordinates(m)) return '';
         function placeName(value) {
@@ -52897,13 +53043,50 @@
           ? matches[0].locId : '';
       }
       function surgeMegaPlace(m, publicLocId) {
-        if (!m.locName) return '';
-        if (m.locationPrivate !== true) return surgePlaceLink(m.locName, publicLocId, true);
-        var query = megaHasCoordinates(m) ? m.lat + ',' + m.lng : '';
-        return '<em class="surge-private-place">' + esc(m.locName) + '</em>'
+        var name=m.locName || m.loc || '';
+        var privatePlace=megaLocationPrivate(m)===true;
+        if (!name && !privatePlace) return '';
+        if (!privatePlace && publicLocId) return surgePlaceLink(name, publicLocId, true);
+        var point=Object.assign({},m,{lng:m.lng == null ? m.lon : m.lng});
+        var query = privatePlace && megaHasCoordinates(point) ? point.lat + ',' + point.lng : '';
+        return '<em class="'+(privatePlace ? 'surge-private-place' : 'surge-unlinked-place')+'">'
+          + esc(name || (privatePlace ? 'Private location' : 'Location unavailable')) + '</em>'
           + (query ? ' <a class="maplink stakeoutSourceMap stakeoutSourceAction" role="link" tabindex="0"'
             + ' href="' + esc(mapPointUrl(query)) + '" data-q="' + esc(query)
-            + '" aria-label="Open Maps for this private location">Open Maps</a>' : '');
+            + '" aria-label="Open Maps for this private location" title="Open Maps for this private location">'
+            + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+            + ' stroke-width="2" aria-hidden="true" focusable="false">'
+            + '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Z M9 3v15 M15 6v15"/></svg></a>' : '');
+      }
+      function surgeSourcePlace(source, name, locId) {
+        var place=Object.assign({},source,{locName:name || source.locName || source.loc || '',
+          locId:locId || source.locId || '',locationPrivate:megaLocationPrivate(source)});
+        var publicId=megaPublicHotspotId(place);
+        if (!publicId && place.locationPrivate!==true && !sourceCoordinatesWithheld(place) && place.locId
+            && cachedHotspots(chaseProfile()).some(function (entry) {
+              return entry.locId===place.locId && megaLocationPrivate(entry)!==true
+                && !sourceCoordinatesWithheld(entry) && (!megaHasCoordinates(place)
+                  || Number(entry.lat)===Number(place.lat) && Number(entry.lng)===Number(place.lng));
+            })) publicId=place.locId;
+        return surgeMegaPlace(place,publicId);
+      }
+      function surgeFavoriteContext(alert) {
+        if (alert.kind==='sensitive' || sourceCoordinatesWithheld(alert)
+            || megaLocationPrivate(alert)===true) return '';
+        var ids=alert.patchLocationIds || [alert.locationId || alert.data && alert.data.hsloc].filter(Boolean);
+        if (!ids.length) return '';
+        var directory=cachedHotspots(chaseProfile()), matched=[];
+        favoriteEntriesForRegion(activeScope().effectiveRegion).forEach(function (entry) {
+          var favorite=entry.favorite, id=favorite.locId;
+          if (!id || ids.indexOf(id)<0 || matched.some(function (place) {return place.locId===id;})) return;
+          var verified=directory.filter(function (place) {
+            return place.locId===id && megaLocationPrivate(place)!==true && !sourceCoordinatesWithheld(place);
+          });
+          if (verified.length===1) matched.push(verified[0]);
+        });
+        return matched.length ? 'At your favorite patch: '+matched.map(function (place) {
+          return stakeHotspotLink(place.locId,place.locName || place.name,true);
+        }).join(' · ') : '';
       }
 
       function surgeMegaNewsLabel(tag, m) {
@@ -55104,7 +55287,7 @@
         function publishSourceInventory(rows) {
           var inputs = { mega:megaRows.length, twitch:twitchRows.length, need:needs.length,
             crowd:events.length, cascade:cascadePairs.length,
-            hotspot:convergence.length, patch:topPatches.length, favorite:favoriteRows.length,
+            hotspot:convergence.length, patch:topPatches.length, favorite:0,
             mass:massRows.length, ppte:ppteRows.length, foy:annualFirsts.length };
           migrationRows.forEach(function (row) { inputs[row.kind] = (inputs[row.kind] || 0) + 1; });
           _surgeSourcePresentation = surgeSourceProgress(sourceStates, sourceState && sourceState.pendingSources,
@@ -55126,7 +55309,6 @@
         var annualFirsts = sourceState && sourceState.foyRows || foySnapshotRows(foyHistoryRead());
         if (!megaRows.length && !needs.length && !events.length
             && !cascadePairs.length && !convergence.length && !topPatches.length
-            && !favoriteRows.length
             && !massRows.length
             && !ppteRows.length
             && !twitchRows.length
@@ -55185,7 +55367,8 @@
             namePrefix: event.recovered ? 'Unseen rarity ' : 'New unseen rarity ',
             rare: true, when: latest.dateStr, time: surgeTimeValue(latest.dateStr),
             ageTime: surgePreciseTimeValue(latest.dateStr), checklistId: latest.subId || '',
-            where: latest.loc ? surgePlaceLink(latest.loc, latest.locId) : '',
+            locationPrivate:megaLocationPrivate(latest),coordinatesWithheld:sourceCoordinatesWithheld(latest),
+            where: surgeSourcePlace(latest,latest.loc,latest.locId),
             count: latest.count, eventCount: latest.count,
             why: event.recovered
               ? 'Qualifying unseen opportunity recovered on explicit Refresh; not on WATCH. Previously encountered evidence is not a previous alert or proof of a new arrival.'
@@ -55215,6 +55398,7 @@
               + esc(event.id) + '">View in Twitches</a>';
           rows.push({
             kind: 'ppte', name: birds + '<span class="ppte-connector"> at </span>' + site,
+            locationId:publicSite && publicSite.locId || '',
             icon: ppteBirdComposite(event),
             when: event.latest, time: surgeTimeValue(event.latest),
             ageTime: surgePreciseTimeValue(event.latest), ageLabel: surgePreciseTimeValue(event.latest) ? '' : 'Date only',
@@ -55251,6 +55435,7 @@
           rows.push({
             kind: 'mega',
             locationId: publicLocId,
+            locationPrivate:megaLocationPrivate(m),coordinatesWithheld:sourceCoordinatesWithheld(m),
             locationScoped: true,
             locationLocal: local,
             speciesKey: m.code,
@@ -55282,11 +55467,16 @@
           var latestName = e.latestLocName || e.locName || '';
           var latestLocId = e.latestLocId || e.locId || '';
           var latestLat = e.latestLat == null ? e.lat : e.latestLat;
-          var latestLon = e.latestLon == null ? e.lon : e.latestLon;
+          var latestLon = e.latestLon == null ? (e.lon == null ? e.lng : e.lon) : e.latestLon;
           var latestMi = e.latestDistMi == null ? e.distMi : e.latestDistMi;
+          var locationSource=merged.find(function (record) {
+            return !!e.latestSubId && record.subId===e.latestSubId && record.locId===latestLocId
+              && record.dateStr===e.latestStr && record.code===e.code;
+          }) || e;
           rows.push({
             kind: 'need',
             locationId: latestLocId,
+            locationPrivate:megaLocationPrivate(locationSource),coordinatesWithheld:sourceCoordinatesWithheld(locationSource),
             celebrityLocIds: e.siteLocIds || (latestLocId ? [latestLocId] : []),
             locationScoped: true, locationLocal: latestMi != null && isFinite(latestMi) && latestMi <= chaseMaxMi(),
             speciesKey: e.code,
@@ -55308,8 +55498,7 @@
             eventCount: hasLatestTuple ? e.latestCount : e.count,
             distance: surgeDistanceText(latestMi),
             why: 'eBird marked it notable inside your chase radius',
-            where: latestName
-              ? surgePlaceLink(latestName, latestLocId) : '',
+            where: surgeSourcePlace(Object.assign({},locationSource,{lat:latestLat,lng:latestLon}),latestName,latestLocId),
             when: e.latestStr || e.whenStr,
             time: e.latest || surgeTimeValue(e.latestStr || e.whenStr),
             checklistId: e.latestSubId || e.subId || ''
@@ -55321,6 +55510,7 @@
           rows.push({
             kind: 'crowd',
             locationId: e.locId || '',
+            locationPrivate:megaLocationPrivate(e),coordinatesWithheld:sourceCoordinatesWithheld(e),
             locationScoped: true, locationLocal: e.distMi != null && isFinite(e.distMi) && e.distMi <= chaseMaxMi(),
             placeConnector: ' · most recent at ',
             speciesKey: e.code,
@@ -55339,7 +55529,7 @@
               + (e.checklists > e.observers ? ' · ' + e.checklists + ' lists' : ''),
             distance: surgeDistanceText(e.distMi),
             why: e.observers + ' birders · <b>' + esc(vs) + '</b>',
-            where: surgePlaceLink(e.loc || e.locId, e.locId),
+            where: surgeSourcePlace(e,e.loc || e.locId,e.locId),
             when: e.latest,
             time: surgeTimeValue(e.latest),
             checklistId: e.subId || ''
@@ -55364,6 +55554,7 @@
           rows.push({
             kind: 'cascade',
             locationId: newest && newest.locId || '',
+            locationPrivate:newest && megaLocationPrivate(newest),coordinatesWithheld:newest && sourceCoordinatesWithheld(newest),
             locationScoped: true, locationLocal: pair.localRecent,
             placeConnector: pair.localRecent ? ' recently seen at ' : ' most recently seen at ',
             speciesKey: c.code,
@@ -55387,7 +55578,7 @@
               + BL.CASCADE.WINDOW_DAYS + ' days</b> · ' + whoTxt
               + (outside ? '' : ' · <b>Inside your chase area</b>'),
             where: newest && newest.locName
-              ? surgePlaceLink(newest.locName, newest.locId || '')
+              ? surgeSourcePlace(newest,newest.locName,newest.locId)
               : '<span class="dim">No public in-range report yet</span>',
             when: newestWhen,
             time: surgeTimeValue(newestWhen),
@@ -55440,6 +55631,7 @@
           });
           rows.push({
             kind: 'mass',
+            patchLocationIds:Object.keys(places),
             speciesKey: flock.code,
             speciesNameKey: flock.name,
             icon: photoSlot(flock.name, flock.code),
@@ -55475,36 +55667,6 @@
           });
         });
 
-        favoriteRows.forEach(function (favorite) {
-          if (isSpeciesSeen(favorite.code, favorite.name) !== false) return;
-          var home = activeSavedBase();
-          var mi = home && isFinite(+favorite.lat) && isFinite(+favorite.lng)
-            ? haversineMi(home.lat, home.lng, +favorite.lat, +favorite.lng) : null;
-          rows.push({
-            kind: 'favorite',
-            speciesKey: favorite.code,
-            speciesNameKey: favorite.name,
-            icon: photoSlot(favorite.name, favorite.code),
-            name: esc(favorite.name),
-            placeConnector: ' at favorite patch ',
-            code: favorite.code,
-            alpha: favorite.alpha || alphaFor(favorite.code),
-            noteHeader: 'FAVORITE PATCH: An unseen bird is at a saved patch',
-            count: favorite.count,
-            unreviewed: favorite.reviewState === 'pending',
-            distance: surgeDistanceText(mi),
-            why: '<b>You still need it</b> · reported at one of your saved patches',
-            where: stakeHotspotLink(favorite.locId, favorite.locName),
-            when: favorite.when,
-            time: favorite.time || surgeTimeValue(favorite.when),
-            checklistId: favorite.checklistId || '',
-            data: {
-              hsloc: favorite.locId,
-              hslocname: favorite.locName
-            }
-          });
-        });
-
         var coords = hotspotCoordSet(getObsRegion());
         var home = activeSavedBase();
         convergence.filter(function (c) {
@@ -55516,8 +55678,10 @@
           var when = c.latest || '';
           rows.push({
             kind: 'hotspot',
+            locationId:megaLocationPrivate(c)===true || c.coordinatesWithheld ? '' : c.locId,
+            locationPrivate:megaLocationPrivate(c),coordinatesWithheld:sourceCoordinatesWithheld(c),
             icon: surgeHotspotTile(c),
-            name: c.locId ? stakeHotspotLink(c.locId, c.loc) : esc(c.loc || 'Unnamed spot'),
+            name: surgeSourcePlace(c,c.loc || 'Unnamed spot',c.locId),
             namePrefix: 'High traffic at ',
             sub: c.observers + ' estimated parties · +'
               + (c.observers - c.baseline) + ' above usual ' + c.baseline,
@@ -55530,12 +55694,12 @@
               + '</b> · ' + surgeHotspotMultiplier(c) + ' usual (matched 36h)',
             extra: surgeHotspotMultiplier(c)
               + ' usual (matched 36h). Party estimates use available shared-checklist evidence.',
-            where: c.locId ? stakeHotspotLink(c.locId, c.loc) : esc(c.loc || ''),
+            where: surgeSourcePlace(c,c.loc,c.locId),
             when: when,
             time: c.eventAt || surgeTimeValue(when),
             checklistId: c.subId || '',
             data: {
-              hsloc: c.locId,
+              hsloc: megaPublicHotspotId(c),
               hslocname: c.loc || '',
               busysnapshot: c.at || '',
               hslatest: when
@@ -55552,8 +55716,10 @@
           var targets = surgePatchTargetNames(d).join(', ');
           rows.push({
             kind: 'patch',
+            locationId:megaLocationPrivate(d)===true || d.coordinatesWithheld ? '' : d.locId,
+            locationPrivate:megaLocationPrivate(d),coordinatesWithheld:sourceCoordinatesWithheld(d),
             icon: surgePatchTile(species, name),
-            name: surgePlaceLink(name, d.locId),
+            name: surgeSourcePlace(d,name,d.locId),
             namePrefix: 'High-yield patch at ',
             sub: (d.band || 'high yield') + ' · ' + species.length + ' target'
               + (species.length === 1 ? '' : 's')
@@ -55564,13 +55730,13 @@
             count: species.length,
             why: '<b>High yield</b> · scored in the top category among today’s patches'
               + (targets ? ' · Target birds: ' + esc(targets) : ''),
-            where: d.locId ? stakeHotspotLink(d.locId, name) : esc(name),
+            where: surgeSourcePlace(d,name,d.locId),
             when: newest.dateStr || '',
             time: surgeTimeValue(newest.dateStr || ''),
             checklistId: newest.subId || '',
             eventCount: newest.count,
             data: {
-              hsloc: d.locId || '',
+              hsloc: megaPublicHotspotId(d),
               hslocname: name
             }
           });
@@ -57877,10 +58043,48 @@
           return false;
         });
       }
+      var _myYearView={context:'',sort:'date',query:''};
+      function myYearViewControls(scope) {
+        if (_myYearView.context!==scope.cacheIdentity) {
+          _myYearView.context=scope.cacheIdentity;_myYearView.query='';
+        }
+        var host=$('myYearControls');
+        if (!host) {
+          host=document.createElement('div');host.id='myYearControls';
+          host.innerHTML='<div class="raritycontrols">'+ToggleControls.group({
+            cls:'sortpick',label:'Sort personal bird list',options:[
+              {label:'Date',cls:'sortbtn',data:{'year-sort':'date'},pressed:_myYearView.sort==='date'},
+              {label:'Name',cls:'sortbtn',data:{'year-sort':'name'},pressed:_myYearView.sort==='name'}
+            ]})+'</div><div class="row"><label for="myYearFilter">Filter birds</label>'
+            +'<input id="myYearFilter" type="search" autocomplete="off" placeholder="Name or bird code"></div>'
+            +'<p id="myYearFilterStatus" class="hint" role="status" aria-live="polite"></p>';
+          $('myYearList').before(host);
+          $('myYearFilter').oninput=function () {_myYearView.query=this.value;updateMyYear();};
+          host.onclick=function (event) {
+            var button=event.target.closest('[data-year-sort]');
+            if (!button) return;
+            _myYearView.sort=button.dataset.yearSort;updateMyYear();
+          };
+        }
+        if ($('myYearFilter').value!==_myYearView.query) $('myYearFilter').value=_myYearView.query;
+        host.querySelectorAll('[data-year-sort]').forEach(function (button) {
+          button.setAttribute('aria-pressed',String(button.dataset.yearSort===_myYearView.sort));
+        });
+      }
+      function myYearMatches(entry) {
+        var query=_myYearView.query.trim().toLocaleLowerCase();
+        return !query || [entry.name,sciFor(entry.code),entry.code,alphaFor(entry.code)]
+          .join(' ').toLocaleLowerCase().indexOf(query)>=0;
+      }
+      function myYearViewOrder(a,b) {
+        return (_myYearView.sort==='date' ? String(b.date || '').localeCompare(String(a.date || '')) : 0)
+          || a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
+      }
       function updateMyYear() {
         var el = $('myYearBody'), list = $('myYearList');
         if (!el || !list) return;
         var scope = activeScope();
+        myYearViewControls(scope);
         list.setAttribute('data-my-year-report', scope.cacheIdentity);
         Array.from(list.parentNode.querySelectorAll('.myYearExtras')).forEach(function (node) { node.remove(); });
         var section = el.closest('section'), title = personalPeriod() === 'all' ? 'Life List' : 'Year List';
@@ -57902,6 +58106,10 @@
         var entries = Object.keys(byRoot).map(function (code) { return byRoot[code]; }).sort(function (a, b) {
           return String(b.date).localeCompare(String(a.date)) || a.name.localeCompare(b.name);
         });
+        entries.forEach(function (entry,index) {entry.ordinal=entries.length-index;});
+        entries=entries.filter(myYearMatches).sort(myYearViewOrder);
+        $('myYearFilterStatus').textContent=_myYearView.query.trim()
+          ? entries.length+' matching recorded species. Membership totals are unchanged.' : '';
         el.innerHTML = '<div class="bignum">'
           + (evidence.complete ? esc(evidence.count) + ' <small>recorded species</small>'
             + (evidence.seenCount > evidence.count ? ' <small>+ ' + esc(evidence.seenCount - evidence.count) + ' Escapees</small>' : '')
@@ -57911,7 +58119,6 @@
             ? '<p data-personal-progress role="status">Reading the exact personal list; saved rows remain available.</p>'
               + '<progress aria-label="' + esc('Loading exact personal list for ' + scope.label) + '"></progress>' : '');
         paintPersonalCoverage(section);
-        var total = entries.length;
         // Through the SHARED medium card, not a hand-rolled lookalike. This used
         // to build its own <li> with a photo, a number, a name and a .meta line —
         // the same drift Easy misses had before it was unified, where two copies
@@ -57926,7 +58133,7 @@
             sci: sciFor(e && e.code),
             icon: photoSlot(e.name, e.code),
             // The ordinal is title content, so it stays beside the bird name.
-            name: '<span class="yrnum">' + (total - i) + '.</span>'
+            name: '<span class="yrnum">' + e.ordinal + '.</span>'
               + speciesLink(e.name, e.code),
             below: '<div class="myYearWatchRow">'
               + watchlistActionHtml(e.code, e.name, 'myYearWatchlist') + '</div>',
@@ -57979,9 +58186,7 @@
         ];
         var extraHtml = '';
         groups.forEach(function (g) {
-          var rows = (ex[g[0]] || []).sort(function (a, b) {
-            return String(b.date || '').localeCompare(String(a.date || '')) || a.name.localeCompare(b.name);
-          });
+          var rows = (ex[g[0]] || []).filter(myYearMatches).sort(myYearViewOrder);
           if (!rows.length) return;
           extraHtml += '<div class="rankhead"><b>' + esc(g[1]) + ' (' + rows.length + ')</b></div>'
             + '<p class="hint">' + esc(g[2]) + '</p>'
@@ -61038,6 +61243,11 @@
           && Object.prototype.hasOwnProperty.call(RECENT_BIRD_GEN_VIEWS, kind)
           && RECENT_BIRD_GEN_VIEWS[kind];
         var row = source.cloneNode(true);
+        if (view === 'recent') row.querySelectorAll('.surge-favorite-context').forEach(function (node) {
+          var parent=node.parentElement;
+          node.remove();
+          if (parent.classList.contains('sub') && !parent.textContent.trim() && !parent.children.length) parent.remove();
+        });
         row.hidden = false;
         row.removeAttribute('id');
         [].forEach.call(row.querySelectorAll('[id]'), function (node) { node.removeAttribute('id'); });

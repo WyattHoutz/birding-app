@@ -29374,7 +29374,7 @@ test('F841 textual dates are row-scoped, calendar-valid and retained by the seri
   native.window.close(); app.window.close();
 });
 
-test('F841 saved personal dates sort newest-first with undated tails and separate Escapees', async () => {
+test('F1665 F841 personal Date/Name and text controls preserve dates, ordinals, membership and Escapees', async () => {
   const app = await boot(), A = app.window.__app;
   const proof = {status:'ok',profileId:'fixtureA',evidence:'same-session-profile-id'};
   const page = A.parsePersonalListPage(FIX('personal-list-text-dates.html'),proof);
@@ -29404,7 +29404,79 @@ test('F841 saved personal dates sort newest-first with undated tails and separat
   assert.match(app.$('myYearExtras').textContent,/Escapee bird/);
   assert.equal(A.personalListEvidence().species.escapee,1,'presentation does not erase targeting membership');
   assert.equal(app.window.localStorage.getItem(key),raw,'repaint does not rewrite source history');
+  const controls = app.$('myYearControls'), filter = app.$('myYearFilter');
+  const visible = () => Array.from(app.$('myYearList').children, row => row.textContent);
+  const input = value => {
+    filter.value = value;
+    filter.dispatchEvent(new app.window.Event('input', {bubbles:true}));
+  };
+  assert.equal(controls.querySelector('[data-year-sort="date"]').getAttribute('aria-pressed'),'true');
+  assert.equal(app.document.querySelector('label[for="myYearFilter"]').textContent,'Filter birds');
+  controls.querySelector('[data-year-sort="name"]').click();
+  assert.match(visible()[0],/2\.\s*Alpha older bird/,'Name sorts without renumbering history');
+  assert.match(visible()[1],/1\.\s*Beta undated bird/);
+  assert.match(visible()[2],/3\.\s*Zulu recent bird/);
+  assert.equal(controls.querySelector('[data-year-sort="name"]').getAttribute('aria-pressed'),'true');
+  filter.focus();
+  input('  zUlU  ');
+  assert.equal(visible().length,1);
+  assert.match(visible()[0],/3\.\s*Zulu recent bird/);
+  assert.equal(app.document.activeElement,filter,'typing retains the input node and focus');
+  A.updateMyYear();
+  assert.equal(filter.value,'  zUlU  ','ordinary refresh retains the query');
+  input('recent');
+  assert.equal(visible().length,1,'provider species code is searchable');
+  input('escapee');
+  assert.equal(visible().length,0);
+  assert.match(app.$('myYearExtras').textContent,/Escapee bird/,'filter also applies to additional groups');
+  input('no-such-bird');
+  assert.equal(visible().length,0);
+  assert.equal(app.$('myYearExtras'),null);
+  assert.match(app.$('myYearFilterStatus').textContent,/0 matching recorded species/);
+  assert.match(app.$('myYearBody').textContent,/3 recorded species\s*\+ 1 Escapees/);
+  input('');
+  controls.querySelector('[data-year-sort="date"]').click();
+  assert.match(visible()[0],/3\.\s*Zulu recent bird/);
+  assert.match(visible()[2],/1\.\s*Beta undated bird/);
+  assert.equal(app.window.localStorage.getItem(key),raw,'controls never rewrite exact personal evidence');
+  input('zulu');
+  A.setPersonalPeriod('all');
+  A.updateMyYear();
+  assert.equal(filter.value,'','changed period invalidates the old query');
   app.window.close();
+});
+
+test('F1665 scientific and banding-code filters retain the real Watch action and exact membership',async()=>{
+  const app=await boot({indexedDB:new IDBFactory(),storage:{ebird_watchlist_v1:'[]'}});
+  try {
+    const A=app.window.__app;
+    await seedSeen(app,[],null,[{code:'querybird',name:'Query bird',sci:'Scientificus specificus'}]);
+    const owner=A.personalListOwner();
+    const snapshot={owner,coverage:'complete',codes:['querybird'],declaredCount:1,unresolved:0,
+      rows:[{code:'querybird',name:'Query bird',observedAt:'2026-10-08',subId:'S166500001'}],
+      readAt:new Date().toISOString(),readDate:A.todayStr()};
+    const key=A.bcReal(A.personalListKey(owner)),raw=JSON.stringify(snapshot);
+    app.window.localStorage.setItem(key,raw);
+    app.window.localStorage.setItem(A.speciesCacheKey(owner.region),JSON.stringify({
+      t:Date.now(),rows:[{code:'querybird',name:'Query bird',sci:'Scientificus specificus',alpha:'QRYB'}]
+    }));
+    A.showSection(app.$('myYearBody').closest('section').id,{load:false});
+    A.updateMyYear();
+    const filter=app.$('myYearFilter');
+    for (const query of ['SPECIFICUS','qRyB']) {
+      filter.value=query;filter.dispatchEvent(new app.window.Event('input',{bubbles:true}));
+      assert.equal(app.$('myYearList').children.length,1,query);
+      assert.match(app.$('myYearList').textContent,/Query bird/);
+    }
+    app.click(app.$('myYearList').querySelector('.myYearWatchlist'));
+    await A.drainPersonalChoiceWrites();
+    assert.equal(A.getWatchlist().some(row=>row.code==='querybird'),true,JSON.stringify({
+      watch:A.getWatchlist(),errors:app.state.errors,status:app.$('nvStatus').textContent
+    }));
+    assert.equal(filter.value,'qRyB');
+    assert.equal(A.personalListEvidence().count,1);
+    assert.equal(app.window.localStorage.getItem(key),raw);
+  } finally {app.window.close();}
 });
 
 test('F838 category membership includes Escapees without promoting hybrids or standing totals', async () => {
@@ -31685,11 +31757,13 @@ for (const location of [
       const full=app.$('surgeFeed').querySelector('[data-alert-kind="mega"]');
       assert.ok(full,'qualified Mega must remain in the feed');
       const expected='Mega rarity Whooper Swan'
-        +(location.locName?' recently seen at '+location.locName:'')
-        +(location.locationPrivate ? ' Open Maps':'');
+        +(location.locName?' recently seen at '+location.locName:'');
       function verify(row) {
         const title=row.querySelector('.surgealerttitle'), bird=title.querySelector('.splink');
-        assert.equal(title.textContent,expected);
+        assert.equal(title.textContent.trim(),expected);
+        const maps=title.querySelector('.maplink');
+        assert.equal(!!maps,location.locationPrivate===true);
+        if (maps) assert.match(maps.getAttribute('aria-label'),/Open Maps/);
         assert.doesNotMatch(title.textContent,/[·•]|most recent/);
         assert.equal(bird.dataset.sp,'whoswa');
         assert.equal(bird.tabIndex,0,'bird must be independently keyboard reachable');
@@ -31776,7 +31850,7 @@ test('F1628 F1636 Mega uses the common alert hotspot name and Stakeout action in
         const title=row.querySelector('.surgealerttitle');
         const displayedName=variant.linked ? variant.hotspots[0].locName : source.locName;
         assert.equal(title.textContent,'Mega rarity Whooper Swan recently seen at '+displayedName
-          +(variant.private?' Open Maps':''));
+          +(variant.private?' ':''),variant.label);
         const place=title.querySelector('.hslink');
         assert.equal(!!place,!!variant.linked,variant.label);
         assert.equal(!!title.querySelector('em.surge-private-place'),!!variant.private,
@@ -43413,16 +43487,8 @@ test('F729 Favorite Patch alerts keep only fresh unseen evidence in the active c
     mega: 'notApplicable', observations: 'ok', leaderboard: 'notApplicable',
     hotspots: 'notApplicable', favorites: result.state,
   }, [], result.rows);
-  const row = app.$('surgeFeed').querySelector('[data-alert-kind="favorite"]');
-  assert.ok(row, 'the Favorite Patch alert did not render');
-  assert.match(row.textContent, /FAVORITE PATCH/);
-  assert.match(row.textContent, /Sharp-tailed Sandpiper.*Marymoor Park/s);
-  assert.ok(row.querySelector(':scope > .name > .thumb'),
-    'the alert uses a generic place tile instead of the bird photo');
-  assert.equal(row.dataset.hsloc, 'LKING');
-  app.click(row.querySelector(':scope > .name'));
-  assert.equal(app.$('sec-stakeHsBtn').hidden, false,
-    'the Favorite Patch headline did not open the saved patch');
+  assert.equal(app.$('surgeFeed')?.querySelector('[data-alert-kind="favorite"]') || null,null,
+    'F1642 keeps Favorite Patches opportunities without generating standalone alerts');
   assertSurgeDiagnostic(app, /Favorite patch feeds failed/i);
   assert.equal(app.$('surgeResults').dataset.sourceFavorites, 'partial',
     'successful rows must not hide the partial-source state');
@@ -43432,7 +43498,7 @@ test('F729 Favorite Patch alerts keep only fresh unseen evidence in the active c
     mega: 'notApplicable', observations: 'ok', leaderboard: 'notApplicable',
     hotspots: 'notApplicable', favorites: result.state,
   }, [], result.rows);
-  assert.equal(app.$('surgeFeed')?.querySelector('[data-alert-kind="favorite"]'), null,
+  assert.equal(app.$('surgeFeed')?.querySelector('[data-alert-kind="favorite"]') || null, null,
     'a newly seen bird remained in Favorite Patch alerts after repaint');
   app.window.close();
 });
@@ -44608,7 +44674,7 @@ test('F1117 actual hotspot acquisition paints warm and late rarity without visit
   }
 });
 
-test('F1006 F1641 Recent keeps the newest Favorite Patch name age and navigation while Full keeps both sites', async () => {
+test('F1642 F1641 Full enriches only an exact located favorite while Recent keeps independent Celebrity highlights', async () => {
   const app = await boot();
   try {
     const A = app.window.__app;
@@ -44623,32 +44689,62 @@ test('F1006 F1641 Recent keeps the newest Favorite Patch name age and navigation
       when: formatObsStamp(new Date(now - (10 + i) * 60000)), time: now - (10 + i) * 60000,
       count: 1, checklistId: 'S100600' + i, distanceMi: 5,
     }));
-    A.renderSurge([], [], [], [], [], {
+    const hotspots=rows.map(row=>({locId:row.locId,locName:row.locName,lat:47.76,lng:-122.16}));
+    app.window.localStorage.setItem(A.bcReal('ebird_hotspots_v2:US-WA'),JSON.stringify({at:now,rows:hotspots}));
+    await A.setFavs([{id:rows[1].locId,locId:rows[1].locId,region:'US-WA'}]);
+    const needs=rows.map(row=>({...row,latestLocId:row.locId,latestLocName:row.locName,
+      latestStr:row.when,latest:row.time,latestSubId:row.checklistId,reports:3,distMi:5}));
+    A.renderSurge([], [], [], needs, [], {
       observations: 'ok', favorites: 'partial', suppressNotifications: true,
     }, [], rows);
-    const previews = [...app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="favorite"]')];
+    const previews = [...app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="need"]')];
     assert.equal(previews.length, 1,'Recent selects one newest species/type highlight');
-    assert.equal(app.$('surgeFeed').querySelectorAll('[data-alert-kind="favorite"]').length,2,
-      'Full retains distinct Favorite sites');
-    const matched = [];
+    assert.equal(app.$('surgeFeed').querySelectorAll('[data-alert-kind="need"]').length,2);
+    const contexts=[...app.$('surgeFeed').querySelectorAll('.surge-favorite-context')];
+    assert.equal(contexts.length,1);
+    assert.equal(contexts[0].querySelector('.hslink').dataset.loc,rows[1].locId,
+      'favorite context stays with its own independently qualifying site, not the newest highlight');
+    assert.equal(app.$('recentBirdGenRows').querySelector('.surge-favorite-context'),null);
+    assert.equal(app.$('surgeFeed').querySelector('[data-alert-kind="favorite"]'),null);
     previews.forEach((row) => {
-      assert.match(row.textContent, /FAVORITE PATCH/);
+      assert.match(row.textContent, /CELEBRITY/);
       const title = row.querySelector('.surgealerttitle');
-      const place = title.querySelector('.hslink');
-      assert.ok(place, 'the matched Favorite place was removed from the preview');
-      const source = rows.find((r) => r.locId === place.dataset.loc);
-      assert.ok(source, 'preview substituted a different patch');
-      assert.equal(place.textContent, source.locName);
-      matched.push(place.textContent);
-      assert.match(title.textContent, /Sharp-tailed Sandpiper at /);
+      assert.equal(title.querySelector('.hslink'),null,'existing Celebrity compact presentation remains unchanged');
+      assert.match(title.textContent, /Sharp-tailed Sandpiper/);
       assert.ok(row.querySelector('.recent-birdgen-time').textContent.trim());
       assert.equal(row.querySelector(':scope > .name').getAttribute('role'), 'link');
     });
-    assert.deepEqual(matched,[names[0]],'newest Favorite site owns the highlight');
     assertSurgeDiagnostic(app, /Favorite patch feeds failed/i);
     assert.equal(app.$('surgeResults').dataset.sourceFavorites, 'partial');
-    app.click(previews[0].querySelector(':scope > .name'));
-    assert.equal(app.$('sec-stakeHsBtn').hidden, false);
+    const definition=A.recentBirdGenViews.need;
+    delete A.recentBirdGenViews.need;
+    try {
+      A.renderSurge([],[],[],[needs[1]],[],{observations:'ok',suppressNotifications:true},[],rows);
+      assert.equal(app.$('surgeFeed').querySelectorAll('.surge-favorite-context').length,1);
+      assert.equal(app.$('recentBirdGenRows').querySelector('.surge-favorite-context'),null,
+        'Full-only favorite context cannot leak through the Recent full-view fallback');
+    } finally {A.recentBirdGenViews.need=definition;}
+    A.renderSurge([],[],[],[],[],{observations:'ok',suppressNotifications:true},[],rows);
+    assert.equal(app.$('surgeResults').querySelector('[data-alert-kind]'),null,
+      'favorite evidence without an independent qualification cannot create an alert');
+    for (const flags of [{locationPrivate:true},{coordinatesWithheld:true},{obsSensitive:true},{sensitive:true},
+      {latestLocId:'',locId:'',latestLocName:names[1]}]) {
+      A.renderSurge([],[],[],[{...needs[1],...flags}],[],{observations:'ok',suppressNotifications:true},[],rows);
+      assert.equal(app.$('surgeFeed').querySelector('.surge-favorite-context'),null,
+        'private, withheld and name-only evidence cannot identify a saved public patch');
+      assert.ok(app.$('surgeFeed').querySelector('[data-alert-kind="need"]'),
+        'annotation eligibility does not change independent qualification');
+    }
+    await A.setFavs([{id:rows[1].locId,locId:rows[1].locId,region:'US-OR'}]);
+    A.renderSurge([],[],[],needs,[],{observations:'ok',suppressNotifications:true},[],rows);
+    assert.equal(app.$('surgeFeed').querySelector('.surge-favorite-context'),null,'favorites are scope-bound');
+    await A.setFavs([{id:'DIFFERENT',locId:'DIFFERENT',locName:names[0],region:'US-WA'}]);
+    A.renderSurge([],[],[],needs,[],{observations:'ok',suppressNotifications:true},[],rows);
+    assert.equal(app.$('surgeFeed').querySelector('.surge-favorite-context'),null,'names never establish identity');
+    await A.setFavs([]);
+    A.renderSurge([],[],[],needs,[],{observations:'ok',suppressNotifications:true});
+    assert.equal(app.$('surgeFeed').querySelectorAll('[data-alert-kind="need"]').length,2,
+      'favorite removal never removes an independently qualified alert');
     assert.deepEqual(app.state.errors, []);
   } finally { app.window.close(); }
 });
@@ -87741,8 +87837,219 @@ function proFixtureBoot(options={}) {
     }});
 }
 
-test('F1645 F1646 F1652 F1653 actual history loader separates repeat patches and blended destinations with disclosure', async()=>{
-  const now=new Date(),date=recentObsStamp(1).slice(0,10),older=recentObsStamp(2).slice(0,10);
+test('F1656 actual summary acquisition preserves permitted unlinked place text without fabricating privacy or navigation',async()=>{
+  const source={speciesCode:'whoswa',comName:'Whooper Swan',subId:'S165600001',
+    obsDt:recentObsStamp(0),lat:47.76,lng:-122.16,locName:'Fictional creek, Fictional city',howMany:1};
+  const app=await boot({sample:false,fetch:url=>/alert\/summary/.test(url)?megaAlertHtml([source]):[]});
+  try {
+    const A=app.window.__app;
+    await seedSeen(app,[],null,[source]);
+    await A.loadAbaAlert();
+    const saved=readPersistedFixture(app.window,A.MEGA_SNAP_KEY).rows[0];
+    assert.equal(saved.locationPrivate,null,'missing source classification remains unknown');
+    assert.equal(saved.locName,source.locName+', Washington, United States');
+    A.renderSurge([],[],[],[],[],{observations:'ok',suppressNotifications:true});
+    const row=app.$('surgeFeed').querySelector('[data-alert-kind="mega"]');
+    assert.ok(row);
+    const place=row.querySelector('em.surge-unlinked-place');
+    assert.ok(place);
+    assert.equal(place.textContent,saved.locName);
+    assert.equal(row.querySelector('.surge-private-place'),null);
+    assert.equal(row.querySelector('.hslink, .maplink'),null);
+    assert.equal(app.$('recentBirdGenRows').querySelector('.surge-unlinked-place'),null,
+      'the existing bird-only Recent presentation is preserved');
+  } finally {app.window.close();}
+});
+
+test('F1656 F1658 actual Celebrity, Top Patch, Crowd, Busy and Twitch consumers retain permitted private text and exact accessible Maps', async()=>{
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app, stamp=recentObsStamp(0);
+    await seedSeen(app,[],null,[{code:'rocwre',name:'Rock Wren'}]);
+    for (const variant of [
+      {locationPrivate:true,lat:47.7,lng:-122.1,maps:true},
+      {location_private:true,lat:47.7,lon:-122.1,maps:true},
+      {locationPrivate:true,lat:47.7,lng:-122.1,coordinatesWithheld:true},
+      {locationPrivate:true,lat:47.7,lng:-122.1,obsSensitive:true},
+      {locationPrivate:true,lat:47.7,lng:-122.1,sensitive:true},
+      {locationPrivate:true,normalize:true},
+      {locationPrivate:true,lat:91,lng:-122.1},
+      {locationPrivate:true,lat:null,lng:-122.1},
+      {locationPrivate:null,lat:47.7,lng:-122.1}
+    ]) {
+      const normalized=variant.normalize ? BL.mergeSnapshot([{kind:'notable',src:'fixture',rows:[{
+        ...variant,speciesCode:'rocwre',comName:'Rock Wren',locId:'L1660PRIVATE',obsDt:stamp
+      }]}])[0] : {};
+      const source={...variant,...normalized,locId:'L1660PRIVATE',locName:'Fictional creek, Fictional city',
+        code:'rocwre',name:'Rock Wren',latestStr:stamp,latest:Date.now(),reports:3,distMi:5};
+      const patch={...source,score:10,band:'High',species:[{code:'rocwre',name:'Rock Wren',dateStr:stamp,count:1}]};
+      const state={observations:'ok',suppressNotifications:true};
+      const event={...source,loc:source.locName,latest:stamp,observers:20,baseline:2,ratio:10,checklists:20};
+      const renders=[
+        ['need',()=>A.renderSurge([],[],[],[source],[],state)],
+        ['patch',()=>A.renderSurge([],[],[],[],[],state,[patch])],
+        ['crowd',()=>A.renderSurge([event],[],[],[],[],state)],
+        ['hotspot',()=>A.renderSurge([],[],[event],[],[],state)],
+        ['twitch',()=>A.renderSurge([],[],[],[],[],{...state,twitchRows:[{
+          ...source,firstAt:Date.now()-60000,latest:{...source,loc:source.locName,dateStr:stamp,subId:'S165600001'}
+        }]})]
+      ];
+      for (const [kind,render] of renders) {
+        render();
+        const row=app.$('surgeFeed').querySelector('[data-alert-kind="'+kind+'"]');
+        assert.ok(row,kind);
+        const privatePlace=row.querySelector('em.surge-private-place');
+        assert.equal(!!privatePlace,variant.locationPrivate===true || variant.location_private===true);
+        if(privatePlace)assert.equal(privatePlace.textContent,source.locName);
+        assert.equal(row.querySelector('.hslink'),null,'private and unverified IDs never become public navigation');
+        const maps=row.querySelector('a.maplink');
+        assert.equal(!!maps,!!variant.maps);
+        if(maps) {
+          assert.equal(maps.dataset.q,'47.7,-122.1');
+          assert.match(maps.getAttribute('aria-label'),/Open Maps/);
+          assert.match(maps.title,/Open Maps/);
+          assert.ok(maps.href.includes('47.7') && maps.href.includes('-122.1'));
+        }
+      }
+    }
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+function compactProData(A,count=205) {
+  const scope=A.activeScope(),places={},birders=[];
+  for(let i=0;i<count;i++) {
+    const id='LCOMPACT'+i;
+    places[id]=['Long public place '+i+' - access by prior permission only',2,47.76+i/1000,-122.16,'US-WA-033'];
+    birders.push({id:'compact-'+i,profileId:'compact-'+i,n:'Synthetic birder '+String(i).padStart(3,'0'),
+      r:i+1,t:2,p:[[id,2,Date.now(),2]]});
+  }
+  return {populationKind:'region-top100',region:scope.effectiveRegion,scope:scope.label,
+    generated:new Date().toISOString(),places,birders,grand:count*2,board:count,matched:count,
+    counties:['US-WA-033'],cohort:250,dateStart:recentObsStamp(2),dateEnd:recentObsStamp(1),
+    coverage:{scanned:2,requested:365,partial:0,from:'2025-12-08',to:'2026-12-07',
+      observationRecovery:'Source-limited'}};
+}
+
+test('F1657 F1660 F1662 F1663 actual compact tables paginate after controls, disclose all ranked birders and pin verified You', async()=>{
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app,d=compactProData(A);
+    const sharedPlace=Object.keys(d.places)[0];
+    d.destinations={places:d.places,birders:d.birders.slice(0,33).map(b=>({...b,p:[[sharedPlace,1,Date.now(),1]]}))};
+    d.ownerBirder={...d.birders[204]};
+    A.showSection('sec-patchBtn',{load:false});
+    A.renderRegionChoicePatches(d);
+    const personal=()=>[...app.$('patchResults').querySelectorAll('[data-pro-birder]')];
+    assert.deepEqual([...app.$('patchResults').querySelectorAll('.propersonal th')].map(n=>n.textContent),
+      ['Rank','Birder','Hotspot','Distance']);
+    assert.equal(personal().length,101);
+    assert.equal(personal()[0].dataset.proYou,'true');
+    assert.equal(personal().filter(n=>n.dataset.proBirder==='compact-204').length,1);
+    assert.doesNotMatch(app.$('patchResults').querySelector('.propersonal').textContent,/checklists|acquired lists|Observed repeat/);
+    app.click(app.$('proMorePersonal'));
+    assert.equal(personal().length,201);
+    app.click(app.$('proMorePersonal'));
+    assert.equal(personal().length,205);
+    assert.equal(app.$('proMorePersonal'),null);
+    const shared=app.$('patchResults').querySelector('[data-pro-shared]');
+    assert.ok(shared.querySelector('.prosignal').textContent.includes('High'));
+    assert.equal(shared.querySelectorAll('.prosignal path').length,3);
+    assert.equal(shared.querySelector('.pro-member'),null);
+    assert.doesNotMatch(shared.textContent,/score|checklists|Synthetic birder/);
+    const trigger=shared.querySelector('[data-pro-members]');
+    trigger.focus();app.click(trigger);
+    assert.equal(app.$('appSheet').querySelectorAll('.pro-member').length,33);
+    assert.match(app.$('appSheet').querySelector('li').textContent,/#1.*Synthetic birder 000/);
+    app.click(app.$('appSheet').querySelector('[data-sheet-close]'));
+    assert.equal(app.window.document.activeElement,trigger);
+    // Unknown rank is not a fabricated leaderboard position.
+    d.ownerBirder={...d.ownerBirder,id:'verified-owner',r:null};
+    A.renderRegionChoicePatches(d);
+    assert.match(personal()[0].textContent,/—You/);
+    app.click(app.$('patchControls').querySelector('[data-pro-sort="distance"]'));
+    const ids=personal().filter(n=>!n.dataset.proYou).map(n=>n.dataset.proBirder);
+    const expected=A.proPatchLeaders(d).sort((a,b)=>A.patchDistMi(a.best)-A.patchDistMi(b.best)
+      ||a.best.name.localeCompare(b.best.name)||a.r-b.r).map(b=>b.id);
+    assert.deepEqual(ids,expected);
+    app.click(app.$('patchControls').querySelector('[data-pro-range="near"]'));
+    assert.ok(personal().every(row=>!row.textContent.includes('Unknown')));
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1660 observed support bands count independent participants, not checklist concentration or filtered rank',async()=>{
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app,d=compactProData(A,12),id=Object.keys(d.places)[0];
+    A.showSection('sec-patchBtn',{load:false});
+    for (const [count,label,birds] of [[2,'Low',1],[4,'Low',1],[5,'Medium',2],[9,'Medium',2],[10,'High',3]]) {
+      d.destinations={places:d.places,birders:d.birders.slice(0,count).map((b,i)=>({
+        ...b,p:[[id,i===0?10000:1,Date.now(),1]]
+      }))};
+      A.renderRegionChoicePatches(d);
+      const signal=app.$('patchResults').querySelector('[data-pro-shared] .prosignal');
+      assert.match(signal.textContent,new RegExp(label));
+      assert.equal(signal.querySelectorAll('path').length,birds);
+      assert.equal(signal.getAttribute('aria-label'),null,'visible words carry the label without color dependence');
+      app.click(app.$('patchControls').querySelector('[data-pro-sort="distance"]'));
+      assert.match(app.$('patchResults').querySelector('[data-pro-shared] .prosignal').textContent,new RegExp(label));
+    }
+  } finally {app.window.close();}
+});
+
+test('F1664 actual personal-refresh foreground chain retains expanded rows through delayed Pro reload, error and cancellation', async()=>{
+  let release, reject;
+  let gate=new Promise((resolve,fail)=>{release=resolve;reject=fail;});
+  const app=await proFixtureBoot({sample:false,storage:{ebird_display_name:'Sample Observer'},fetch(url) {
+    if(/\/top100\?/.test(url))return gate;
+    return f1633Source(url);
+  }});
+  try {
+    const A=app.window.__app;
+    A.applyCapturedIdentity({status:'ok',displayName:'Sample Observer'});
+    assert.equal(await A.identityPersistenceReceipt(),true);
+    await seedSeen(app,['stable'],['Stable bird']);
+    const fetch=app.window.fetch;
+    app.window.fetch=(url,options)=>/\/lifelist\//.test(url)
+      ? Promise.resolve({ok:true,status:200,text:async()=>ownedPersonalListFixture()}) : fetch(url,options);
+    A.showSection('sec-patchBtn',{load:false});
+    const expanded=compactProData(A);
+    A.renderRegionChoicePatches(expanded);
+    app.click(app.$('proMorePersonal'));
+    const row=app.$('patchResults').querySelector('[data-pro-birder="compact-150"]');
+    assert.ok(row);
+    const focused=row.querySelector('button');
+    focused.focus();
+    A.renderRegionChoicePatches({...expanded,acquiring:true});
+    assert.equal(row.isConnected,true,'progressive projection retains unchanged expanded row nodes');
+    assert.equal(app.document.activeElement,focused,'unchanged row controls retain keyboard focus');
+    assert.equal(app.$('patchResults').querySelectorAll('[data-pro-birder]').length,200);
+    await A.ensurePersonalList(A.activeScope(),true);
+    assert.equal(row.isConnected,true,'reader never observes a blank table before the await');
+    assert.match(app.$('patchStatus').textContent,/Refreshing.*retained/);
+    await waitFor(()=>app.state.fetches.some(url=>/\/top100\?/.test(url)),'actual delayed roster consumer');
+    reject(new Error('Synthetic roster read failed'));
+    await waitFor(()=>/acquisition paused/.test(app.$('patchStatus').textContent),'foreground reload error settles');
+    assert.equal(row.isConnected,true);
+    assert.match(app.$('patchStatus').textContent,/acquisition paused/);
+    assert.ok(app.$('patchResults').querySelector('[data-pro-birder="compact-150"]'));
+    gate=new Promise((resolve,fail)=>{release=resolve;reject=fail;});
+    const cancelled=A.loadChoicePatches();
+    assert.equal(row.isConnected,true);
+    A.cancelStalledWork();release([]);
+    await cancelled;
+    assert.equal(row.isConnected,true);
+    // A changed identity deliberately invalidates rather than relabeling these rows.
+    await A.setDisplayNameValue('A different synthetic account','manual');
+    const next=A.loadChoicePatches();
+    assert.equal(row.isConnected,false);
+    A.cancelStalledWork();await next;
+  } finally {release([]);app.window.close();}
+});
+
+test('F1661 F1663 F1664 F1645 F1646 F1652 F1653 actual acquired windows separate repeat patches, Shared and verified ownership', async()=>{
+  const now=new Date(),date=recentObsStamp(1).slice(0,10),older=recentObsStamp(40).slice(0,10);
   const places=Array.from({length:16},(_,i)=>({locId:'L165300'+i,locName:'Public destination '+i,
     lat:47.76+i/1000,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033'}));
   const people=Array.from({length:3},(_,i)=>({rank:i+1,name:'Curated Observer '+i,
@@ -87755,7 +88062,11 @@ test('F1645 F1646 F1652 F1653 actual history loader separates repeat patches and
   }
   source.push({subId:'S'+id++,locId:places[15].locId,isoObsDate:date+' 09:00',
     userDisplayName:people[2].name,profileId:people[2].profileId});
-  const app=await proFixtureBoot({sample:false,storage:{ebird_pro_cohort_v1:'250'},fetch(url){
+  places.push({locId:'L1661HISTORY',locName:'Historical acquired place',lat:47.76,lng:-122.16,
+    subnational1Code:'US-WA',subnational2Code:'US-WA-033'});
+  for (const person of people.slice(0,2)) source.push({subId:'S'+id++,locId:'L1661HISTORY',
+    isoObsDate:older+' 08:00',userDisplayName:person.name,profileId:person.profileId});
+  const app=await proFixtureBoot({sample:false,storage:{ebird_pro_cohort_v1:'250',ebird_pro_window_v1:'60'},fetch(url){
     if(/\/top100\?/.test(url))return dualRankFixture('spp',people,'US-WA',now.getFullYear());
     if(/\/ref\/hotspot\/US-WA\?/.test(url))return places;
     if(/\/product\/lists\/US-WA\?/.test(url))return source;
@@ -87763,29 +88074,64 @@ test('F1645 F1646 F1652 F1653 actual history loader separates repeat patches and
   }});
   try{
     const A=app.window.__app;
+    A.applyCapturedIdentity({status:'ok',displayName:people[0].name,profileId:people[0].profileId});
+    assert.equal(await A.identityPersistenceReceipt(),true);
     A.showSection('sec-patchBtn',{load:false});
     const data=await A.loadChoicePatches();
     assert.ok(data,app.$('patchStatus').textContent);
     assert.equal(data.cohort,250);
-    assert.equal(data.coverage.scanned,30);
+    assert.equal(data.coverage.scanned,60);
     assert.equal(data.coverage.partial,0);
+    assert.equal(data.ownerBirder.profileId,people[0].profileId,'actual acquisition projects only verified owned identity');
+    assert.equal(data.ownerBirder.t,33);
+    assert.equal(data.birders[0].t,33);
+    assert.equal(data.destinations.birders[0].t,16,'Shared remains a separately labelled latest-30-date projection');
+    const you=app.$('patchResults').querySelector('[data-pro-you]');
+    assert.ok(you);
+    assert.equal(you.dataset.proBirder,people[0].profileId);
+    assert.match(you.textContent,/1You/);
+    assert.equal(app.$('patchResults').querySelectorAll('[data-pro-birder="'+people[0].profileId+'"]').length,1);
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,10);
     assert.ok(app.$('proMoreDestinations'));
     app.click(app.$('proMoreDestinations'));
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,16);
+    assert.equal(app.$('patchResults').querySelector('[data-pro-shared="L1661HISTORY"]'),null);
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-birder]').length,2,
       'one-list contributor remains valid for shared destinations, not a personal favorite');
     assert.match(app.$('patchResults').textContent,/Shared Pro Destinations|Personal Pro Patches/);
     assert.equal(app.$('patchUnplaced'),null);
-    assert.match(app.$('patchStatus').textContent,/30\/30 dates acquired.*incomplete|incomplete personal history.*30\/30 dates acquired/);
+    assert.match(app.$('patchStatus').textContent,/60\/60 dates acquired.*incomplete|incomplete personal history.*60\/60 dates acquired/);
     const calls=app.state.fetches.filter(url=>/\/product\/lists\//.test(url)).length;
     await A.loadChoicePatches();
     assert.equal(app.state.fetches.filter(url=>/\/product\/lists\//.test(url)).length,calls,
       'unchanged retained days survive a real second open without reacquisition');
-    const member=app.$('patchResults').querySelector('.pro-member');
+    const trigger=app.$('patchResults').querySelector('[data-pro-members]');
+    app.click(trigger);
+    assert.equal(app.$('appSheet').hidden,false);
+    assert.doesNotMatch(app.$('appSheet').querySelector('ol').textContent,/checklists|score/i);
+    const member=app.$('appSheet').querySelector('.pro-member');
     app.click(member);
     assert.equal(app.$('patchDetail').hidden,false);
+    assert.match(app.$('patchDetail').textContent,/Historical acquired place/,
+      'actual birder disclosure retains acquired visits that are not a current Shared destination or selected Personal winner');
+    const ownerBoard={rows:[{profileId:'outside-cohort',name:people[0].name,rank:null}]};
+    const part={county:{code:'US-WA'},hotspots:places,
+      rows:source.map(({profileId,...row})=>row)};
+    const unowned=A.projectChoicePatchData(ownerBoard,[part],A.activeScope(),true).birders[0];
+    assert.equal(unowned.t,0,'even a unique exact name is not verified ownership');
+    const ownedRows=source.slice(0,2).map((row,index)=>({...row,subId:'S16630000'+index,
+      locId:places[0].locId,profileId:'outside-cohort',isoObsDate:(index?older:date)+' 08:00'}));
+    const outside=A.projectChoicePatchData(ownerBoard,[{...part,rows:ownedRows}],A.activeScope(),true).birders[0];
+    assert.equal(outside.t,2);
+    A.renderRegionChoicePatches({...data,ownerBirder:outside});
+    assert.match(app.$('patchResults').querySelector('[data-pro-you]').textContent,/—You/);
+    await A.setDisplayNameValue('Different verified account','manual');
+    const pending=A.loadChoicePatches();
+    assert.equal(app.$('patchResults').querySelector('[data-pro-birder]'),null);
+    assert.equal(A.renderRegionChoicePatches(data),false,'a late actual acquired projection cannot repaint another identity');
+    assert.equal(app.$('patchResults').querySelector('[data-pro-birder]'),null);
     A.cancelStalledWork();
+    await pending;
   }finally{app.window.close();}
 });
 
@@ -87936,7 +88282,8 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
     assert.ok(controls.compareDocumentPosition(app.$('patchResults').querySelector('table'))
       & app.window.Node.DOCUMENT_POSITION_FOLLOWING);
     assert.equal(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] .hslink').dataset.loc,'LPROA');
-    const member=app.$('patchResults').querySelector('.pro-member');
+    app.click(app.$('patchResults').querySelector('[data-pro-members]'));
+    const member=app.$('appSheet').querySelector('.pro-member');
     app.click(member);
     assert.equal(app.$('patchDetail').hidden,false,'shared member button opens the real detail');
     app.click(controls.querySelector('[data-pro-range="near"]'));
@@ -87952,8 +88299,10 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
     assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
     app.click(app.$('patchResults').querySelector('.patchwho'));
     assert.equal(app.$('patchDetail').hidden,false,'profile-keyed birder action opens its page');
-    assert.equal(app.$('patchDetailBody').querySelectorAll('.hscard').length,1,
-      'approved individual detail does not expand to top three or co-tops');
+    const detailCards=[...app.$('patchDetailBody').querySelectorAll('.hscard')];
+    assert.equal(detailCards.length,3,'one selected repeat patch plus both acquired places are disclosed');
+    assert.equal(detailCards.filter(card=>/SELECTED REPEAT PATCH/.test(card.textContent)).length,1,
+      'disclosing source history cannot promote runner-up visits into co-top recommendations');
     app.click(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] .hslink'));
     await waitFor(()=>app.$('stakeHs').value==='Near primary marsh','Pro hotspot opens exact Stakeout place');
     assert.equal(app.$('sec-stakeHsBtn').hidden,false);
@@ -88223,23 +88572,26 @@ test('F1634 F1635 count recency shared identity and consecutive ranks survive co
     const shared=()=>arr(app.$('patchResults').querySelectorAll('[data-pro-shared]'));
     assert.deepEqual(shared().map(row=>row.dataset.proShared),['LAL','LSAME','LZA'],
       'all attributable visits contribute to the full-precision square-root blend');
-    assert.deepEqual(shared().map(row=>row.cells[0].textContent),['1','2','3']);
+    assert.deepEqual(shared().map(row=>row.dataset.proRank),['1','2','3']);
+    assert.ok(shared().every(row=>row.cells[0].textContent==='Low'));
     const identityGroup=shared().find(row=>row.dataset.proShared==='LZA');
-    assert.equal(identityGroup.querySelectorAll('.pro-member').length,2,'same name and rank retain distinct profiles');
-    assert.notEqual(identityGroup.querySelectorAll('.pro-member')[0].dataset.birder,
-      identityGroup.querySelectorAll('.pro-member')[1].dataset.birder);
+    app.click(identityGroup.querySelector('[data-pro-members]'));
+    const members=app.$('appSheet').querySelectorAll('.pro-member');
+    assert.equal(members.length,2,'same name and rank retain distinct profiles');
+    assert.notEqual(members[0].dataset.birder,members[1].dataset.birder);
+    app.click(app.$('appSheet').querySelector('[data-sheet-close]'));
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-birder]').length,7);
-    const rankById=Object.fromEntries(shared().map(row=>[row.dataset.proShared,row.cells[0].textContent]));
+    const rankById=Object.fromEntries(shared().map(row=>[row.dataset.proShared,row.dataset.proRank]));
     app.click(app.$('patchControls').querySelector('[data-pro-sort="distance"]'));
     assert.deepEqual(shared().map(row=>row.dataset.proShared),['LAL','LZA','LSAME'],
       'Distance reorders the shared table as well as the individual list');
-    assert.deepEqual(Object.fromEntries(shared().map(row=>[row.dataset.proShared,row.cells[0].textContent])),rankById);
+    assert.deepEqual(Object.fromEntries(shared().map(row=>[row.dataset.proShared,row.dataset.proRank])),rankById);
     const boundary=A.proPatchLeaders(data).find(row=>row.id==='a').best;
     app.window.localStorage.setItem(A.chaseMiKey(),String(A.patchDistMi(boundary)));
     app.click(app.$('patchControls').querySelector('[data-pro-range="near"]'));
     assert.deepEqual(shared().map(row=>row.dataset.proShared),['LAL','LZA'],'exact radius boundary is included');
     assert.equal(app.$('patchResults').querySelector('[data-pro-birder="g"]'),null,'unknown distance is not nearby');
-    assert.deepEqual(shared().map(row=>row.cells[0].textContent),['1','3']);
+    assert.deepEqual(shared().map(row=>row.dataset.proRank),['1','3']);
     app.click(app.$('patchControls').querySelector('[data-pro-range="all"]'));
     assert.equal(shared().length,3);
     assert.ok(app.$('patchResults').querySelector('[data-pro-birder="g"]'));
@@ -88326,7 +88678,9 @@ test('F1637 guest leaderboard rows use only unambiguous name evidence without in
       'an unknown explicit source profile must not fall back to a matching name');
     assert.deepEqual(arr(data.birders).filter(row=>row.n==='Duplicate Name').map(row=>row.t),[0,0],
       'ambiguous guest display names remain unplaced');
-    assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared="LPROA"] .pro-member').length,2);
+    app.click(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] [data-pro-members]'));
+    assert.equal(app.$('appSheet').querySelectorAll('.pro-member').length,2);
+    app.click(app.$('appSheet').querySelector('[data-sheet-close]'));
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-birder] .patchwho').length,2);
     app.click(app.$('patchResults').querySelector('.patchwho'));
     assert.equal(app.$('patchDetail').hidden,false,'name-only roster rows still open the owned local detail');
@@ -88735,14 +89089,18 @@ test('tapping a birder opens their patch page', async () => {
   assert.ok(res, '#patchResults exists');
   const who = res.querySelectorAll('.patchwho');
   assert.ok(who.length > 0, 'the leaderboard renders birder controls');
-  assert.equal(res.querySelectorAll('ul.propatchlist').length,1);
+  assert.equal(res.querySelectorAll('table.propersonal').length,1);
   assert.equal(res.querySelectorAll('details.farplaces').length,0);
-  for (const member of res.querySelectorAll('.pro-member')) {
+  app.click(res.querySelector('[data-pro-members]'));
+  const members=app.$('appSheet').querySelectorAll('.pro-member');
+  assert.ok(members.length>0,'Shared birder actions are disclosed in the existing sheet');
+  for (const member of members) {
     assert.equal(member.tagName, 'BUTTON');
     assert.equal(member.type, 'button');
     assert.ok([...who].some(row => row.dataset.birder === member.dataset.birder),
       'every shared name owns a rendered curated birder identity');
   }
+  app.click(app.$('appSheet').querySelector('[data-sheet-close]'));
 
   // A BUTTON. An href-less <a> is not natively interactive, and that is what
   // shipped and did nothing on the device.

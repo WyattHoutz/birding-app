@@ -609,6 +609,7 @@
         lat: r.lat != null ? +r.lat : 0,
         lon: r.lng != null ? +r.lng : 0,
         coordinatesMissing: r.lat == null || r.lng == null || r.lat === '' || r.lng === '',
+        coordinatesWithheld: r.coordinatesWithheld === true || r.obsSensitive === true || r.sensitive === true,
         dateStr: r.obsDt || '',
         count: (r.howMany == null ? null : r.howMany),
         observer: r.userDisplayName || '',
@@ -634,7 +635,9 @@
         //
         // Present on every feed including detail=simple, so this costs nothing.
         reviewState: reviewState(r),
-        location_private: typeof r.locationPrivate === 'boolean' ? r.locationPrivate : null,
+        location_private: r.locationPrivate === true || r.location_private === true || r.isPrivate === true
+          ? true : r.locationPrivate === false || r.location_private === false || r.isPrivate === false
+            ? false : null,
         // Evidence attached to the observation, straight off the notable feed
         // — no checklist lookup, so this costs NOTHING. 'P' photo, 'A' audio,
         // 'V' video; 'None' is normalised to '' so absence reads as absence.
