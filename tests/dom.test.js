@@ -42684,7 +42684,7 @@ test('F987 Bird Gen keeps its labelled feed button and the News and discoveries 
   await openBirdGenHelp(app);
   const sheet = app.document.querySelector('#appSheet');
   assert.match(sheet.textContent, /newest observation or event/);
-  for (const kind of ['mass', 'favorite', 'hotspot'])
+  for (const kind of Object.keys(app.window.BirdInfoDialogs.alertKinds))
     assert.ok(sheet.querySelector('#alert-doc-' + kind), kind + ' keeps its detailed help');
   assert.doesNotMatch(sheet.textContent, /Buzz.*order/);
   assert.match(sheet.textContent, /Mega snapshot/i,
