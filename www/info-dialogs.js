@@ -65,11 +65,6 @@
       priority: 5, word: 'CASCADE', glyph: '🏆', name: 'Leaderboard cascades',
       description: 'At least five distinct leaderboard birders added the same species in the past seven calendar days, with the latest addition within three days. The count is not restricted to ranks 1-100. Distant destinations need public sighting evidence within three days; leaderboard interest does not prove independent reporting parties.'
     },
-    favorite: {
-      keyDescription: 'Birds you need at your saved hotspots.',
-      priority: 6, word: 'FAVORITE PATCH', glyph: '★', name: 'Favorite Patch birds',
-      description: 'Fresh birds missing from your selected personal list, reported at one of your saved patches.'
-    },
     hotspot: {
       keyDescription: 'Hotspots busier than their own usual baseline.',
       priority: 7, word: 'BUSY PATCH', glyph: '📍', name: 'Unusually busy patches',
@@ -218,16 +213,6 @@
           + 'The headline opens Stakeout hotspot. Bird Gen does not duplicate '
           + '<b>Busy Patches</b> or the Stakeout section’s species/checklist lists.</p>'
       },
-      favorite: {
-        title: '★ Favorite Patch birds',
-        body: '<p>Fresh unseen species at a saved patch, using its own recent feed. '
-          + 'One alert per species and patch keeps the newest evidence. The bird photo '
-          + 'identifies the species; the headline opens the patch. County scope requires '
-          + 'the exact selected personal list and matching patch/observation ownership. '
-          + 'Each patch publishes as it arrives, without waiting for later patches. '
-          + 'Failed sibling feeds are named while successful and still-relevant retained '
-          + 'results remain visible.</p>'
-      },
       mass: {
         title: '🪶 Mass flocks',
         body: '<p>One count-sorted regional eBird webpage supplies current-month high counts. '
@@ -289,12 +274,15 @@
         + 'and stable bird/place/checklist identity break equal-time ties. Missing '
         + 'or invalid dates sort last; a date without a time is labelled honestly. '
         + 'Migration forecasts use their validity date, not the time you refreshed.</p>'
-        + '<p>There is no feed-wide Unseen filter. Favorite Patch eligibility is personal; '
-        + 'flock and place news remain useful even for species already seen.</p>'
+        + '<p>There is no feed-wide Unseen filter. Ordinary saved-patch opportunities '
+        + 'stay in Favorite Patches. In Full only, <b>At your favorite patch</b> marks '
+        + 'independently qualifying news at an exact verified saved patch. This context '
+        + 'creates no alert and changes no qualification or expiry; Recent stays compact. '
+        + 'Flock and place news remain useful even for species already seen.</p>'
         + '<p>If one species qualifies more than once, it appears once under '
         + 'its strongest category and keeps every qualifying reason on that '
         + 'row in accessible category metadata. The visible category headline explains '
-        + 'the strongest category. Place-specific favorite and flock stories remain separate.</p>'
+        + 'the strongest category. Place-specific flock stories remain separate.</p>'
         + '<p>Select a category/count tag to show only that category. The selected tag has '
         + 'a checkmark and emphasized border; select it again to show all alerts. '
         + 'The filter survives incoming results but resets whenever Bird Gen opens or refreshes. '
@@ -761,6 +749,11 @@
       surface: 'sheet',
       name: 'Share an eBird page',
       reason: 'Transactional sharing sheet; its QR code and destination are generated for the selected species, hotspot or checklist.'
+    },
+    'pro-destination': {
+      surface: 'sheet',
+      name: 'Shared destination birders',
+      reason: 'Ranked member actions and observed participation evidence generated from the selected acquired Shared destination, not authored help.'
     },
     'observer-notes': {
       surface: 'sheet',

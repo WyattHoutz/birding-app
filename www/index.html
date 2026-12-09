@@ -41159,7 +41159,7 @@
           }).join('')+'</svg><span>'+level+'</span></span>';
       }
       function proSharedSheet(group, trigger) {
-        showSheet(group.patch.name,'Observed participation support, not probability or destination quality.',
+        showExcludedSheet('pro-destination',group.patch.name,'Observed participation support, not probability or destination quality.',
           '<p>'+esc(group.members.length)+' attributable birders in acquired Shared history. '
           +'Low: 2-4; Medium: 5-9; High: 10 or more. Counts may grow as history is acquired. '
           +'Shared order uses diminishing-return checklist participation, not these bands.</p><ol>'
@@ -52623,7 +52623,7 @@
       var SURGE_CATEGORY_SOURCES = {
         twitch: ['observations'], mega: ['mega'], migration: ['birdcast'],
         need: ['observations'], crowd: ['observations'], cascade: ['leaderboard', 'observations'],
-        hotspot: ['hotspots'], patch: ['observations'], favorite: ['favorites'],
+        hotspot: ['hotspots'], patch: ['observations'],
         mass: ['mass'], sensitive: ['mass'], ppte: ['ppte'], foy: ['foy']
       };
       function surgeCountHtml(rows, states, pendingSources, sourceState) {

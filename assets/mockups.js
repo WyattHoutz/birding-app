@@ -208,7 +208,7 @@ const STUB_SPEC = {
   wxBtn:          { kind: 'weather',       host: 'wxForecast' },
   rankBtn:        { kind: 'ranking',       host: 'rankResults' },
   patchBtn:       { kind: 'patches',       host: 'patchResults',
-    expects: ['#patchResults .proshared', '#patchResults .propatchlist .patchwho'] },
+    expects: ['#patchResults .proshared [data-pro-members]', '#patchResults .propersonal .patchwho'] },
   destBtn:        { kind: 'hotspot',       host: 'destResults', map: 'destMap',
     report: 'hi' },
   excBtn:         { kind: 'hotspot',       host: 'excResults', map: 'excMap',
@@ -1611,6 +1611,8 @@ const REVIEW_SHOTS = [
     title: 'Bird Gen — every alert type, including a distant Cascade (representative data)',
     host: 'surgeResults', fullPage: true, freshApp: true,
     prep: `FIX.before('surgeBtn', A, document);
+           await A.setFavs([{id:'LMOCKCELEB',locId:'LMOCKCELEB',
+             locName:'Example public mudflats',region:A.getReport().stateCode}]);
            var sec = document.getElementById('surgeBtn').closest('section');
            A.showSection(sec.id);
            await FIX.prepare('surgeBtn', ${JSON.stringify(STUB_SPEC.surgeBtn)}, A, document, sec);
@@ -1658,6 +1660,14 @@ const REVIEW_SHOTS = [
              return {name:'Sample Top 100 birder '+(i+1),rank:i+1,
                date:i < 7 ? '2026-08-28' : today};
            });
+           var favoriteRegion=A.getReport().stateCode;
+           var directoryKey=A.bcReal('ebird_hotspots_v2:'+favoriteRegion);
+           var directory=JSON.parse(window.localStorage.getItem(directoryKey) || '{"rows":[]}');
+           directory.at=window.Date.now();
+           directory.rows=directory.rows.filter(function(row) {return row.locId!=='LMOCKCELEB';});
+           directory.rows.push({locId:'LMOCKCELEB',locName:'Example public mudflats',
+             lat:47.75,lng:-122.16,locationPrivate:false});
+           window.localStorage.setItem(directoryKey,JSON.stringify(directory));
            A.renderSurge(
              [{code:'tufpuf',name:'Tufted Puffin',observers:8,checklists:10,
                ratio:4,loc:'Example public waterfront',locId:'LMOCKCROWD',
@@ -1724,6 +1734,9 @@ const REVIEW_SHOTS = [
                })) {
              throw new Error('F1097 painted badge must match peers without shrinking its 44px target');
            }
+           if (host.querySelector('[data-alert-kind="favorite"]')) {
+             throw new Error('All-alert mockup retained a retired standalone Favorite card');
+           }
            kinds.forEach(function(kind) {
              if (!host.querySelector('[data-alert-kind="'+kind+'"]')) {
                throw new Error('All-alert mockup is missing '+kind);
@@ -1788,9 +1801,10 @@ const REVIEW_SHOTS = [
            });
            if (host.querySelector('[data-alert-kind="cascade"] .surgetickcount').textContent !== '12\\u2714')
              throw new Error('F1442 Cascade mockup must show twelve ticks over the bird icon');
-           if (host.querySelector('[data-alert-kind="favorite"] .surgealerttitle').textContent
-               !== 'Northern Waterthrush at favorite patch Example saved public patch') {
-             throw new Error('F954 Favorite headline lost its patch context');
+           var favoriteContext=host.querySelector('[data-alert-kind="need"] .surge-favorite-context');
+           if (!favoriteContext || !favoriteContext.textContent.includes('At your favorite patch')
+               || favoriteContext.querySelector('.hslink').dataset.loc!=='LMOCKCELEB') {
+             throw new Error('F1642 Full needs exact saved-patch context on independently qualifying Celebrity news');
            }
            host.querySelectorAll('.birdcast-flight-label').forEach(function(label) {
              var sky = label.closest('.birdcast-flight');

@@ -14207,7 +14207,7 @@ test('F996/F1000/F1003/F1004 reviewed preview actions and evidence styling survi
     assert.match(app.$('recentBirdGenStatus').textContent, /Set Home/);
     const feed = app.document.createElement('ul');
     feed.id = 'surgeFeed';
-    for (const kind of ['favorite', 'ppte', 'foy']) {
+    for (const kind of ['ppte', 'foy']) {
       feed.insertAdjacentHTML('beforeend', A.surgeAlertCard({
         kind, name: 'Example bird', when, time: now - 60000,
       }, 0));
@@ -14221,14 +14221,12 @@ test('F996/F1000/F1003/F1004 reviewed preview actions and evidence styling survi
     A.updateRecentBirdGen();
     for (const theme of ['light', 'dark']) {
       A.applyTheme(theme);
-      const favorite = app.document.querySelector('#surgeFeed .surgekind-favorite');
+      const annualFirst = app.document.querySelector('#recentBirdGenRows .surgebadge-foy');
       const patagonia = app.document.querySelector('#recentBirdGenRows .surgebadge-ppte');
-      assert.ok(favorite && patagonia, 'real card cloning must retain category evidence');
-      assert.match(app.document.querySelector('#recentBirdGenRows .surgebadge-favorite').textContent, /FAVORITE/);
-      const star = W.getComputedStyle(favorite);
-      assert.equal(star.color, 'rgb(107, 68, 0)');
-      assert.notEqual(star.color, star.backgroundColor);
-      assert.equal(star.borderTopStyle, 'double');
+      assert.ok(annualFirst && patagonia, 'real card cloning must retain active category evidence');
+      assert.match(annualFirst.textContent, /FOY/);
+      const annualStyle = W.getComputedStyle(annualFirst);
+      assert.notEqual(annualStyle.color, annualStyle.backgroundColor);
       assert.equal(W.getComputedStyle(patagonia).borderTopWidth, '3px');
       assert.equal(W.getComputedStyle(patagonia).borderTopStyle, 'solid');
     }
@@ -14241,8 +14239,7 @@ test('F996/F1000/F1003/F1004 reviewed preview actions and evidence styling survi
       assert.equal(tag.textContent, tag.textContent.toUpperCase());
     }
     const example = app.document.createElement('div');
-    for (const kind of ['mega', 'twitch', 'need', 'crowd', 'cascade', 'hotspot',
-      'patch', 'migration', 'mass', 'favorite', 'foy', 'ppte']) {
+    for (const kind of Object.keys(W.BirdInfoDialogs.alertKinds)) {
       example.innerHTML = A.surgeAlertCard({
         kind, name: 'Example bird', when: recentObsStamp(1), time: Date.now(),
         code:'amepip',speciesNameKey:'Example bird',tickCount:5
@@ -44890,6 +44887,11 @@ test('F1642 F1641 Full enriches only an exact located favorite while Recent keep
     A.renderSurge([],[],[],needs,[],{observations:'ok',suppressNotifications:true});
     assert.equal(app.$('surgeFeed').querySelectorAll('[data-alert-kind="need"]').length,2,
       'favorite removal never removes an independently qualified alert');
+    A.showInfoSheet('bird-gen-feed',{});
+    assert.ok(app.$('appSheet').querySelector('[data-alert-key-kind="need"]'));
+    assert.equal(app.$('appSheet').querySelector('[data-alert-key-kind="favorite"]'),null,
+      'the real help key cannot advertise the retired standalone Favorite category');
+    assert.match(app.$('appSheet').textContent,/At your favorite patch/);
     assert.deepEqual(app.state.errors, []);
   } finally { app.window.close(); }
 });
@@ -71299,7 +71301,7 @@ test('F1122 forecast selection finds the current night without accepting a wrong
     for (const [source, kinds] of Object.entries({
       mega: ['mega'], birdcast: ['migration'],
       observations: ['twitch', 'need', 'crowd', 'cascade', 'patch'],
-      leaderboard: ['cascade'], hotspots: ['hotspot'], favorites: ['favorite'],
+      leaderboard: ['cascade'], hotspots: ['hotspot'], favorites: [],
       mass: ['mass', 'sensitive'], ppte: ['ppte']
     })) {
       const row = sources.querySelector(`[data-source-status="${source}"]`);
