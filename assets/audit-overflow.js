@@ -2118,7 +2118,7 @@ const AUDIT = `<script>
       A.showMenu();
       out.push(scan('(F1237 Recent multiplier fit)'));
       A.renderSurge([], [], Array.from({length:7}, function (_, i) {
-        return {loc:'Representative public patch '+i,locId:'LPREVIEW'+i,observers:10,
+        return {loc:'Representative public patch '+i,locId:'LPREVIEW'+i,locationPrivate:false,observers:10,
           baseline:2,ratio:5,reason:'surge',latest:previewStamp(i+1)};
       }), [], [], {
         mega:'notApplicable',observations:'ok',hotspots:'ok',
@@ -2308,7 +2308,7 @@ const AUDIT = `<script>
       A.renderSurge([],[],[],[],[],{
         mega:'notApplicable',observations:'ok',suppressNotifications:true,
         twitchRows:[{code:'verfly',name:'Vermilion Flycatcher',firstAt:previewNow-60000,
-          reports:3,latest:{dateStr:previewStamp(2),locId:'LF1111LAYOUT',
+          reports:3,latest:{dateStr:previewStamp(2),locId:'LF1111LAYOUT',locationPrivate:false,
             loc:'Representative long public wetland and wildlife viewing area',subId:'S1111LAYOUT'}}]
       });
       A.showMenu();
@@ -2720,7 +2720,7 @@ const AUDIT = `<script>
       }
       A.renderSurge([], [], [], [{code:'buggna',name:'Blue-gray Gnatcatcher',
         reports:4,knownParties:4,nPlaces:1,distMi:2,whenStr:localStamp,
-        locName:'North Creek Park',locId:'LF1441PUBLIC',subId:'SF1441',count:1}], []);
+        locName:'North Creek Park',locId:'LF1441PUBLIC',subId:'SF1441',count:1,locationPrivate:false}], []);
       var celebrity = document.querySelector('[data-alert-kind="need"] .surgealerttitle');
       if (!celebrity
           || celebrity.textContent !== 'Celebrity bird Blue-gray Gnatcatcher recently at North Creek Park'
@@ -3968,18 +3968,20 @@ const AUDIT = `<script>
     auditStage('Pro history initial render');
     await new Promise(function(resolve){setTimeout(resolve,0);});
     if(document.querySelectorAll('[data-pro-shared]').length!==10
-        || document.querySelectorAll('[data-pro-birder]').length!==10) throw new Error('Initial ten-row disclosure failed');
-    var out=[scan('F1653 Pro initial ten rows')];
+        || document.querySelectorAll('[data-pro-birder]').length!==16
+        || document.getElementById('proMorePersonal')) throw new Error('Initial Shared/Personal disclosure failed');
+    var out=[scan('F1653 F1662 Pro initial Shared ten and complete small Personal cohort')];
     auditStage('Pro history initial scan');
     await new Promise(function(resolve){setTimeout(resolve,0);});
     document.getElementById('proMoreDestinations').click();
-    document.getElementById('proMorePersonal').click();
     if(document.querySelectorAll('[data-pro-shared]').length!==16
         || document.querySelectorAll('[data-pro-birder]').length!==16) throw new Error('Show more lost qualified rows');
     out.push(scan('F1653 Pro expanded rows'));
     auditStage('Pro history expanded scan');
     await new Promise(function(resolve){setTimeout(resolve,0);});
-    document.querySelector('.pro-member').click();
+    document.querySelector('[data-pro-members]').click();
+    if(!document.querySelector('#appSheet .pro-member')) throw new Error('Shared member sheet is empty');
+    document.querySelector('#appSheet .pro-member').click();
     if(document.getElementById('patchDetail').hidden) throw new Error('Contributor action did not open detail');
     out.push(scan('F1653 Pro contributor detail'));
     auditStage('Pro history detail scan');

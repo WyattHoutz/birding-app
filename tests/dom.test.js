@@ -12861,7 +12861,7 @@ for (const cancel of [false, true]) {
 test('F1106 completing first setup starts the owned full feed without a manual Refresh', async () => {
   let release, hold=true, favoriteReads=0;
   const favorite={speciesCode:'margod',comName:'Marbled Godwit',locId:'L1106',
-    locName:'Example setup marsh',lat:47.75,lng:-122.16,
+    locName:'Example setup marsh',lat:47.75,lng:-122.16,locationPrivate:false,
     obsDt:formatObsStamp(new Date()),subId:'S1106',howMany:2};
   const rarity={...favorite,speciesCode:'verfly',comName:'Vermilion Flycatcher',
     subId:'S11061',obsValid:true,obsReviewed:false};
@@ -12892,17 +12892,17 @@ test('F1106 completing first setup starts the owned full feed without a manual R
     assert.equal(favoriteReads,1,'reopening completed setup cannot duplicate in-flight work');
     release();
     hold=false;
-    await waitFor(()=>app.$('recentBirdGenRows').querySelector('[data-recent-kind="favorite"]'),
-      'first-setup Favorite alert paints without Refresh',30000);
-    const row=app.$('recentBirdGenRows').querySelector('[data-recent-kind="favorite"]');
-    assert.match(row.textContent,/Marbled Godwit/);
     await waitFor(()=>!app.$('recentBirdGenRefresh').disabled,'automatic full feed settles',60000);
-    const first=row.querySelector('.surgealerttitle').textContent;
+    const retained=await A.loadSurgeRetainedAsync();
+    const first=Array.from(retained.favorite.rows,row=>row.code);
+    assert.deepEqual(first,['margod'],'automatic full acquisition durably retains ordinary saved-patch evidence');
+    assert.equal(app.$('recentBirdGenRows').querySelector('[data-recent-kind="favorite"]'),null,
+      'F1642 does not turn ordinary saved-patch acquisition into an alert');
     assert.equal(app.$('recentBirdGenRows').querySelector('[data-recent-kind="twitch"]'),null,
       'first setup must preserve the known-rarity baseline rather than acting as explicit recovery');
     await A.refreshFullBirdGen();
-    assert.equal(app.$('recentBirdGenRows').querySelector('[data-recent-kind="favorite"] .surgealerttitle').textContent,first,
-      'the same source is eligible before and after explicit Refresh');
+    assert.deepEqual(Array.from((await A.loadSurgeRetainedAsync()).favorite.rows,row=>row.code),first,
+      'the same opportunity source survives explicit Refresh');
     assert.ok(app.$('recentBirdGenRows').querySelector('[data-recent-kind="twitch"]'),
       'explicit Refresh still recovers the known never-alerted rarity');
     const twitchPlace = app.$('recentBirdGenRows')
@@ -13652,7 +13652,7 @@ test(`F1319 ${action === 'latest' ? 'internal force' : action} replaces an obsol
   const bird = { speciesCode: 'margod', comName: 'Marbled Godwit',
     obsDt: formatObsStamp(new Date(Date.now() - 600000)),
     locId: 'LF1319', locName: 'Synthetic public patch', lat: 47.75, lng: -122.16,
-    subId: 'SF1319', howMany: 1, obsValid: true, obsReviewed: true };
+    subId: 'SF1319', howMany: 1, obsValid: true, obsReviewed: true, locationPrivate:false };
   const app = await boot({ sample: false, storage: { ebird_favs: JSON.stringify([
     { id: 'f1319', locId: bird.locId, locName: bird.locName, region: 'US-WA' }
   ]) }, fetch(url) {
@@ -13692,22 +13692,24 @@ test(`F1319 ${action === 'latest' ? 'internal force' : action} replaces an obsol
     assert.equal(app.$('recentBirdGenRefresh').disabled, true,
       'the actual gesture must own its replacement immediately, not wait for obsolete work');
     assert.equal(app.$('recentBirdGenRefresh').textContent, '\u21BB');
-    await waitFor(() => /Marbled Godwit/.test(app.$('recentBirdGenRows').textContent),
-      'the actual gesture reacquires the failed Favorite before the obsolete response', 30000);
-    assert.equal(retiredSettled, false, 'a retired optional response cannot be required for replacement');
     await waitFor(() => !app.$('recentBirdGenRefresh').disabled, 'replacement acquisition settles', 30000);
+    assert.equal(retiredSettled, false, 'a retired optional response cannot be required for replacement');
     assert.match(app.$('recentBirdGenStatus').textContent, /finished/);
-    const full = app.document.querySelector('#surgeFeed [data-alert-kind="favorite"]');
-    assert.ok(full, 'replacement uses a real eligible Full feed Favorite, not a hand-built preview');
-    assert.ok(Number(full.dataset.surgeLatest) >= Date.now() - 86400000);
-    assert.match(app.$('recentBirdGenRows').textContent, /Marbled Godwit/,
-      'the real eligible Full feed card reaches Recent before the retired response');
+    assert.equal(app.$('surgeResults').dataset.sourceFavorites,'ok',
+      'replacement publishes successful source state before the obsolete optional response');
+    const retained=await A.loadSurgeRetainedAsync();
+    assert.deepEqual(Array.from(retained.favorite.rows,row=>row.code),['margod'],
+      'replacement durably retains real fresh opportunity evidence, not just finished button text');
+    assert.ok(new Date(retained.favorite.rows[0].when).getTime()>=Date.now()-86400000);
+    assert.equal(app.$('surgeResults').querySelector('[data-alert-kind="favorite"]'),null,
+      'F1642 ordinary opportunities no longer generate standalone news');
     const outcome = app.$('recentBirdGenStatus').textContent;
     releaseMass();
     await previous;
     assert.equal(app.$('recentBirdGenStatus').textContent, outcome,
       'the obsolete finalizer cannot cancel or overwrite its replacement');
-    assert.match(app.$('recentBirdGenRows').textContent, /Marbled Godwit/);
+    assert.equal(app.$('surgeResults').dataset.sourceFavorites,'ok',
+      'the retired failure cannot replace current successful source state');
     assert.deepEqual(app.state.errors, []);
   } finally {
     releaseMass();
@@ -14786,15 +14788,12 @@ test('F1025 actual Favorite Patch detail and Bird Gen acquisition retain provisi
       ['confirmed', 'pending', 'unknown']);
     assert.equal(source.rows.find(row => row.code === 'lcspet').obsValid, false);
     A.renderSurge([], [], [], [], [], {}, [], source.rows);
-    const card = app.$('surgeFeed').querySelector('[data-alert-kind="favorite"][data-species-code="lcspet"]');
-    assert.ok(card);
-    assert.doesNotMatch(card.textContent, /Unreviewed report/,
-      'F1438 provisional Favorite alerts omit the redundant review line');
-    assert.doesNotMatch(app.$('recentBirdGenRows').textContent, /Unreviewed report/,
-      'F1438 full and Recent cards keep the same review-label omission');
-    assert.equal(app.$('surgeFeed').querySelector('[data-alert-kind="favorite"][data-species-code="norwat"]')
-      .querySelector('.revok'), null,
-    'missing review fields must not invent confirmation');
+    assert.equal(app.$('surgeResults').querySelector('[data-alert-kind="favorite"]'),null,
+      'provisional opportunity evidence remains acquired without a standalone Favorite alert');
+    const unknown=app.$('favResults').querySelector('.splink[data-sp="norwat"]');
+    assert.ok(unknown,'the ordinary opportunity view retains unknown-review evidence');
+    assert.equal(unknown.closest('li').querySelector('.revok'),null,
+      'missing review fields must not invent confirmation');
     assert.deepEqual(app.state.errors, []);
   } finally { app.window.close(); }
 });
@@ -17447,8 +17446,9 @@ for (const source of ['foy', 'mass']) test('F1550 personal completion preserves 
       executeScript({code}) {injected=code;return Promise.resolve();},
     }}};
     await A.loadSurge('f1550-full',false,{fullRefresh:true});
-    assert.ok(app.$('surgeResults').querySelector('[data-alert-kind="favorite"]'),
-      'the actual pre-refresh unseen favorite must qualify');
+    assert.equal(A.isSpeciesSeen('amerob','American Robin'),false);
+    assert.ok((await A.loadSurgeRetainedAsync()).favorite.rows.some(row=>row.code==='amerob'),
+      'the actual pre-refresh full acquisition retains unseen saved-patch evidence');
     app.click(app.$('surgeResults').querySelector('[data-count-kind="' + source + '"]'));
     const retry = A.retrySurgeSources([source]);
     await waitFor(() => injected,'actual held native retry');
@@ -17458,8 +17458,8 @@ for (const source of ['foy', 'mass']) test('F1550 personal completion preserves 
     await A.preparePersonalList(A.activeScope(),true,null,{allowBrowser:false});
     assert.equal(A.personalListEvidence().complete,true);
     assert.equal(A.personalListEvidence().count,1);
-    assert.equal(app.$('surgeResults').querySelector('[data-alert-kind="favorite"]'),null,
-      'personal repaint must reapply actual unseen eligibility without reacquiring Favorite');
+    assert.equal(A.isSpeciesSeen('amerob','American Robin'),true,
+      'actual personal completion changes membership while native Retry remains owned');
     assert.equal(app.$('surgeResults').querySelector('[data-count-kind="' + source + '"]')
       .getAttribute('aria-pressed'),'true','personal repaint must preserve the pending selected category');
     browser.window.eval(injected);
@@ -31694,7 +31694,7 @@ test('F912/F1441/F1467 Celebrity uses the dancing icon and neutral recently word
   try {
     const A = app.window.__app;
     const needs = [{code:'verfly',name:'Vermilion Flycatcher',reports:4,
-      locName:'Public marsh',locId:'L1',
+      locName:'Public marsh',locId:'L1',locationPrivate:false,
       whenStr:formatObsStamp(new Date(Date.now()-60*60000)),distMi:5}];
     for (const state of ['unknown','seen','unseen','watched']) {
       if (state === 'seen') await seedSeen(app,['verfly'],['Vermilion Flycatcher']);
@@ -31951,10 +31951,10 @@ test('F1441/F1513 another site cannot replace the hotspot that earned Celebrity'
     const older = formatObsStamp(new Date(Date.now()-120*60000));
     const newer = formatObsStamp(new Date(Date.now()-60*60000));
     A.renderSurge([{code:'verfly',name:'Vermilion Flycatcher',observers:6,
-      checklists:8,ratio:5,latest:newer,loc:'Newer public marsh',locId:'L2',
+      checklists:8,ratio:5,latest:newer,loc:'Newer public marsh',locId:'L2',locationPrivate:false,
       subId:'SCROWD1441',distMi:6,count:2}],[],[],[
       {code:'verfly',name:'Vermilion Flycatcher',reports:4,
-        whenStr:older,locName:'Public marsh',locId:'L1',distMi:5,
+        whenStr:older,locName:'Public marsh',locId:'L1',distMi:5,locationPrivate:false,
         subId:'SNEED1441',count:1}
     ],[],{observations:'retained'});
     const row = app.$('surgeFeed').querySelector('[data-alert-kind="need"]');
@@ -43515,7 +43515,7 @@ test('F1111 Recent Twitch keeps source hotspots and separate keyboard/full-alert
       reports:2, recovered:!!index, latest:{
         dateStr:formatObsStamp(new Date(now - 600000)), locId:'L1111' + index,
         loc:index ? 'Long public wetland and wildlife viewing area' : 'Public fixture bay',
-        subId:'S11110' + index, count:1
+        subId:'S11110' + index, count:1, locationPrivate:false
       }
     }));
     A.renderSurge([], [], [], [], [], {
@@ -71522,7 +71522,7 @@ test('F738 open-ended Day trip acquires all valid counties and finite empty tier
   app.window.close();
 });
 
-test('F744 and F745 real Mass Flock/Favorite badges are framed and route only to supporting patches', async () => {
+test('F744 and F745 real Mass Flock badges route only to supporting patches without standalone Favorite alerts', async () => {
   const app = await boot();
   const A = app.window.__app;
   await seedSeen(app, []);
@@ -71537,10 +71537,8 @@ test('F744 and F745 real Mass Flock/Favorite badges are framed and route only to
     locId: 'L-FAVORITE', locName: 'Synthetic Favorite patch',
     when: recentObsStamp(), lat: 47.6, lng: -122.3 };
   A.renderSurge([], [], [], [], [], {}, [], [favorite], [flock]);
-  const favoriteTitle=app.$('surgeFeed').querySelector('[data-alert-kind="favorite"] .surgealerttitle');
-  assert.equal(favoriteTitle.textContent,favorite.name+' at favorite patch '+favorite.locName);
-  assert.equal(favoriteTitle.querySelector('.hslink').dataset.loc,favorite.locId);
-  for (const kind of ['mass', 'favorite']) {
+  assert.equal(app.$('surgeFeed').querySelector('[data-alert-kind="favorite"]'),null);
+  for (const kind of ['mass']) {
     const card = app.$('surgeFeed').querySelector(`[data-alert-kind="${kind}"]`);
     assert.ok(card);
     for (const selector of [`.surgebadge-${kind}`, `.surgekind-${kind}`]) {

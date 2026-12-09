@@ -199,7 +199,7 @@ async function hotfixLayout(scan) {
     try {
       const now = Date.now();
       const inheritedFavoriteMembership = A.isSpeciesSeen('coripl', 'Common Ringed Plover');
-      A.renderSurge([], [], [{locId:'LF1545PAINT',loc:'Public marsh',
+      A.renderSurge([], [], [{locId:'LF1545PAINT',loc:'Public marsh',locationPrivate:false,
         observers:10,baseline:2,ratio:5,latest:new Date(now-60000).toISOString(),
         lat:47.75,lng:-122.16}], [], [], {observations:'ok',suppressNotifications:true});
       for (const action of ['open','refresh']) {
