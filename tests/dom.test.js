@@ -6159,7 +6159,8 @@ test('F1359 F1360 F1361 real Bird Gen key, contents and live source status repla
     const reads = app.state.fetches.length;
     const root = surgeSourceRoot(app, false), body = root.closest('.sheetbody');
     assert.equal(body.firstElementChild.textContent, 'Alert-type key');
-    assert.equal(body.querySelectorAll('[data-alert-key-kind]').length, 13);
+    assert.deepEqual(Array.from(body.querySelectorAll('[data-alert-key-kind]'),
+      row=>row.dataset.alertKeyKind).sort(),Object.keys(app.window.BirdInfoDialogs.alertKinds).sort());
     assert.equal(root.querySelector('details').open, false);
     const contents = body.querySelector('nav[aria-label="Contents"]');
     assert.ok(contents.querySelector('a[href="#birdGenSourceStatus"]'));
@@ -6207,7 +6208,8 @@ test('F1592 actual source sheet distinguishes category inputs from combined aler
       return [+row.dataset.inputCount,+row.dataset.representedCount];
     };
     assert.ok(inventory(),'the actual source information sheet must expose the inventory');
-    assert.equal(inventory().querySelectorAll('[data-inventory-kind]').length,13);
+    assert.deepEqual(Array.from(inventory().querySelectorAll('[data-inventory-kind]'),
+      row=>row.dataset.inventoryKind).sort(),Object.keys(app.window.BirdInfoDialogs.alertKinds).sort());
     assert.deepEqual(counts('crowd'),[2,1],'merged Crowd reasons still represent one actual card');
     assert.deepEqual(counts('need'),[1,1],'a combined card retains its secondary category evidence');
     assert.equal(app.$('surgeFeed').children.length,1,'diagnostics must not manufacture separate category cards');

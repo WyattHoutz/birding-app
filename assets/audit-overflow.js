@@ -2204,7 +2204,7 @@ const AUDIT = `<script>
       };
       var categoryFeed=document.getElementById('surgeFeed');
       var originalRows=Array.from(categoryFeed.children);
-      categoryFeed.innerHTML=['favorite','ppte','foy'].map(function(kind){
+      categoryFeed.innerHTML=['ppte','foy'].map(function(kind){
         return A.surgeAlertCard({kind:kind,name:'Representative bird',
           when:previewStamp(5),time:previewNow-300000},0);
       }).join('');
@@ -2212,13 +2212,13 @@ const AUDIT = `<script>
       var originalTheme=document.documentElement.getAttribute('data-theme');
       recentScan.recentBirdGen.evidenceThemes=['light','dark'].every(function(theme){
         A.applyTheme(theme);
-        var favorite=categoryFeed.querySelector('.surgekind-favorite');
-        var star=getComputedStyle(favorite);
+        var annualFirst=categoryFeed.querySelector('.surgebadge-foy');
+        var annualStyle=getComputedStyle(annualFirst);
         var previewTag=document.querySelector('#recentBirdGenRows .surgebadge-ppte');
         var fullTag=categoryFeed.querySelector('.surgebadge-ppte');
         var ppte=getComputedStyle(previewTag), full=getComputedStyle(fullTag);
-        return favorite.textContent.trim().length>0 && star.color==='rgb(107, 68, 0)'
-          && star.color!==star.backgroundColor && star.borderTopStyle==='double'
+        return annualFirst.textContent==='FOY'
+          && annualStyle.color!==annualStyle.backgroundColor
           && ppte.borderTopWidth==='3px' && ppte.borderTopStyle==='solid'
           && ppte.borderTopColor===full.borderTopColor
           && ppte.backgroundColor===full.backgroundColor

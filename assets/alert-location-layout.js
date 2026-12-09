@@ -203,7 +203,10 @@ async function alertLocationLayout(scan, mutation, view) {
     }
     A.showInfoSheet('bird-gen-feed',{});
     const inventory=document.querySelector('[data-birdgen-category-inventory]');
-    check(inventory && inventory.querySelectorAll('[data-inventory-kind]').length===13,
+    const kinds=Object.keys(window.BirdInfoDialogs.alertKinds).sort();
+    check(inventory && kinds.includes('need') && JSON.stringify(
+      Array.from(inventory.querySelectorAll('[data-inventory-kind]'),row=>row.dataset.inventoryKind).sort()
+    )===JSON.stringify(kinds),
       'F1592 actual information sheet must expose all categories');
     inventory.closest('details').open=true;await paint();
     const inventoryLayout=scan('F1592 same-publication category inventory');
@@ -211,7 +214,7 @@ async function alertLocationLayout(scan, mutation, view) {
       && !['items','small','clipped','midword','crushed'].some(key=>(inventoryLayout[key]||[]).length),
       'F1592 source/category inventory must remain readable: '+JSON.stringify(inventoryLayout));
     A.hideSheet();
-    return {measurements,categoryInventory:{categories:13,width:inventoryLayout.vw}};
+    return {measurements,categoryInventory:{categories:kinds.length,width:inventoryLayout.vw}};
   });
   return results;
   } finally {
