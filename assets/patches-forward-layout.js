@@ -63,7 +63,7 @@ module.exports = async function patchesForwardLayout(scan) {
   check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LFAR,LNEAR',
     'shared initial rank must use the destination blend, not distance');
   check([...document.querySelectorAll('.proshared:not(.propersonal) th')].map(cell=>cell.textContent).join(',')
-    ==='Support,Patch,Birders,Distance','approved shared columns must render');
+    ==='Patch,Birders,Distance','approved shared columns must render');
   check(!document.querySelector('[data-pro-shared] .pro-member'),
     '33-member destination must stay compact instead of eagerly enumerating birders');
   const patchLink=document.querySelector('[data-pro-shared] .hslink'), style=getComputedStyle(patchLink);
@@ -85,14 +85,20 @@ module.exports = async function patchesForwardLayout(scan) {
   check(tableViewport.tabIndex===0 && tableViewport.getAttribute('aria-label'),
     'wide shared table must be a named keyboard-focusable scrolling region');
   tableViewport.scrollLeft=tableViewport.scrollWidth;
-  const lastCell=rowsNow()[0].cells[3].getBoundingClientRect();
+  const lastCell=rowsNow()[0].cells[2].getBoundingClientRect();
   const visibleTable=tableViewport.getBoundingClientRect();
   check(lastCell.left>=visibleTable.left-.5 && lastCell.right<=visibleTable.right+.5,
     'the complete Distance column must be reachable, not clipped');
   tableViewport.scrollLeft=0;
   const firstCell=rowsNow()[0].cells[0].getBoundingClientRect();
   check(firstCell.left>=visibleTable.left-.5 && firstCell.right<=visibleTable.right+.5,
-    'the complete Rank column must remain reachable after returning to the start');
+    'the complete Patch column must remain reachable after returning to the start');
+  const countButton=rowsNow()[0].querySelector('.pro-birders'), countStyle=getComputedStyle(countButton);
+  check(countStyle.borderTopStyle==='solid' && parseFloat(countStyle.borderTopWidth)>=1
+    && countStyle.textDecorationLine==='none' && countButton.getBoundingClientRect().height>=44,
+    'exact birder count keeps its outlined non-underlined touch target');
+  check(document.querySelectorAll('#proSharedMap [data-pin-place]').length===rowsNow().length,
+    'the map has the same number of numbered public destinations as the visible table');
   window.scrollTo(0,0);
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const pro=scan('F1633 F1634 F1635 shared and individual Pro Patches');

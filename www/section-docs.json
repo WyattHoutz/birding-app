@@ -179,12 +179,12 @@
       ]
     },
     "patchBtn": {
-      "introduction": "Personal Pro Patches show repeat use by curated regional birders. Shared Pro Destinations independently combine their recent public-hotspot checklist evidence.",
+      "introduction": "Birder Patches show repeat use by curated regional birders. Popular Patches independently combine their recent public-hotspot checklist evidence and share numbered references with the map.",
       "report": "## 💪 Pro patches — Where the top 100 actually bird",
       "summary": "Separate personal repeat patches and shared 30-day destinations for a selectable current-region cohort; acquired public evidence is not complete personal history.",
       "inputs": [
-        "The verified current-year regional species leaderboard: first 100, 200, 250 (default), 500 or 1,000 displayed birders, not a rank-number cutoff",
-        "Device-cached dated public checklist feeds over 30, 60, 90 (default) or 365 complete dates; capped parent dates query every administrative child, never only Home counties",
+        "The verified current-year regional species leaderboard: first 100, 200 (default), 250, 500 or 1,000 displayed birders, not a rank-number cutoff",
+        "Device-cached dated public checklist feeds over 30, 60 or 90 (default) complete dates, never before January 1. Cached recent evidence appears first, followed by older backfill; capped parent dates query every administrative child, never only Home counties",
         "eBird's ref/hotspot index, to tell a hotspot from a personal pin",
         "Recorded dates, exact checklist IDs and attributable identities; bounded observation-linked exact-checklist validation can recover some missing evidence"
       ],
@@ -192,11 +192,11 @@
         "Personal patches require at least two distinct checklists at a public hotspot. Select most recorded checklist visits, then latest recorded observation date, then stable hotspot name and identity; print checklist and distinct-date counts rather than claim proven preference.",
         "Shared destinations use all attributable visits in the latest 30 complete dates, not personal winners. Require at least two contributors; score is sum(sqrt(each contributor's checklist count)), ordered at full precision, then contributor count, checklist count, name and ID.",
         "All and the configured mileage radius filter already-qualified places without changing scores or substituting a nearby personal runner-up. Distance sorting preserves shared rank identities; personal ranks remain actual eBird ranks.",
-        "Show ten rows initially in each list; Show more reveals the next ten without changing qualification. Contributor buttons open owned birder details; hotspot names open Stakeout Patches.",
+        "Popular Patches initially shows ten rows and matching mapped locations; Show more patches below its table reveals the next ten without restarting acquisition. Birder Patches shows 100 rows initially and adds 100. Contributor buttons open owned birder details; hotspot names open Stakeout Patches.",
         "History resumes from verified device checkpoints, refreshes the latest three dates daily and older dates weekly. The archived Python report retains its historical Wilson-bound/lift calculation; that is not the app's personal or shared ordering."
       ],
       "limits": [
-        "No unplaced-person block is shown. Missing public evidence is not no patch or inactivity. Requested dates, acquired dates, unresolved caps and source-limited reconciliation are disclosed; even uncapped feeds omit directly readable checklists.",
+        "No unplaced-person block is shown. Missing public evidence is not no patch or inactivity. The loading panel distinguishes recent-base acquisition, older backfill, reconciliation, retained refresh, paused work and errors. Its date progress is not an overall completeness percentage. Requested dates, acquired dates, unresolved caps and source-limited reconciliation are disclosed; even uncapped feeds omit directly readable checklists.",
         "The selected navbar region is the only area authority. A historical two-county bundle or another region's leaderboard never substitutes for unavailable current-region evidence.",
         "Only explicit matching profile IDs or unique normalized roster names attribute evidence. An unmatched explicit ID cannot fall back to a name; ambiguous names are excluded. This is not a native eBird leaderboard or proven superior recommendation baseline."
       ]

@@ -3908,22 +3908,41 @@
        background are stripped, the type is inherited so it matches the card,
        and the underline does the work of saying it is tappable. */
     .prosharedwrap { max-width: 100%; overflow-x: auto; }
-    .proshared { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: min(calc(13px * var(--s)), 18px); }
-    .proshared th, .proshared td { padding: 6px 4px; text-align: left; vertical-align: top; }
-    .proshared th, .proshared td { overflow-wrap: anywhere; }
+    .proshared { width: 100%; border-collapse: collapse; font-size: calc(17px * var(--s)); }
+    .proshared th, .proshared td { padding: 10px 3px; text-align: left; vertical-align: top; }
+    .proshared th { font-size: calc(13px * var(--s)); color: var(--muted); }
+    .proshared th, .proshared td { overflow-wrap: normal; word-break: normal; }
     .proshared td { border-top: 1px solid var(--line); }
     .proshared .hslink, .proshared .pro-member { font-size: inherit; }
     .proshared .hslink { color: var(--accent); font-weight: 700; text-decoration: none; }
     .proshared .patchwho, .pro-birders { font: inherit; }
-    .pro-birders { border: 0; background: none; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; }
-    .prosignal { display: inline-flex; flex-direction: column; align-items: center; border: 1px solid currentColor;
-      border-radius: 7px; padding: 3px; color: var(--safe-blue); max-width: 100%; font-weight: 700; }
-    .prosignal svg { width: 3em; max-width: 100%; height: 1.2em; }
+    .pro-birders { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center;
+      gap: 4px; width: calc(57px * var(--s)); max-width: 100%; min-height: 44px;
+      border: 1px solid currentColor; border-radius: 9px; background: var(--card); padding: 4px;
+      color: var(--link); text-decoration: none; font-weight: 700; line-height: 1.2; cursor: pointer; }
+    .pro-birders svg { width: calc(19px * var(--s)); height: calc(20px * var(--s)); flex: none; }
+    .pro-patch-name { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+    .pro-patch-name .hslink { flex: 1 1 140px; }
+    .pro-patch-name .hsnum { --pin: #0072b2; width: calc(28px * var(--s));
+      height: calc(28px * var(--s)); font-size: calc(14px * var(--s)); }
+    .proshared .pro-distance { text-align: right; white-space: nowrap; font-weight: 800;
+      line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .pro-distance small { display: block; font-size: calc(12px * var(--s)); color: var(--muted); }
+    .proshared tr[aria-current="true"] { background: color-mix(in srgb, var(--safe-blue) 10%, var(--card)); }
     .propersonal th:first-child { width: 12%; }
     .propersonal th:last-child { width: 20%; }
-    .proshared:not(.propersonal) th:first-child { width: 21%; }
-    .proshared:not(.propersonal) th:nth-child(3) { width: 18%; }
-    .proshared:not(.propersonal) th:last-child { width: 20%; }
+    .proshared:not(.propersonal) th:nth-child(2),
+    .proshared:not(.propersonal) th:last-child { width: calc(66px * var(--s)); }
+    .proscope { display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(140px * var(--s))), 1fr)); gap: 10px; }
+    .proscope label { min-width: 0; font-size: calc(13px * var(--s)); font-weight: 650; }
+    .proscope select { display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 5px; }
+    .proload { margin: 12px 0 16px; padding: 12px; border: 1px solid var(--safe-blue);
+      border-left-width: 4px; border-radius: 10px; background: color-mix(in srgb, var(--safe-blue) 6%, var(--card)); }
+    .proload-phase { font-weight: 750; line-height: 1.3; }
+    .proload progress { display: block; width: 100%; height: 10px; margin: 10px 0; accent-color: var(--safe-blue); }
+    .proload progress[hidden] { display: none; }
+    .proload .status { margin: 6px 0 0; }
     .pro-member { color: var(--link); }
     .propatchlist > li { padding: 10px 0; }
     .propatchlist .patchwho { font-size: inherit; }
@@ -5061,10 +5080,14 @@
          board at all. That fact is printed, not implied. -->
     <section class="panel">
       <h2>💪 Pro patches</h2>
-      <div class="row">
-        <button id="patchBtn">Load choice patches</button>
+      <!-- Retain the loader anchor for section registration, not a visible manual-load action. -->
+      <button id="patchBtn" hidden>Load choice patches</button>
+      <div id="proScopeControls"></div>
+      <div id="proLoadPanel" class="proload" role="region" aria-label="Pro Patches loading status">
+        <div id="proPhase" class="proload-phase" role="status" aria-live="polite">Preparing Pro Patches</div>
+        <progress id="proProgress" aria-label="Acquired history dates"></progress>
+        <div id="patchStatus" class="status">Current-year public evidence is source-limited, not complete personal history.</div>
       </div>
-      <div id="patchStatus" class="status">Where the hundred busiest birders in these counties actually spend their effort — ranked by how disproportionately they choose a place, not by how many checklists it holds.</div>
       <div id="patchLead" class="patchlead"></div>
       <div id="patchResults"></div>
       <!-- The per-birder SUB-PAGE, and the actual feature: the leaderboard is
@@ -5756,7 +5779,7 @@
     "at": "patchBtn",
     "icon": "💪",
     "title": "Pro patches",
-    "subtitle": "Curated patches and shared destinations",
+    "subtitle": "Popular and birder patches",
     "needs": "county",
     "group": "Rankings"
   },
@@ -6224,7 +6247,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.28.0';
+      var APP_VERSION = '2.29.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -40834,16 +40857,64 @@
       }
       var PRO_COHORT_KEY='ebird_pro_cohort_v1', PRO_WINDOW_KEY='ebird_pro_window_v1';
       function proPatchCohort() {
-        var value=Number(localStorage.getItem(PRO_COHORT_KEY) || 250);
-        return [100,200,250,500,1000].indexOf(value)>=0 ? value : 250;
+        var value=Number(localStorage.getItem(PRO_COHORT_KEY) || 200);
+        return [100,200,250,500,1000].indexOf(value)>=0 ? value : 200;
       }
       function proPatchWindow() {
         var value=Number(localStorage.getItem(PRO_WINDOW_KEY) || 90);
-        return [30,60,90,365].indexOf(value)>=0 ? value : 90;
+        return [30,60,90].indexOf(value)>=0 ? value : 90;
+      }
+      function renderProScopeControls() {
+        var host=$('proScopeControls'), selection=JSON.stringify([proPatchCohort(),proPatchWindow()]);
+        if (host.dataset.selection===selection) return;
+        host.dataset.selection=selection;
+        host.innerHTML='<div class="proscope"><label>Birders<select id="proCohort">'
+          +[100,200,250,500,1000].map(function (n) {
+            return '<option value="'+n+'"'+(n===proPatchCohort() ? ' selected' : '')+'>First '+n+' birders</option>';
+          }).join('')+'</select></label><label>Days (target)<select id="proWindow">'
+          +[30,60,90].map(function (n) {
+            return '<option value="'+n+'"'+(n===proPatchWindow() ? ' selected' : '')+'>'+n+' days</option>';
+          }).join('')+'</select></label></div>'
+          +'<p class="hint">Up to 30 recent days first, then older history toward the target; never before January 1. '
+          +'Popular Patches keeps its recent-30-date window.</p>';
+        $('proCohort').onchange=function () {
+          localStorage.setItem(PRO_COHORT_KEY,this.value);
+          _proDestinationRows=10;_proPersonalRows=100;loadChoicePatches();
+        };
+        $('proWindow').onchange=function () {
+          localStorage.setItem(PRO_WINDOW_KEY,this.value);
+          _proDestinationRows=10;_proPersonalRows=100;loadChoicePatches();
+        };
+      }
+      function setProProgress(phase,title,coverage) {
+        $('proLoadPanel').dataset.phase=phase;
+        $('proPhase').textContent=title;
+        var progress=$('proProgress'), active=['roster','cache','base','backfill','reconcile'].indexOf(phase)>=0;
+        progress.hidden=!active && !(coverage && coverage.requested>0);
+        progress.setAttribute('aria-label','Acquired history dates, not complete personal history');
+        if (coverage && coverage.requested>0) {
+          progress.max=coverage.requested;
+          progress.value=coverage.scanned;
+        } else progress.removeAttribute('value');
+      }
+      function proHistoryProgress(data) {
+        var c=data.coverage;
+        if (!data.acquiring) {
+          setProProgress('ready','Ready to view · history remains source-limited',c);
+        } else if (c && c.reconciling) {
+          setProProgress('reconcile','Checking additional public evidence',c);
+        } else if (c && c.baseRequested>0 && c.baseScanned>=c.baseRequested && c.requested>c.baseRequested) {
+          setProProgress('backfill','Recent base available · backfilling older history',c);
+        } else if (c && c.baseRequested>0 && c.baseScanned>=c.baseRequested) {
+          setProProgress('reconcile','Recent base available · finishing history checks',c);
+        } else {
+          setProProgress('base','Loading recent history',c);
+        }
       }
       async function liveChoicePatchData(scope, work) {
         scope = scope || activeScope();
-        var now=Date.now(), wanted=ProHistory.dates(now,proPatchWindow()), region=scope.effectiveRegion;
+        var now=Date.now(), year=new Date(now).getFullYear();
+        var wanted=ProHistory.currentYearDates(now,proPatchWindow()), region=scope.effectiveRegion;
         var cohort=proPatchCohort(), profile=bcProfile(), identity=identityRevision(), windowDays=proPatchWindow();
         function current() {
           return workCurrent(work) && scopeCurrent(scope) && profile===bcProfile()
@@ -40851,10 +40922,11 @@
         }
         var inputs=await Promise.all([
           fetchRank({key:'pro-'+region,region:region,max:cohort,rowLimit:cohort,metric:'spp',
-            alive:current},new Date(now).getFullYear(),''),
+            alive:current},year,''),
           loadHotspotIndex(region,work)
         ]);
         if (!current()) throw queueCancelledError(work);
+        setProProgress('cache','Reading cached recent history',null);
         var board=inputs[0], hotspots=inputs[1], store=proHistoryStore();
         var prefix=profile+':'+region+':', savedDays=[], recovered=[], recoveryRecords={};
         var oldestRetained=ProHistory.dates(now,365).pop();
@@ -40875,18 +40947,9 @@
           }
           if (!current()) throw queueCancelledError(work);
         }
-        for (var date of wanted) {
-          var cached=await store.getJson(prefix+region+':'+date);
-          if (ProHistory.validDay(cached,region,date)) savedDays.push(cached);
-          var recovery=await store.getJson(prefix+'recovery:'+date);
-          if (recovery && recovery.v===1 && recovery.region===region && recovery.date===date
-              && Array.isArray(recovery.rows) && Array.isArray(recovery.pending)) {
-            recoveryRecords[date]=recovery;
-            recovered=ProHistory.merge([recovered,recovery.rows]);
-          }
-        }
-        var latest=null, recoveryStatus=(recovered.length ? recovered.length+' cached validated additional lists; ' : '')
-          +'source-limited; dated feeds can omit directly readable checklists';
+        var latest=null, reconciling=false;
+        var recoveryStatus='Source-limited; dated feeds can omit directly readable checklists';
+        var recentDates=new Set(ProHistory.currentYearDates(now,30));
         function project(progress) {
           if (!current()) return;
           var days=progress.days, rows=ProHistory.merge(days.map(function (day) { return day.rows; }).concat([recovered]));
@@ -40901,12 +40964,13 @@
               rank:ownerBoard.length===1 ? ownerBoard[0].rank : null};
             data.ownerBirder=projectChoicePatchData({rows:[ownerRow]},[part],scope,true).birders[0];
           }
-          var recentDates=new Set(ProHistory.dates(now,30));
           data.destinations=projectChoicePatchData(board,[Object.assign({},part,{rows:rows.filter(function (row) {
             return recentDates.has(String(row.isoObsDate || '').slice(0,10));
           })})],scope);
           data.coverage={scanned:days.length,requested:wanted.length,
             partial:days.filter(function (day) { return !day.resolved; }).length,
+            baseScanned:days.filter(function (day) {return recentDates.has(day.date);}).length,
+            baseRequested:recentDates.size,reconciling:reconciling,
             from:wanted[wanted.length-1],to:wanted[0],calls:progress.calls,
             rosterRead:board.readAt || board.date || 'unknown',
             observationRecovery:recoveryStatus};
@@ -40914,7 +40978,21 @@
           latest=data;
           renderChoicePatchData(data);
         }
-        project({days:savedDays,calls:0});
+        for (var date of wanted) {
+          if (!current()) throw queueCancelledError(work);
+          var cached=await store.getJson(prefix+region+':'+date);
+          var usable=ProHistory.validDay(cached,region,date);
+          if (usable) savedDays.push(cached);
+          var recovery=await store.getJson(prefix+'recovery:'+date);
+          if (recovery && recovery.v===1 && recovery.region===region && recovery.date===date
+              && Array.isArray(recovery.rows) && Array.isArray(recovery.pending)) {
+            recoveryRecords[date]=recovery;
+            recovered=ProHistory.merge([recovered,recovery.rows]);
+          }
+          var recentUseful=usable && cached.rows.length && recentDates.has(date);
+          if (recentUseful || date===wanted[Math.min(30,wanted.length)-1]) project({days:savedDays.slice(),calls:0});
+        }
+        if (wanted.length>30) project({days:savedDays,calls:0});
         var lastRequest=0;
         var result=await ProHistory.scan({region:region,days:wanted.length,now:now,current:current,
           get:function (key) { return store.getJson(prefix+key); },
@@ -40949,6 +41027,7 @@
           var recoveryDates=Array.from(new Set(pendingDates.concat(wanted.slice(0,3)))), detailBudget=12;
           var rosterNames=new Set(latest.birders.map(function (birder) {return patchNameKey(birder.n);}));
           recoveryStatus='Bounded observation reconciliation in progress; not exhaustive';
+          reconciling=true;
           project(result);
           for (var recoveryDate of recoveryDates) {
             if (!current()) throw queueCancelledError(work);
@@ -40998,6 +41077,7 @@
             +' pending readers retained for resume; source-limited, not complete history';
           project(result);
         }
+        reconciling=false;
         latest.acquiring=false;
         return latest;
       }
@@ -41098,7 +41178,7 @@
 
       function patchDistMi(row) {
         var h = activeSavedBase();
-        if (!h || row.lat == null || row.lng == null || !isFinite(row.lat) || !isFinite(row.lng)) return null;
+        if (!h || !proPatchCoordinates(row)) return null;
         return haversineMi(h.lat, h.lng, row.lat, row.lng);
       }
       function proPatchLeaders(d) {
@@ -41140,29 +41220,56 @@
       }
       function proPatchDistance(row) {
         var distance=patchDistMi(row);
-        return distance == null ? 'Unknown' : distance.toFixed(1) + ' mi';
+        return distance == null ? 'Unknown' : distance.toFixed(1) + '<small>mi</small>';
       }
-      var _proDestinationRows=10, _proPersonalRows=100, _proRenderedContext='';
+      function proPatchCoordinates(row) {
+        return row && Number.isFinite(row.lat) && Number.isFinite(row.lng)
+          && Math.abs(row.lat)<=90 && Math.abs(row.lng)<=180;
+      }
+      var _proDestinationRows=10, _proPersonalRows=100, _proRenderedContext='', _proSelectedPatch='';
       function proViewContext() {
         return JSON.stringify([activeScope().cacheIdentity,activeScope().generation,
           bcProfile(),identityRevision(),activeSavedBase(),chaseMaxMi(),proPatchCohort(),proPatchWindow()]);
       }
-      function proSignalHtml(group) {
-        var count=group.members.length, level=count>=10 ? 'High' : count>=5 ? 'Medium' : 'Low';
-        var birds=level==='High' ? 3 : level==='Medium' ? 2 : 1;
-        var path='M-12 -5 L-8 -4 -3 -1 -1 -3 0 -5 1 -3 3 -1 8 -4 12 -5 8 0 3 2 1 3 0 7 -1 3 -3 2 -8 0Z';
-        return '<span class="prosignal" title="'+level+' observed participation support; '
-          +count+' attributable birders, not probability or destination quality">'
-          +'<svg viewBox="0 0 78 22" fill="currentColor" aria-hidden="true" focusable="false">'
-          +Array.from({length:birds},function (_,i) {
-            return '<path d="'+path+'" transform="translate('+(birds===1 ? 39 : birds===2 ? 25+i*28 : 13+i*26)+' 10) scale(.8)"/>';
-          }).join('')+'</svg><span>'+level+'</span></span>';
+      function proBirderCount(group) {
+        return '<button type="button" class="pro-birders" id="pro-members-'+esc(encodeURIComponent(group.patch.locId))+'"'
+          +' data-pro-members="'+esc(group.patch.locId)+'" aria-label="View '+group.members.length
+          +' birders for '+esc(group.patch.name)+'">'
+          +'<svg viewBox="0 0 32 28" fill="none" stroke="currentColor" stroke-width="2"'
+          +' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+          +'<path d="M5 11 8 3h5l1 9M27 11 24 3h-5l-1 9M13 7h6M13 12h6"/>'
+          +'<circle cx="8" cy="18" r="6"/><circle cx="24" cy="18" r="6"/><path d="M14 18h4"/></svg>'
+          +'<span>'+group.members.length+'</span></button>';
+      }
+      function renderProMap(groups) {
+        var host=$('proSharedMap');
+        if (!host) return;
+        var points=groups.map(function (group,index) {
+          var patch=group.patch;
+          return {lat:patch.lat,lng:patch.lng,num:index+1,locName:patch.name,placeKey:patch.locId,
+            onSelect:function () {
+              _proSelectedPatch=patch.locId;
+              $('patchResults').querySelectorAll('[data-pro-shared]').forEach(function (row) {
+                if (row.dataset.proShared===patch.locId) {
+                  row.setAttribute('aria-current','true');
+                  row.scrollIntoView({block:'center',behavior:'smooth'});
+                  row.querySelector('.hslink').focus({preventScroll:true});
+                } else row.removeAttribute('aria-current');
+              });
+              $('proMapNote').textContent='Map marker '+(index+1)+': '+patch.name;
+            }};
+        }).filter(proPatchCoordinates);
+        host.hidden=!points.length;
+        if (points.length) renderMap(host,points,activeSavedBase(),false,'#0072b2');
+        else clearMap(host);
+        $('proMapNote').textContent=points.length+' of '+groups.length+' visible patches mapped. '
+          +(points.length<groups.length ? 'Missing or invalid locations remain in the table. ' : '')
+          +'Map numbers match the table; select a pin to find its row.';
       }
       function proSharedSheet(group, trigger) {
-        showExcludedSheet('pro-destination',group.patch.name,'Observed participation support, not probability or destination quality.',
-          '<p>'+esc(group.members.length)+' attributable birders in acquired Shared history. '
-          +'Low: 2-4; Medium: 5-9; High: 10 or more. Counts may grow as history is acquired. '
-          +'Shared order uses diminishing-return checklist participation, not these bands.</p><ol>'
+        showExcludedSheet('pro-destination',group.patch.name,'Birders with attributable public evidence, not probability or destination quality.',
+          '<p>'+esc(group.members.length)+' attributable birders in acquired Popular Patches history. '
+          +'Counts may grow as history is acquired. Patch order uses diminishing-return participation, not count alone.</p><ol>'
           +group.members.slice().sort(function (a,b) {return a.r-b.r || a.n.localeCompare(b.n) || a.id.localeCompare(b.id);})
             .map(function (birder) {
               return '<li><span>#'+esc(birder.r)+'</span> <button type="button" class="patchwho pro-member"'
@@ -41189,6 +41296,7 @@
           });
         }
         var focus=document.activeElement, focusId=focus && focus.id;
+        clearMap($('proSharedMap'),true);
         var template=document.createElement('template');template.innerHTML=html;
         var retained=new Map();
         box.querySelectorAll('[data-pro-shared], [data-pro-birder]').forEach(function (row) {
@@ -41208,11 +41316,17 @@
       }
       function renderRegionChoicePatches(d) {
         if (d.region !== activeScope().effectiveRegion || d.viewContext && d.viewContext!==proViewContext()) return false;
+        renderProScopeControls();
+        proHistoryProgress(d);
         if (d.acquiring && !d.grand && _renderedChoicePatchData && _renderedChoicePatchData.grand
             && _proRenderedContext===proViewContext()) {
           $('patchStatus').textContent='Refreshing acquired history; previous results retained from '
             +_renderedChoicePatchData.generated+'. Requested coverage is not yet complete.';
           return true;
+        }
+        if (_proRenderedContext!==proViewContext()) {
+          clearMap($('proSharedMap'));
+          _proSelectedPatch='';
         }
         _proRenderedContext=proViewContext();
         _renderedChoicePatchData=d;
@@ -41249,27 +41363,24 @@
             {label:'Distance',cls:'sortbtn',data:{'pro-sort':'distance'},pressed:sort==='distance'},
             {label:'Rank',cls:'sortbtn',data:{'pro-sort':'rank'},pressed:sort==='rank'}
           ]})+'</div>';
-        var selection='<div class="row"><label>Curated cohort <select id="proCohort">'
-          +[100,200,250,500,1000].map(function (n) {
-            return '<option value="'+n+'"'+(n===proPatchCohort() ? ' selected' : '')+'>First '+n+' displayed birders</option>';
-          }).join('')+'</select></label><label>Personal history <select id="proWindow">'
-          +[30,60,90,365].map(function (n) {
-            return '<option value="'+n+'"'+(n===proPatchWindow() ? ' selected' : '')+'>'+n+' days</option>';
-          }).join('')+'</select></label></div>';
-        var table='<h3>Shared Pro Destinations</h3><p class="hint">Latest 30 complete dates only; '
-          +'Personal history below does not extend this window. Support describes acquired participation, '
-          +'not quality, probability or independent trips.</p>'+(shared.length
-          ? '<div class="prosharedwrap" role="region" aria-label="Shared Pro Destinations" tabindex="0">'
-            +'<table class="proshared"><thead><tr><th scope="col">Support</th><th scope="col">Patch</th>'
+        var visibleShared=shared.slice(0,_proDestinationRows);
+        var table='<h3>Popular Patches</h3><p class="hint">Latest 30 complete dates, capped at January 1. '
+          +'Ordered by activity, not simply the number of birders; acquired history remains source-limited.</p>'+(shared.length
+          ? '<div id="proSharedMap" role="region" aria-label="Popular Patches map"></div>'
+            +'<p id="proMapNote" class="hint" role="status"></p>'
+            +'<div class="prosharedwrap" role="region" aria-label="Popular Patches" tabindex="0">'
+            +'<table class="proshared"><thead><tr><th scope="col">Patch</th>'
             +'<th scope="col">Birders</th><th scope="col">Distance</th></tr></thead><tbody>'
-            +shared.slice(0,_proDestinationRows).map(function (group) {
-              return '<tr data-pro-shared="'+esc(group.patch.locId)+'" data-pro-rank="'+group.rank+'"><td>'+proSignalHtml(group)+'</td><td>'
-                +stakeHotspotLink(group.patch.locId,group.patch.name,true)+'</td><td>'
-                +'<button type="button" class="pro-birders" data-pro-members="'+esc(group.patch.locId)+'">'
-                +group.members.length+' birders</button></td><td>'+proPatchDistance(group.patch)+'</td></tr>';
+            +visibleShared.map(function (group,index) {
+              return '<tr data-pro-shared="'+esc(group.patch.locId)+'" data-pro-rank="'+group.rank+'"'
+                +(group.patch.locId===_proSelectedPatch ? ' aria-current="true"' : '')+'><td><div class="pro-patch-name">'
+                +'<span class="hsnum" aria-label="'+(proPatchCoordinates(group.patch) ? 'Map marker ' : 'Patch without map location ')
+                +(index+1)+'">'+(index+1)+'</span>'
+                +stakeHotspotLink(group.patch.locId,group.patch.name,true)+'</div></td><td>'
+                +proBirderCount(group)+'</td><td class="pro-distance">'+proPatchDistance(group.patch)+'</td></tr>';
             }).join('')+'</tbody></table></div>'
-            +(shared.length>_proDestinationRows ? '<button id="proMoreDestinations" type="button">Show more destinations</button>' : '')
-          : '<p class="hint">No shared destinations in the acquired 30-day evidence.</p>');
+            +(shared.length>_proDestinationRows ? '<button id="proMoreDestinations" type="button">Show more patches</button>' : '')
+          : '<p class="hint">No Popular Patches qualify in the acquired recent-30-date evidence.</p>');
         function personalRow(birder, own) {
             var row=birder.best;
             return '<tr id="'+esc(proPatchTarget(birder.id))+'" data-pro-birder="'+esc(birder.id)+'"'
@@ -41277,7 +41388,7 @@
                 : '<span aria-label="Leaderboard rank unknown">—</span>')+'</td><td>'
               +'<button type="button" class="patchwho" data-birder="'+esc(birder.id)+'">'
               +esc(own ? 'You' : birder.n)+'</button></td><td>'+stakeHotspotLink(row.locId,row.name,true)
-              +'</td><td>'+proPatchDistance(row)+'</td></tr>';
+              +'</td><td class="pro-distance">'+proPatchDistance(row)+'</td></tr>';
         }
         var owner=d.ownerBirder, owned=owner && proPatchLeaders({birders:[owner],places:d.places,grand:d.grand})[0];
         if (owner) shown=shown.filter(function (birder) {return birder.id!==owner.id;});
@@ -41287,37 +41398,33 @@
           : !owned ? 'You: no repeat-qualified public patch in acquired history.'
           : 'You: your acquired repeat patch is outside this distance filter or its distance is unknown.';
         $('patchLead').innerHTML='';
-        paintProResults(selection+controls+table+'<h3>Personal Pro Patches</h3>'
+        paintProResults(controls+table+'<h3>Birder Patches</h3>'
           +'<p class="hint">One most-used repeat patch per birder, not every visited hotspot. '
           +'History is acquired progressively; a longer request does not prove complete coverage.</p>'
           +(!ownVisible ? '<p class="hint" data-pro-you-empty>'+esc(ownEmpty)+'</p>' : '')
-          +'<div class="prosharedwrap" role="region" aria-label="Personal Pro Patches" tabindex="0">'
+          +'<div class="prosharedwrap" role="region" aria-label="Birder Patches" tabindex="0">'
           +'<table class="proshared propersonal"><thead><tr><th scope="col">Rank</th><th scope="col">Birder</th>'
-          +'<th scope="col">Hotspot</th><th scope="col">Distance</th></tr></thead><tbody>'
+          +'<th scope="col">Patch</th><th scope="col">Distance</th></tr></thead><tbody>'
           +(ownVisible ? personalRow(owned,true) : '')
           +shown.slice(0,_proPersonalRows).map(function (birder) {return personalRow(birder,false);}).join('')
           +'</tbody></table></div>'
           +(shown.length
             ? ''
-            : '<p class="hint">No repeat-qualified personal patches in this distance scope.</p>')
-            +(shown.length>_proPersonalRows ? '<button id="proMorePersonal" type="button">Show more personal patches</button>' : '')
+            : '<p class="hint">No repeat-qualified Birder Patches in this distance scope.</p>')
+            +(shown.length>_proPersonalRows ? '<button id="proMorePersonal" type="button">Show more birder patches</button>' : '')
         );
+        renderProMap(visibleShared);
         $('patchResults').querySelectorAll('[data-pro-members]').forEach(function (button) {
           button.onclick=function () {
             var group=shared.find(function (item) {return item.patch.locId===button.dataset.proMembers;});
             if (group) proSharedSheet(group,button);
           };
         });
-        $('proCohort').onchange=function () {
-          localStorage.setItem(PRO_COHORT_KEY,this.value);
-          _proDestinationRows=10;_proPersonalRows=100;loadChoicePatches();
-        };
-        $('proWindow').onchange=function () {
-          localStorage.setItem(PRO_WINDOW_KEY,this.value);
-          _proDestinationRows=10;_proPersonalRows=100;loadChoicePatches();
-        };
         if ($('proMoreDestinations')) $('proMoreDestinations').onclick=function () {
+          var previous=_proDestinationRows;
           _proDestinationRows+=10;renderRegionChoicePatches(d);
+          var next=$('patchResults').querySelectorAll('[data-pro-shared]')[previous];
+          if (next) next.querySelector('.hslink').focus({preventScroll:true});
         };
         if ($('proMorePersonal')) $('proMorePersonal').onclick=function () {
           _proPersonalRows+=100;renderRegionChoicePatches(d);
@@ -41336,6 +41443,7 @@
           +' · read '+d.generated.slice(0,10)+' · incomplete personal history'
           +(d.coverage ? ' · '+d.coverage.scanned+'/'+d.coverage.requested+' dates acquired; '
             +d.coverage.partial+' unresolved capped dates; requested '+d.coverage.from+' to '+d.coverage.to
+            +(d.coverage.baseRequested>0 ? '; recent base '+d.coverage.baseScanned+'/'+d.coverage.baseRequested+' dates acquired' : '')
             +'; '+d.coverage.observationRecovery : '');
         return true;
       }
@@ -41571,7 +41679,7 @@
       // back button is told where it is rather than a second back affordance
       // being invented.
       var _patchOpen = '', _patchScroll = 0;
-      var PATCH_PARTS = ['patchLead', 'patchResults'];
+      var PATCH_PARTS = ['patchLead', 'patchResults', 'proScopeControls', 'proLoadPanel'];
       function patchOpenBirder(name) {
         var d = _renderedChoicePatchData || choicePatchData();
         if (!d) return false;
@@ -41621,42 +41729,59 @@
       function loadChoicePatches() {
         var scope=activeScope(), generation=++_proPatchGeneration;
         var context=proViewContext();
+        renderProScopeControls();
         var work=navWork('current-region Pro Patches'), navigation=work.navGeneration;
         var cancellation=work.cancelGeneration, savedBase=JSON.stringify(activeSavedBase());
         work.current=function () {
           return !!window.document && !_appUnloading && generation===_proPatchGeneration
             && navigation===_navGeneration && cancellation===_workCancelGeneration
-            && scopeCurrent(scope) && savedBase===JSON.stringify(activeSavedBase());
+            && scopeCurrent(scope) && savedBase===JSON.stringify(activeSavedBase())
+            && context===proViewContext();
         };
         var retained=_renderedChoicePatchData && _proRenderedContext===context;
         if (!retained) {
           patchCloseBirder();
+          clearMap($('proSharedMap'));
+          _proSelectedPatch='';
           _renderedChoicePatchData=null;
           _proDestinationRows=10;_proPersonalRows=100;
           $('patchLead').innerHTML=''; $('patchResults').innerHTML='';
         }
+        if (!ProHistory.currentYearDates(Date.now(),proPatchWindow()).length) {
+          setProProgress('empty','No completed dates this year yet',null);
+          $('patchStatus').textContent='Current-year history starts January 1. The first complete date is available after today.';
+          $('patchResults').innerHTML='<h3>Popular Patches</h3><p class="hint">No completed current-year dates yet.</p>'
+            +'<h3>Birder Patches</h3><p class="hint">No previous-year roster or history is substituted.</p>';
+          return Promise.resolve(null);
+        }
+        setProProgress('roster',retained ? 'Refreshing · results retained' : 'Loading current-year birders',null);
         $('patchStatus').textContent=retained
           ? 'Refreshing; results retained from '+_renderedChoicePatchData.generated+'. Acquisition is incomplete.'
           : 'Loading curated region roster and cached historical evidence…';
         return ensurePatchScope(scope).then(function () {
-          if (!workCurrent(work)) return null;
+          if (!workCurrent(work)) throw queueCancelledError(work);
           return liveChoicePatchData(scope,work);
         }).then(function (data) {
-          if (!data || !workCurrent(work)) return null;
+          if (!workCurrent(work)) throw queueCancelledError(work);
+          if (!data) return null;
           renderChoicePatchData(data);
           return data;
         }).catch(function (error) {
           if (generation!==_proPatchGeneration || context!==proViewContext()) return null;
           if (!workCurrent(work) || error && error.queueCancelled) {
+            setProProgress('paused','Acquisition paused',_renderedChoicePatchData && _renderedChoicePatchData.coverage);
             if (_renderedChoicePatchData) $('patchStatus').textContent+=' · acquisition paused/cancelled; retained results are incomplete.';
+            else $('patchStatus').textContent='Acquisition paused/cancelled. Reopen Pro Patches to resume.';
             return null;
           }
           dbg('warn','Pro Patches: '+((error && error.message) || error));
           if (_renderedChoicePatchData && _renderedChoicePatchData.region===scope.effectiveRegion) {
+            setProProgress('paused','Acquisition paused · results retained',_renderedChoicePatchData.coverage);
             $('patchStatus').textContent+=' · acquisition paused: '+netErr(error)+'. Reopen to resume retained dates.';
             return null;
           }
           $('patchStatus').textContent='Pro Patches unavailable for '+scope.label+': '+netErr(error);
+          setProProgress('error','Pro Patches unavailable',null);
           $('patchResults').innerHTML='<p class="hint">The current-region roster or bounded public evidence '
             +'could not be verified. No legacy county harvest is substituted.</p>';
           return null;
@@ -58280,7 +58405,7 @@
           ppteBtn: 'Matching county checklist evidence',
           massBtn: 'Matching local flock acquisition coverage',
           foyBtn: 'Matching regional annual-first history',
-          patchBtn: 'Matching county leaderboard hotspots',
+          patchBtn: 'Loading Popular and Birder Patches',
           cklBtn: 'Matching county complete-checklist coverage',
           bcBody: 'Matching regional migration baselines',
           todBtn: 'Matching county time-of-day evidence',
@@ -68034,6 +68159,7 @@
         patchRowsFor: patchRowsFor, patchLeaders: patchLeaders,
         projectChoicePatchData: projectChoicePatchData, proPatchLeaders: proPatchLeaders,
         proPatchShared: proPatchShared, renderRegionChoicePatches: renderRegionChoicePatches,
+        proHistoryStore: proHistoryStore, proViewContext: proViewContext,
         renderChoicePatchData: renderChoicePatchData, patchDistMi: patchDistMi,
         applyPatchCountyBoards: applyPatchCountyBoards,
         patchOpenBirder: patchOpenBirder, patchCloseBirder: patchCloseBirder,

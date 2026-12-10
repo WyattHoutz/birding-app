@@ -15,6 +15,41 @@ function harness(overrides={}) {
     fetchDay:async(region,date)=>{calls.push([region,date]);return [row(date.endsWith('07')?1:2,date)];},
     children:async()=>[],progress:async()=>{},...overrides}};
 }
+test('F1676 current-year dates stop at January 1 across leap years and calendar transitions',()=>{
+  assert.deepEqual(Pro.currentYearDates(new Date(2027,0,1,12),90),[]);
+  assert.deepEqual(Pro.currentYearDates(new Date(2027,0,2,12),90),['2027-01-01']);
+  const leap=Pro.currentYearDates(new Date(2028,2,1,12),90);
+  assert.equal(leap.length,60);
+  assert.equal(leap[0],'2028-02-29');
+  assert.equal(leap.at(-1),'2028-01-01');
+  const spring=Pro.currentYearDates(new Date(2026,2,9,12),90);
+  assert.equal(spring.length,67);
+  assert.equal(spring.at(-1),'2026-01-01');
+  assert.equal(Pro.currentYearDates(new Date(2026,10,2,12),90).length,90);
+  assert.equal(Pro.currentYearDates(new Date(2026,11,9,12),30).length,30);
+});
+test('F1676 capped parent publishes durable partial evidence before child acquisition without deleting retained rows',async()=>{
+  let live=true;
+  const events=[],h=harness({days:1,current:()=>live,
+    fetchDay:async(region,date)=>{
+      h.calls.push([region,date]);
+      return Array.from({length:2000},(_,i)=>row(i,date));
+    },
+    children:async()=>[{code:'US-WA-001'}],
+    progress:async progress=>{
+      events.push(structuredClone(progress));
+      assert.equal(h.calls.length,1,'first useful evidence must not wait for child requests');
+      assert.deepEqual(h.cache.get('US-WA:2026-12-07'),progress.days[0],'published evidence is durable');
+      live=false;
+    }});
+  h.cache.set('US-WA:2026-12-07',{v:1,region:'US-WA',date:'2026-12-07',resolved:false,
+    readAt:h.options.now-2*86400000,rows:[row(99999)]});
+  await assert.rejects(Pro.scan(h.options),/superseded/);
+  assert.equal(events.length,1);
+  assert.equal(events[0].days[0].resolved,false);
+  assert.equal(events[0].days[0].rows.length,2001,'a partial refresh cannot certify deletion of old evidence');
+  assert.equal(h.cache.has('US-WA-001:2026-12-07'),false);
+});
 test('F1645 cached dated history resumes without refetch and rejects failed or mismatched dates',async()=>{
   let projections=0;
   const h=harness({progress:async()=>{projections++;}});

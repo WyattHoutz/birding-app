@@ -18,6 +18,12 @@
     }
     return out;
   }
+  function currentYearDates(now, count) {
+    var today = new Date(now);
+    var available = (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
+      - Date.UTC(today.getFullYear(), 0, 1)) / 86400000;
+    return dates(now, Math.min(count, available));
+  }
   function compact(rows, date) {
     if (!Array.isArray(rows)) throw new Error('Unreadable dated checklist response');
     var seen = new Set();
@@ -82,7 +88,10 @@
         var fresh = day && !stale ? day : await read(options.region, date);
         if (!fresh.resolved) {
           // Retain the capped parent before cancellable child acquisition.
-          await retain(key, fresh);
+          var partial=Object.assign({},fresh,{rows:day ? merge([day.rows,fresh.rows]) : fresh.rows});
+          await retain(key, partial);
+          await options.progress({days:days.concat([partial]),requested:wanted.length,calls:calls});
+          current();
           var children = await options.children(options.region);
           if (!Array.isArray(children)) throw new Error('Administrative child catalog unavailable');
           var childDays = [];
@@ -152,6 +161,6 @@
         source:'observation-linked; exact checklist validated'};
     }).filter(Boolean);
   }
-  return {dates:dates,compact:compact,merge:merge,scan:scan,validDay:validDay,
+  return {dates:dates,currentYearDates:currentYearDates,compact:compact,merge:merge,scan:scan,validDay:validDay,
     destinations:destinations,reconcile:reconcile,nameKey:nameKey};
 }));
