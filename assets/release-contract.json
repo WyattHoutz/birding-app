@@ -50,8 +50,8 @@
       "id=\"dbgSaveConfig\"",
       "id=\"dbgDefaults\"",
       "id=\"dbgDurable\"",
-      "Shared Pro Destinations",
-      "Personal Pro Patches",
+      "Popular Patches",
+      "Birder Patches",
       "<script src=\"personal-list-backup.js\"></script>",
       "id=\"personalListBackup\"",
       "confirmAction('personal-lists-replace'",
@@ -180,6 +180,8 @@
   },
   "forbiddenText": {
     "index.html": [
+      "Shared Pro Destinations",
+      "Personal Pro Patches",
       "id=\"patchUnplaced\"",
       "function loadTripPlanner(",
       "function loadAllUnseen(",

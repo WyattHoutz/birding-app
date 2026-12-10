@@ -37,6 +37,34 @@ test('the checked-in public tree satisfies the release bundle contract', () => {
   assert.doesNotThrow(() => verifyBundle(PUBLIC_ROOT, version, contract));
 });
 
+test('F1672/F1673 the packaged bundle rejects restored Pro Patches names', () => {
+  const { verifyBundle } = require(bundleVerifierPath);
+  const production = JSON.parse(fs.readFileSync(releaseContractPath, 'utf8'));
+  const contract = {
+    requiredText: { 'index.html': production.requiredText['index.html'] },
+    forbiddenText: { 'index.html': production.forbiddenText['index.html'] },
+  };
+  const version = require(path.join(ROOT, 'package.json')).version;
+  const source = fs.readFileSync(path.join(PUBLIC_ROOT, 'index.html'), 'utf8');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bird-pro-names-'));
+  const file = path.join(root, 'index.html');
+  try {
+    fs.writeFileSync(file, source);
+    assert.doesNotThrow(() => verifyBundle(root, version, contract));
+    for (const [current, retired] of [
+      ['Popular Patches', 'Shared Pro Destinations'],
+      ['Birder Patches', 'Personal Pro Patches'],
+    ]) {
+      fs.writeFileSync(file, source.replaceAll(current, retired));
+      assert.throws(() => verifyBundle(root, version, contract),
+        error => error.message.includes('Missing required text in index.html: ' + current));
+      fs.writeFileSync(file, source + '\n' + retired);
+      assert.throws(() => verifyBundle(root, version, contract),
+        error => error.message.includes('Found forbidden text in index.html: ' + retired));
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('F1524 the bundle rejects missing checklist identity or totals and restored locality cues', () => {
   const { verifyBundle } = require(bundleVerifierPath);
   const production = JSON.parse(fs.readFileSync(releaseContractPath, 'utf8'));
