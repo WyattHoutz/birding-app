@@ -88215,7 +88215,7 @@ test('F1675 actual loading panel separates stages and date progress from source 
     A.renderRegionChoicePatches(d);
     assert.equal(app.$('proCohort').value,'200');
     assert.equal(app.$('proWindow').value,'90','removed saved targets migrate to the supported default');
-    assert.equal(app.$('patchBtn').hidden,true);
+    assert.equal(app.window.getComputedStyle(app.$('patchBtn').closest('.row')).display,'none');
     assert.deepEqual([...app.$('proWindow').options].map(option=>option.value),['30','60','90']);
     const coverage={scanned:2,requested:90,partial:1,baseScanned:2,baseRequested:30,
       from:'2026-09-10',to:'2026-12-08',observationRecovery:'Source-limited'};
@@ -88282,7 +88282,7 @@ test('F1676 actual cached recent base paints before older cache reads and comple
     assert.equal(app.$('proLoadPanel').dataset.phase,'roster');
     assert.equal(app.$('proProgress').hasAttribute('value'),false,'unknown roster work is indeterminate');
     assert.equal(app.$('proWindow').value,'90','controls are available before roster acquisition');
-    assert.equal(app.$('patchBtn').hidden,true);
+    assert.equal(app.window.getComputedStyle(app.$('patchBtn').closest('.row')).display,'none');
     releaseRoster();
     await waitFor(()=>heldRecent,'third recent cached date read');
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,1);
