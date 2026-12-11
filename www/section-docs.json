@@ -295,23 +295,26 @@
       ]
     },
     "destBtn": {
-      "introduction": "These are places with reported birds you still need for your selected personal list. This menu ranks eligible outings by how many needed birds they could add, using your chase settings and the available reports.",
+      "introduction": "These are eligible public hotspots with genuinely unseen opportunities or watched target birds. The target is ten qualifying places within your approved scope and chase budget, not ten guaranteed results.",
       "report": "## 🏞 Today’s patches — Top hotspots to visit",
-      "summary": "The places holding the most unseen birds, ranked by how many you would gain.",
+      "summary": "Recent genuinely unseen opportunities first, older unseen opportunities within seven days second, then Watch-only patches.",
       "inputs": [
         "county recent + notable feeds",
         "geo feeds around home",
-        "in Hawaii only, one bounded 30-day public-hotspot feed when fewer than four fresh choices remain"
+        "bounded seven-day direct public-hotspot evidence within the approved scope/radius",
+        "in Hawaii only, the existing sparse-list bounded 30-day public-hotspot fallback"
       ],
       "how": [
-        "Reports are clustered to a single place, then scored on unseen species count with rarities weighted up.",
+        "Outside Hawaii, genuinely unseen reports within the existing fresh window rank first, older genuine needs within seven days second, and Watch-only places last. A genuinely unseen watched bird is still a genuine need.",
+        "Within each tier, preserve the existing score and distance ordering: rarities weigh three and watched species weigh 0.25. Bird detail is alphabetical.",
         "Distance is measured from home, matching the report.",
         "Locations whose names explicitly identify an offshore, pelagic, moving-ferry, open-water, or strait trip leave this daily-drive board and remain available on the matching trip board.",
-        "Fresh two-day evidence always stays first. In Hawaii, a sparse list is filled to four when possible from older public-hotspot evidence, and every appended card states the age of that evidence."
+        "Hawaii retains its existing fresh-first sparse fallback and older-evidence labels."
       ],
       "limits": [
         "Ranked by birds, not by drive time — the top row can be an hour away.",
-        "Older evidence is a fallback, not a claim that the bird is still present; private and access-restricted places remain excluded.",
+        "Seven-day evidence is not a claim that the bird is still present; private and access-restricted places remain excluded.",
+        "Four visible initial results are not completion. Partial progress remains visible while bounded direct evidence is checked; genuinely fewer-than-ten, failed, paused or cancelled acquisition stays explicit. The bounded candidate scan is not an exhaustive directory census.",
         "Refresh keeps the last matching snapshot visible. If eBird is unavailable, the status explicitly labels those cached results instead of replacing them with a blank list."
       ]
     },

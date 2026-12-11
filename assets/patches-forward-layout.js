@@ -106,10 +106,23 @@ module.exports = async function patchesForwardLayout(scan) {
     && !['items','small','clipped','midword','crushed'].some(key=>(pro[key]||[]).length),
     'Pro controls and tables must fit: '+JSON.stringify(pro));
   const controls=[...document.querySelectorAll('#patchControls button')];
-  check(controls.length===4 && controls.every(button=>{
+  check(controls.length===7 && controls.every(button=>{
     const box=button.getBoundingClientRect();
     return box.width>0 && box.left>=0 && box.right<=innerWidth+.5;
   }),'all shared controls must remain visible within the viewport');
+  const personal=()=>[...document.querySelectorAll('.propersonal-list > li')];
+  check(personal().length===4 && !document.querySelector('.propersonal'),
+    'F1681 Birder Patches uses an accessible compact list instead of the wrapping table');
+  for (const row of personal()) {
+    const text=row.querySelector('.pro-inline').getBoundingClientRect();
+    const distance=row.querySelector('.pro-distance').getBoundingClientRect();
+    const nameStyle=getComputedStyle(row.querySelector('.patchwho'));
+    check(text.right<=distance.left+.5 && distance.right<=innerWidth+.5,
+      'F1681 inline content and right-aligned distance never overlap');
+    check(nameStyle.fontWeight==='400' && nameStyle.textDecorationLine==='none'
+      && !row.querySelector('br') && /2 checklists/.test(row.textContent),
+      'F1681 natural flow, labelled checklist count and normal non-underlined birder names');
+  }
   document.querySelector('[data-pro-members="LFAR"]').click();
   check(document.querySelectorAll('#appSheet .pro-member').length===33,'all 33 ranked birders remain available');
   const member=document.querySelector('#appSheet .pro-member'), name=member.textContent;
@@ -144,5 +157,41 @@ module.exports = async function patchesForwardLayout(scan) {
   // The offline harness owns cancellation; do not await intentionally blocked network.
   pending.catch(error=>{throw error;});
   A.cancelStalledWork();
+  A.showSection('sec-surgeBtn',{load:false});
+  const stamp=new Date(),pad=value=>String(value).padStart(2,'0');
+  const when=stamp.getFullYear()+'-'+pad(stamp.getMonth()+1)+'-'+pad(stamp.getDate())
+    +' '+pad(stamp.getHours())+':'+pad(stamp.getMinutes());
+  A.renderSurge([],[],[],[],[],{foy:'ok',foyRows:[{code:'amerob',name:'American Robin',date:A.todayStr()}],
+    suppressNotifications:true});
+  document.getElementById('surgeResults').innerHTML='<ul id="surgeFeed" class="obs card-sm surgefeed">'
+    +A.surgeAlertCard({kind:'foy',name:'American Robin',code:'amerob',
+      icon:window.BirdIcons.photoSlot('American Robin','amerob'),
+      when:when,time:Date.now(),why:'Representative bundled-image control'},0)+'</ul>';
+  const full=document.querySelector('#surgeFeed .thumb'),start=performance.now();
+  full.dataset.q='1';
+  full.innerHTML='<img class="birdpic" alt="American Robin" src="data:image/png;base64,invalid">';
+  A.updateRecentBirdGen();
+  const recent=document.querySelector('#recentBirdGenRows .thumb');
+  window.BirdIcons.hydratePhotos(document.getElementById('surgeFeed'));
+  window.BirdIcons.hydratePhotos(document.getElementById('recentBirdGenRows'));
+  async function decoded(slot) {
+    for(let i=0;i<100;i++){
+      const image=slot.querySelector('img');
+      if(image && image.complete && image.naturalWidth>0 && !image.classList.contains('isfallback'))return;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    throw new Error('F1682 cloned pending image must resolve to a useful bundled image');
+  }
+  check(recent,'F1682 actual Recent row exists independently of Full');
+  await Promise.all([decoded(full),decoded(recent)]);
+  const imageMs=performance.now()-start,loaded=recent.querySelector('img');
+  A.updateRecentBirdGen();
+  check(document.querySelector('#recentBirdGenRows .thumb')===recent
+    && recent.querySelector('img')===loaded,'F1682 presentation update retains decoded image node');
+  A.showMenu();
+  check(!document.getElementById('menuPanel').hidden,'F1682 decoded images do not block menu navigation');
+  A.showSection('sec-surgeBtn',{load:false});window.scrollTo(0,0);
+  out.push({...scan('F1682 Full and Recent bundled-image lifecycle'),
+    birdImageLifecycle:{fullDecoded:true,recentDecoded:true,retainedNode:true,settleMs:imageMs}});
   return out;
 };

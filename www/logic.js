@@ -1237,6 +1237,17 @@
     var base = opts.dailyDriveMi == null ? CONST.DAILY_DRIVE_MI : opts.dailyDriveMi;
     var top = opts.top == null ? CONST.TOP_DEST : opts.top;
     var scored = scoreDestinationClusters(nearRecent, opts.watch, opts.reportAs);
+    if (opts.todayPriority) {
+      scored.forEach(function (cluster) {
+        cluster.todayTier = opts.todayPriority(cluster.records);
+        cluster.species.sort(function (a, b) {
+          return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+      });
+      scored.sort(function (a, b) {
+        return a.todayTier - b.todayTier || b.score - a.score || a.distMi - b.distMi;
+      });
+    }
     var threshold = opts.radiusMi == null
       ? destinationRadius(scored, base, opts.chaseMaxMi, opts.minRows)
       : opts.radiusMi;
@@ -2907,7 +2918,29 @@
     if (profile.tierBaseRadiusMi != null) {
       destOpts.radiusMi = profile.tierBaseRadiusMi;
     }
-    var dest = destinations(nearRecentGo, destOpts);
+    var todayPool = nearRecentGo;
+    if (opts.todayRanking !== false && profile.stateCode !== 'US-HI') {
+      var sevenDayCutoff = snapMid
+        ? new Date(snapMid.getFullYear(), snapMid.getMonth(), snapMid.getDate() - 7).getTime()
+        : -Infinity;
+      todayPool = patchUnseen.filter(function (r) {
+        return inTargetCounties(r, countyLabels, countyCodes) && recMs(r) >= sevenDayCutoff &&
+          isPublicLocation(r) && isChaseable(r, patchStakeout);
+      });
+      var official = opts.officialEvidence;
+      var genuine = new Set(computeUnseen(todayPool, official ? official.species || {} : seen, {
+        personalEvidence: official,
+        excludeOwn: true, ownName: ownName
+      }));
+      destOpts.todayPriority = function (records) {
+        var tier = 2;
+        records.forEach(function (r) {
+          if (genuine.has(r)) tier = Math.min(tier, recMs(r) >= cutoff ? 0 : 1);
+        });
+        return tier;
+      };
+    }
+    var dest = destinations(todayPool, destOpts);
     var fallbackTarget = opts.destinationFallbackTarget == null
       ? destOpts.minRows : opts.destinationFallbackTarget;
     var fallbackRecs = [];
@@ -3076,6 +3109,7 @@
         };
       }),
       score: cluster.score, rare: cluster.rareCount,
+      todayTier: cluster.todayTier,
       dist: cluster.distMi == null || cluster.distMi === Infinity ? null : cluster.distMi
     };
     if (Number.isFinite(cluster.fallbackEvidenceDays)) {

@@ -208,7 +208,7 @@ const STUB_SPEC = {
   wxBtn:          { kind: 'weather',       host: 'wxForecast' },
   rankBtn:        { kind: 'ranking',       host: 'rankResults' },
   patchBtn:       { kind: 'patches',       host: 'patchResults',
-    expects: ['#patchResults .proshared [data-pro-members]', '#patchResults .propersonal .patchwho'] },
+    expects: ['#patchResults .proshared [data-pro-members]', '#patchResults .propersonal-list .patchwho'] },
   destBtn:        { kind: 'hotspot',       host: 'destResults', map: 'destMap',
     report: 'hi' },
   excBtn:         { kind: 'hotspot',       host: 'excResults', map: 'excMap',
@@ -4251,6 +4251,9 @@ const BOOTSTRAP = `
           obsDt: mockObservationDate(11), subId: 'S-TWITCH-3',
           userDisplayName: 'Representative observer', obsReviewed: true }
     ];
+    twitchRows.forEach(function (row) {
+      row.subnational1Code='US-WA';row.subnational2Code='US-WA-033';
+    });
     var acquiredAt = Date.now(), feedRows = {}, feedStates = {}, feedTimes = {};
     document.defaultView.BirdLogic.planFeeds(profile).filter(function (feed) {
       return feed.kind === 'notable';
@@ -4267,6 +4270,11 @@ const BOOTSTRAP = `
     });
     A.seedEbirdCache('data/obs/US-WA/recent/notable?back='
       + document.defaultView.BirdLogic.CONST.FETCH_BACK + '&detail=full&maxResults=10000', twitchRows);
+    (profile.counties || []).forEach(function (county) {
+      A.seedEbirdCache('data/obs/'+county.code+'/recent/notable?back='
+        +document.defaultView.BirdLogic.CONST.FETCH_BACK+'&detail=full&maxResults=10000',
+        twitchRows.filter(function (row) {return row.subnational2Code===county.code;}));
+    });
     twitchRows.forEach(function (row) {
       A.seedEbirdCache('product/checklist/view/' + row.subId, Object.assign({}, row, {
         comments: 'Representative checklist evidence.', obs: [row]

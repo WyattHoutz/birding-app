@@ -9881,14 +9881,14 @@ test('F1461 county Twitches use exact notable sources, scoped retention and aler
     const start=app.state.fetches.length;
     await A.refresh();
     const statePaths=app.state.fetches.slice(start).filter(url=>/data\/obs\/.*notable/.test(url));
-    assert.equal(statePaths.length,1);
-    assert.ok(statePaths[0].includes('/data/obs/US-WA/recent/notable'),
+    assert.ok(statePaths.length>=1);
+    assert.ok(statePaths.some(path=>path.includes('/data/obs/US-WA/recent/notable')),
       'authorized broader consumer uses the exact state route without rewriting shared Bird Gen feeds');
     assert.doesNotMatch(app.$('results').textContent,/Public CONFLICT|Public REJECTED/);
     await A.refresh();
     const stateLinks=[...app.$('results').querySelectorAll('a.rbalink')];
-    assert.ok(stateLinks.length&&stateLinks.every(link=>link.href.includes('/alert/rba/US-WA?')),
-      'ordinary state RBA links identify the selected state, not the nearest county');
+    assert.ok(stateLinks.length&&stateLinks.every(link=>/\/alert\/rba\/US-WA(?:-(?:033|061))?\?/.test(link.href)),
+      'state coverage may prefer an actual matching selected-region county source, never an inferred foreign county');
     assert.deepEqual(app.state.errors,[]);
   }finally{if(release)release();app.window.close();}
 });
@@ -10482,6 +10482,126 @@ test('F1249 memory-only Busy and ranking snapshots cannot certify initial readin
   } finally { storagePrototype.setItem = originalSet; app.window.close(); }
 });
 
+test('F1677 actual TWITCH source prefers exact county matches but retains statewide coverage and fallback',async()=>{
+  const stamp=recentObsStamp(), row=(n,county='US-WA-033')=>({
+    speciesCode:'verfly',comName:'Vermilion Flycatcher',locId:'L1677'+n,locName:'Public source '+n,
+    subId:'S1677'+n,obsDt:stamp,lat:47.7,lng:-122.2,
+    subnational1Code:'US-WA',subnational2Code:county,locationPrivate:false
+  });
+  const state=[row(1),row(2),row(3)];
+  const app=await boot({sample:false,storage:{
+    ebird_rarity_filters_v1:JSON.stringify({year:'all',distance:'region'})
+  },fetch(url){
+    if(/data\/obs\/US-WA\/recent\/notable/.test(url))return state;
+    if(/data\/obs\/US-WA-033\/recent\/notable/.test(url))return [row(1),{...row(3),locId:'L999999'},row(9)];
+    return [];
+  }});
+  try {
+    const A=app.window.__app;
+    A.showSection('sec-refreshBtn',{load:false});await A.refresh();
+    const cards=[...app.$('results').querySelectorAll('[data-twitch-key]')];
+    assert.equal(cards.length,3,'optional county evidence never narrows or adds unmatched state occurrences');
+    for (const n of [1,2,3]) {
+      const card=cards.find(card=>card.dataset.twitchKey.includes('S1677'+n));
+      assert.ok(card,'state checklist '+n+' retained');
+      assert.match(card.querySelector('a.rbalink').href,new RegExp('/alert/rba/US-WA'+(n===1?'-033':'')+'\\?'));
+    }
+    const before=cards.map(card=>card.dataset.twitchKey);
+    await A.refresh();
+    assert.deepEqual([...app.$('results').querySelectorAll('[data-twitch-key]')].map(card=>card.dataset.twitchKey),before);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1683 actual lookup choices add supported alpha codes without changing canonical actions',async()=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  try {
+    const A=app.window.__app, host=app.$('spLookupFound');
+    await seedSeen(app,[],null,[{code:'amerob',name:'American Robin'},{code:'nosuchalpha',name:'Unsupported taxon'}]);
+    app.window.localStorage.setItem(A.speciesCacheKey('US-WA'),JSON.stringify({
+      at:Date.now(),rows:[{code:'amerob',name:'American Robin',alpha:'AMRO'}]
+    }));
+    for(const rowNote of ['', 'Broader regional match']) {
+      host.replaceChildren();
+      A.appendSpeciesChoices(host,[{code:'amerob',name:'American Robin'},{code:'nosuchalpha',name:'Unsupported taxon'}],{rowNote});
+      const rows=host.querySelectorAll('li');
+      assert.match(rows[0].querySelector('.pmeta').textContent,/AMRO.*amerob/);
+      assert.equal(rows[0].dataset.code,'amerob');
+      assert.equal(rows[0].querySelector('button').dataset.code,'amerob');
+      assert.equal(rows[1].querySelector('.pmeta').textContent,(rowNote?rowNote+' · ':'')+'nosuchalpha');
+    }
+    app.click(host.querySelector('button'));
+    await waitFor(()=>app.$('spLookupResults').textContent.includes('American Robin'),'canonical species selection');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F802 actual bottom personal observation action uses official either-list membership and preserves public actions',async()=>{
+  const app=await boot({sample:false,fetch:()=>[]}), opened=[];
+  app.window.open=url=>opened.push(url);
+  try {
+    const A=app.window.__app,taxa=[{code:'easkin',name:'Eastern Kingbird'},{code:'amerob',name:'American Robin'}];
+    await seedSeen(app,['easkin'],['Eastern Kingbird'],taxa);
+    A.setWatchlist([{code:'easkin',name:'Eastern Kingbird'}]);
+    await A.lookupSpecies('easkin','Eastern Kingbird');
+    const host=app.$('spLookupEbirdDestinations');
+    const button=host.querySelector('[data-personal-ebird="species"]');
+    assert.ok(button,'seen Watch bird retains genuine personal membership');
+    assert.equal(host,app.$('spLookupDetailsContent').lastElementChild,'personal action stays at the bottom');
+    assert.equal(opened.length,0);
+    assert.match(button.textContent,/Washington.*year/);
+    const calls=app.state.fetches.length;
+    app.click(button);
+    assert.equal(opened.pop(),'https://ebird.org/lifelist/US-WA?time=year&spp=easkin');
+    assert.equal(app.state.fetches.length,calls,'explicit action is external navigation, not history acquisition');
+    const publicBird=host.querySelector('[data-stake-ebird="species"]');
+    assert.ok(publicBird,'the original public species button remains a distinct action');
+    app.click(publicBird);
+    assert.equal(opened.pop(),'https://ebird.org/species/easkin/US-WA');
+    await A.lookupSpecies('amerob','American Robin');
+    assert.equal(host.querySelector('[data-personal-ebird]'),null);
+    assert.ok(host.querySelector('[data-stake-ebird="species"]'),'unseen eligibility never gates public buttons');
+    // Keep an all-time member while its confirmed current-year list is empty.
+    app.window.localStorage.setItem('ebird_personal_period_v1','all');
+    await seedSeen(app,['amerob'],['American Robin'],taxa);
+    app.window.localStorage.setItem('ebird_personal_period_v1','year');
+    await A.lookupSpecies('amerob','American Robin');
+    const life=host.querySelector('[data-personal-ebird]');
+    assert.ok(life,'either-list membership qualifies, but destination still declares current year');
+    app.click(life);
+    assert.equal(opened.pop(),'https://ebird.org/lifelist/US-WA?time=year&spp=amerob');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1685 actual hotspot destination list adds exact current-year personal links without prior-visit reads',async()=>{
+  const app=await boot({sample:false,fetch:()=>[]}),opened=[];
+  app.window.open=url=>opened.push(url);
+  try {
+    const A=app.window.__app;
+    for (const id of ['L168501','L168502']) {
+      const calls=app.state.fetches.length;
+      A.renderStakeHs(id,'Synthetic public hotspot',[],[],{locId:id,locationPrivate:false},{});
+      const root=app.$('stakeHsResults'), personal=root.querySelector('[data-personal-ebird="hotspot"]');
+      assert.ok(personal);
+      assert.equal(app.state.fetches.length,calls);
+      assert.equal(opened.length,0);
+      app.click(personal);
+      assert.equal(opened.pop(),'https://ebird.org/lifelist?r='+id+'&time=year');
+      const publicHotspot=root.querySelector('[data-stake-ebird="hotspot"]');
+      assert.ok(publicHotspot,'the original public hotspot button remains a distinct action');
+      app.click(publicHotspot);
+      assert.equal(opened.pop(),'https://ebird.org/hotspot/'+id);
+    }
+    for(const place of [{locId:'personal',locationPrivate:true},
+      {locId:'L168503',locationPrivate:true},{locId:'L168504',coordinatesWithheld:true}]) {
+      A.renderStakeHs(place.locId,'Withheld place',[],[],place,{});
+      assert.equal(app.$('stakeHsResults').querySelector('[data-personal-ebird]'),null);
+    }
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
 test('F1249 initial Mass acquisition reports a direct failure without opening an eBird browser', async () => {
   const app = await boot({ sample: false, fetch: () => [] });
   let opened = 0;
@@ -10498,17 +10618,17 @@ test('F1249 initial Mass acquisition reports a direct failure without opening an
   } finally { app.window.close(); }
 });
 
-test('F1199 actual Stakeout eBird action stays beside QR and reads selected region at click time', async () => {
+test('F1199 actual public Stakeout eBird action and QR stay independent and read selected region at click time', async () => {
   const app = await boot({ sample: false, fetch: () => [] });
   try {
     const A = app.window.__app, opened = [];
     app.window.open = url => { opened.push(url); };
     await seedSeen(app, [], null, [{ code: 'easkin', name: 'Eastern Kingbird' }]);
     await A.lookupSpecies('easkin', 'Eastern Kingbird');
-    const action = app.$('spLookupResults').querySelector('.stakeEbird');
+    const action = app.$('spLookupEbirdDestinations').querySelector('.stakeEbird[data-stake-ebird]');
     const qr = app.$('spLookupResults').querySelector('.qrbtn[data-qr-kind="species"]');
     assert.ok(action && qr && action.querySelector('svg.qricon'));
-    assert.equal(qr.nextElementSibling, action);
+    assert.ok(action.closest('ul[aria-label="eBird destinations"]'));
     assert.equal(action.textContent.trim(), 'eBird');
     assert.match(action.getAttribute('aria-label'), /Eastern Kingbird.*current region.*external website/);
     assert.equal(action.hasAttribute('data-qr-kind'), false);
@@ -10529,7 +10649,7 @@ test('F1199 actual Stakeout eBird action stays beside QR and reads selected regi
     assert.match(app.$('appSheet').textContent, /Share|Scan this code/);
     A.renderStakeHs('L120099', 'Exact public patch', [], [], {}, {});
     const patch = app.$('stakeHsResults').querySelector('.stakeEbird');
-    assert.ok(patch && patch.previousElementSibling.matches('[data-qr-kind="hotspot"]'));
+    assert.ok(patch && app.$('stakeHsResults').querySelector('[data-qr-kind="hotspot"]'));
     app.click(patch);
     assert.equal(opened.at(-1), 'https://ebird.org/hotspot/L120099');
     const native = [];
@@ -16917,6 +17037,9 @@ async function seedRarityChase(app, rows, at = Date.now()) {
   A.seedEbirdCache('data/obs/' + A.activeScope().effectiveRegion
     + '/recent/notable?back=' + app.window.BirdLogic.CONST.FETCH_BACK
     + '&detail=full&maxResults=10000', raw);
+  (profile.counties || []).forEach(county=>A.seedEbirdCache('data/obs/'+county.code
+    +'/recent/notable?back='+app.window.BirdLogic.CONST.FETCH_BACK+'&detail=full&maxResults=10000',
+    raw.filter(row=>row.subnational2Code===county.code)));
 }
 
 // Every jsdom window this file opens, so none is left holding a live timer.
@@ -25828,6 +25951,85 @@ test('the bundled icon seed is present, well-named, and attributed', () => {
   // Wikimedia's CC licences permit shipping these copies only WITH credit.
   assert.ok(fs.existsSync(path.join(dir, 'CREDITS.md')),
     'CREDITS.md is a licence requirement, not documentation');
+});
+
+test('F1682 actual Full and Recent images recover in-flight clones and preserve retained seeds',async()=>{
+  let release, started=false;
+  const app=await boot({sample:false,fetch(url) {
+    if(/page\/summary\//.test(url)) {
+      started=true;
+      return new Promise(resolve=>{release=()=>resolve({thumbnail:{source:'https://example.test/loaded.jpg'}});});
+    }
+    return [];
+  }});
+  try {
+    const A=app.window.__app,D=app.document,icons=app.window.BirdIcons;
+    A.renderSurge([],[],[],[],[],{foy:'ok',foyRows:[{code:'amepip',name:'American Pipit',date:A.todayStr()}],
+      suppressNotifications:true});
+    const holder=D.createElement('div');
+    holder.innerHTML=A.surgeAlertCard({kind:'foy',name:'Unbundled synthetic bird',code:'amepip',
+      icon:icons.photoSlot('Unbundled synthetic bird',''),
+      when:formatObsStamp(new Date()),time:Date.now(),why:'Synthetic image control'},0);
+    const source=holder.firstElementChild,slot=source.querySelector('.thumb');
+    assert.ok(slot);
+    slot.removeAttribute('data-code');
+    app.$('surgeFeed').replaceChildren(source);
+    icons.hydratePhotos(app.$('surgeFeed'));
+    await waitFor(()=>started,'actual Full remote image work is in flight');
+    assert.equal(slot.dataset.q,'1');
+    assert.equal(slot.querySelector('img'),null);
+    A.updateRecentBirdGen();
+    const recent=app.$('recentBirdGenRows');
+    assert.equal(recent.querySelector('.thumb').querySelector('img'),null);
+    release();
+    await waitFor(()=>slot.querySelector('img'),'Full image paints independently');
+    await waitFor(()=>recent.querySelector('img'),'cloned queued flag must not strand Recent');
+    assert.equal(recent.querySelector('img').getAttribute('src'),'https://example.test/loaded.jpg');
+    const original=recent.querySelector('.thumb');
+    slot.replaceChildren();
+    A.updateRecentBirdGen();
+    assert.equal(recent.querySelector('.thumb'),original,'presentation update retains a useful image node');
+    assert.equal(recent.querySelector('img').getAttribute('src'),'https://example.test/loaded.jpg');
+    source.querySelector('.surgebirdname').textContent='New source text';
+    const codeSlot=D.createElement('div');
+    codeSlot.innerHTML=icons.photoSlot('American Robin','amerob');
+    icons.hydratePhotos(codeSlot);
+    assert.match(codeSlot.querySelector('img').getAttribute('src'),/assets\/birds\/amerob/);
+    const pendingSeedClone=codeSlot.cloneNode(true),pendingImage=pendingSeedClone.querySelector('img');
+    icons.hydratePhotos(pendingSeedClone);
+    pendingImage.dispatchEvent(new app.window.Event('error'));
+    assert.notEqual(pendingSeedClone.querySelector('img'),pendingImage,
+      'a cloned pending image also regains error/fallback listeners, not only queued lookup ownership');
+    pendingSeedClone.querySelector('img').dispatchEvent(new app.window.Event('error'));
+    assert.match(pendingSeedClone.querySelector('img').getAttribute('src'),/amerob\.png$/);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release();app.window.__app.cancelStalledWork();app.window.close();}
+});
+
+test('F1682 byte-cache images bypass unrelated slow remote work without removing lazy misses',async()=>{
+  let release,started=false;
+  const app=await boot({sample:false,indexedDB:new IDBFactory(),fetch(url){
+    if(/page\/summary\//.test(url)) {
+      started=true;return new Promise(resolve=>{release=()=>resolve({});});
+    }
+    return [];
+  }});
+  try {
+    const A=app.window.__app,icons=app.window.BirdIcons,D=app.document;
+    app.window.indexedDB ||= new IDBFactory();
+    app.window.URL.createObjectURL=()=> 'blob:synthetic-cached-bird';
+    assert.equal(await A.idbPut('n:Cached synthetic bird',new Uint8Array([1,2,3])),true);
+    const full=D.createElement('div');full.innerHTML=icons.photoSlot('Slow remote bird','');
+    D.body.append(full);icons.hydratePhotos(full);
+    await waitFor(()=>started,'unrelated photo lookup holds remote queue');
+    const cached=D.createElement('div');cached.innerHTML=icons.photoSlot('Cached synthetic bird','');
+    D.body.append(cached);icons.hydratePhotos(cached);
+    await A.idbGet('n:Cached synthetic bird');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(cached.querySelector('img'),'persistent bytes paint after cache I/O, before the held remote queue settles');
+    assert.equal(cached.querySelector('img').getAttribute('src'),'blob:synthetic-cached-bird');
+    assert.equal(full.querySelector('img'),null);
+  } finally {if(release)release();app.window.close();}
 });
 
 test('F1215 Stakeout photo results and fallback cannot paint after document teardown', { timeout: 10000 }, async () => {
@@ -58049,10 +58251,12 @@ test('F1463 actual checklist detail hydration never writes to retired card slots
 });
 
 test('F1463 actual Recent unseen filtering retires old filter intent and rechecks after refresh', async () => {
-  let release;
+  let release, held = false;
   const app = await boot({sample:false,fetch(url) {
     if (/product\/lists\/US-WA-033/.test(url)) return [f1463Checklist('US-WA-033')];
     if (/product\/checklist\/view\/SF1463KING/.test(url)) {
+      if (held) return {obs:[{speciesCode:'verfly'}]};
+      held = true;
       return new Promise(resolve => { release = () => resolve({obs:[{speciesCode:'verfly'}]}); });
     }
     if (/ref\/taxonomy\/ebird/.test(url)) return [{speciesCode:'verfly',comName:'Vermilion Flycatcher'}];
@@ -60399,7 +60603,7 @@ test('F1470/F1477/F1480/F1481/F1483/F1484/F1485/F1486/F1487 BGGN variants use co
         'the decorative link icon must not duplicate the accessible label');
       assert.equal(icon.nextElementSibling?.textContent, 'eBird');
       assert.equal(icon.querySelector('path')?.getAttribute('d'),
-        app.$('spLookupResults').querySelector('.stakeEbird svg path')?.getAttribute('d'),
+        app.$('spLookupEbirdDestinations').querySelector('.stakeEbird svg path')?.getAttribute('d'),
         'variant links reuse the existing Stakeout eBird action icon');
       assert.equal(link.getAttribute('href'), `https://ebird.org/species/${code}`);
       assert.equal(link.getAttribute('data-href'), link.getAttribute('href'),
@@ -63233,6 +63437,174 @@ test('the time zone is derived from longitude, which is right where it matters',
   assert.equal(tzFromLng(-155.8).tzObservesDst, false,
     'Hawaii does not observe DST, and it is the one common zone that does not');
   assert.equal(tzFromLng(-123.3656).tzObservesDst, true, 'British Columbia does');
+});
+
+test('F1669 actual Today projection keeps tiers, alphabetical details and map ranks through anchor reranking',async()=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  try {
+    const A=app.window.__app, taxa=[
+      {code:'mallar3',name:'Mallard'},{code:'amerob',name:'American Robin'},{code:'buffle',name:'Bufflehead'}];
+    await seedSeen(app,['mallar3'],['Mallard'],taxa);
+    A.setWatchlist([{code:'mallar3',name:'Mallard'},{code:'amerob',name:'American Robin'}]);
+    const raw=(i,code,days)=>({speciesCode:code,comName:taxa.find(row=>row.code===code).name,
+      locId:'L16690'+i,locName:'Public tier park '+i,lat:47.75+i*.02,lng:-122.16,
+      obsDt:recentObsStamp(days),howMany:3,subId:'S1669'+i+code.length,
+      locationPrivate:false,subnational1Code:'US-WA',subnational2Code:'US-WA-033'});
+    const rows=[raw(0,'mallar3',0),raw(1,'buffle',5),raw(2,'amerob',1),raw(2,'mallar3',0)];
+    const p=A.chaseProfile();
+    const cv=A.computeChaseRows(p,p.slug,{'king-recent.json':rows,'king-notable.json':[rows[3]]},
+      taxa.map(row=>row.code),[],A.activeScope());
+    assert.deepEqual(arr(cv.destinations).map(row=>row.locId),['L166902','L166901','L166900'],
+      'the shared projection itself is tier-ordered before anchor reranking');
+    const ranked=A.rerankFromAnchor(cv.destinations.map(A.toDest));
+    assert.deepEqual(arr(ranked).map(row=>row.locId),['L166902','L166901','L166900']);
+    assert.deepEqual(arr(ranked[0].species).map(row=>row.comName),['American Robin','Mallard']);
+    A.showSection('sec-destBtn',{load:false});
+    A.renderDestinations(ranked,app.$('destMap'),app.$('destResults'),true,false,A.activeScope());
+    const cards=[...app.$('destResults').querySelectorAll('.hscard')];
+    assert.equal(cards.length,3,'genuinely fewer-than-ten remains three, not padded');
+    assert.deepEqual(cards.map(card=>card.querySelector('.hsnum').textContent),['1','2','3']);
+    const birds=[...cards[0].querySelectorAll('.ntext .splink[data-sp]')].map(link=>link.dataset.sp);
+    assert.deepEqual(birds,['amerob','mallar3']);
+    assert.match(cards[0].textContent,/WATCH|Watch/);
+    assert.match(cards[0].textContent,/3/);
+    const titles=[...app.$('destMap').querySelectorAll('.leaflet-marker-icon[title]')]
+      .map(node=>node.title).filter(title=>/^\d/.test(title));
+    assert.deepEqual(titles,['1: Public tier park 2','2: Public tier park 1','3: Public tier park 0']);
+    assert.equal(app.$('destMap').nextElementSibling,app.$('destResults'),'no explanatory prose between map and results');
+    assert.doesNotMatch(app.$('destResults').textContent,/RECENT|OLDER/);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1686 shared pending work promotes once and survives cancellation of only one consumer', async () => {
+  let release, lowCurrent=true;
+  const starts=[];
+  const app=await boot({sample:false,fetch(url) {
+    if (!/F1686/.test(url)) return [];
+    starts.push(url.match(/F1686-\w+/)[0]);
+    if (/held/.test(url)) return new Promise(resolve=>{release=()=>resolve([]);});
+    return [];
+  }});
+  try {
+    const A=app.window.__app, held=A.ebird('probe/F1686-held');
+    await waitFor(()=>release,'held provider slot');
+    const low={current:()=>lowCurrent}, high={current:()=>true};
+    const before=A.ebird('probe/F1686-before',true,false,false,{current:()=>true});
+    const shared=A.ebird('probe/F1686-shared',true,false,false,low);
+    const joined=A.ebird('probe/F1686-shared',false,false,false,high);
+    assert.equal(shared,joined,'foreground joins the exact pending request');
+    assert.equal(A.fgState().queued,1,'joined request moves to the foreground lane');
+    assert.equal(A.fgState().queuedBg,1);
+    lowCurrent=false;A.fgCancelObsolete();
+    assert.equal(A.fgState().queued,1,'the remaining current consumer retains its request');
+    release();
+    await Promise.all([held,before,shared,joined]);
+    assert.deepEqual(starts,['F1686-held','F1686-shared','F1686-before']);
+    assert.equal(starts.filter(value=>value==='F1686-shared').length,1);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release();app.window.close();}
+});
+
+test('F1686 actual Recent unseen acquisition is bounded, complete and cancelled on navigation', async () => {
+  let release, hold=true;
+  const starts=[];
+  const app=await boot({sample:false,fetch(url) {
+    const match=/product\/checklist\/view\/(S1686\d+)/.exec(url);
+    if (!match) return [];
+    starts.push(match[1]);
+    if (hold) return new Promise(resolve=>{release=()=>resolve({obs:[{speciesCode:'verfly'}]});});
+    return {obs:[{speciesCode:'verfly'}]};
+  }});
+  try {
+    const A=app.window.__app;
+    await seedSeen(app,[],null,[{code:'verfly',name:'Vermilion Flycatcher'}]);
+    A.showSection('sec-recentBtn',{load:false});
+    const rows=Array.from({length:77},(_,i)=>({
+      subId:'S1686'+i,locId:'L1686'+i,isoObsDate:recentObsStamp(),
+      subnational1Code:'US-WA',subnational2Code:'US-WA-033',
+      loc:{name:'Synthetic public patch '+i,latitude:47.75,longitude:-122.16}
+    }));
+    A.renderRecentChecklistBatch(rows,1,1);
+    const pending=A.recentChecklistFilter('unseen',null);
+    pending.catch(()=>{});
+    await waitFor(()=>release,'first unseen checklist dispatch');
+    assert.ok(A.fgState().queuedBg<=2,'one active plus at most two pending readers, not the entire input');
+    A.showSection('settingsPanel',{load:false});
+    assert.equal(A.fgState().queuedBg,0,'navigation retires bulk queue ownership');
+    hold=false;release();await pending;
+    assert.equal(starts.length,1,'obsolete producer must not replenish its queue');
+    A.showSection('sec-recentBtn',{load:false});
+    A.renderRecentChecklistBatch(rows.slice(0,7),1,1);
+    await A.recentChecklistFilter('unseen',null);
+    assert.equal(app.$('recentResults').querySelectorAll('[data-recent-sub]').length,7,
+      'bounded acquisition still covers every eligible checklist, not only its first worker batch');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {
+    app.window.__app.showSection('settingsPanel',{load:false});
+    if(release)release();
+    app.window.__app.cancelStalledWork();
+    app.window.close();
+  }
+});
+
+test('F1686 actual Recent to Today transition serves the directory and grows four initial patches to ten', async () => {
+  let release, directoryReads=0;
+  const order=[];
+  const directory=Array.from({length:10},(_,i)=>({
+    locId:i<4?'LF1561'+i:'L16860'+i,locName:'Synthetic late patch '+i,
+    lat:47.75+Math.floor(i/5)*.02,lng:-122.16+(i%5)*.02,
+    subnational1Code:'US-WA',subnational2Code:'US-WA-033',numSpeciesAllTime:200
+  }));
+  const {app,A}=await todayLoadingFixture(24,'warm',{fetch(url) {
+    if (/probe\/F1686-barrier/.test(url)) {
+      return new Promise(resolve=>{release=()=>resolve([]);});
+    }
+    if (/probe\/F1686-optional/.test(url)) {order.push('optional');return [];}
+    if (/ref\/hotspot\/US-WA\?/.test(url)) {order.push('directory');directoryReads++;return directory;}
+    const match=/data\/obs\/(L16860\d+)\/recent/.exec(url);
+    if(match) {
+      const place=directory.find(row=>row.locId===match[1]);
+      return [{...place,speciesCode:'measurebird0',comName:'Synthetic Today bird 0',
+        subId:'S'+match[1].slice(1),obsDt:recentObsStamp(),locationPrivate:false}];
+    }
+    return [];
+  }});
+  try {
+    A.showSection('sec-recentBtn',{load:false});
+    const barrier=A.ebird('probe/F1686-barrier');
+    await waitFor(()=>release,'held unrelated provider slot');
+    A.renderRecentChecklistBatch(Array.from({length:2277},(_,i)=>({
+      subId:'S1686'+i,locId:'L1686'+i,isoObsDate:recentObsStamp(),subnational1Code:'US-WA',
+      subnational2Code:'US-WA-033',
+      loc:{name:'Synthetic checklist place',latitude:47.75,longitude:-122.16}
+    })),1,1);
+    const filtering=A.recentChecklistFilter('unseen',null);
+    await waitFor(()=>A.fgState().queuedBg>0,'Recent unseen readers enter the shared scheduler');
+    const optional=[0,1,2].map(i=>{
+      const request=A.ebird('probe/F1686-optional'+i,true);
+      request.catch(()=>{});
+      return request;
+    });
+    A.showSection('sec-destBtn',{load:false});
+    const loading=A.loadDestinations();
+    await waitFor(()=>app.$('destResults').querySelectorAll('.hscard').length===4,
+      'useful initial four patches');
+    await loading;
+    await new Promise(resolve=>setTimeout(resolve,30));
+    release();await barrier;await filtering;
+    await waitFor(()=>app.$('destStatus').getAttribute('aria-busy')==='false','actual direct scan settles');
+    assert.equal(directoryReads,1,'active prerequisite is dispatched rather than left behind obsolete bulk work');
+    assert.equal(order[0],'directory','active directory must precede unrelated surviving background work');
+    assert.equal(app.$('destResults').querySelectorAll('.hscard').length,10,
+      'the initial four are not mistaken for completed results: '+JSON.stringify({
+        ids:[...app.$('destResults').querySelectorAll('[data-hsloc]')].map(row=>row.dataset.hsloc),
+        status:app.$('destStatus').textContent,
+        calls:app.state.fetches.filter(url=>/L16860|ref\/hotspot/.test(url))
+      }));
+    await Promise.all(optional);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release();A.cancelStalledWork();app.window.close();}
 });
 
 test('the same feed is fetched once, however many sections ask for it', async () => {
@@ -83992,8 +84364,8 @@ test('a short Top patches list explains its time and access scope', async () => 
   assert.match(host.textContent, /public-access/i,
     'the note implies restricted-access hotspots were eligible');
   assert.match(host.textContent,
-    new RegExp('last ' + BL.CONST.CUTOFF_DAYS + ' days', 'i'),
-    'the note hides the shorter evidence window');
+    /last 7 days/i,
+    'the note must state the seven-day Today opportunity window');
   assert.match(host.textContent, /Nearby Patches.*30 days/i,
     'the note does not explain why Nearby Patches can show more places');
   assert.match(host.textContent, /Day trip patches/i,
@@ -84001,6 +84373,10 @@ test('a short Top patches list explains its time and access scope', async () => 
   host.innerHTML = A.destinationScopeDisclosure(25, 25, 2, 5);
   assert.match(host.textContent, /fewer than 5 fresh choices/i,
     'the Hawaii note still describes the global four-row floor');
+  A.setActiveReport('hi');
+  host.innerHTML=A.destinationScopeDisclosure(25,25);
+  assert.match(host.textContent,new RegExp('last '+BL.CONST.CUTOFF_DAYS+' days','i'),
+    'Hawaii retains its existing fresh-evidence window');
   app.window.close();
 
   // The threshold must not touch the DATA - it decides when a sentence is owed,
@@ -88093,12 +88469,12 @@ test('F1657 F1660 F1662 F1663 actual compact tables paginate after controls, dis
     A.showSection('sec-patchBtn',{load:false});
     A.renderRegionChoicePatches(d);
     const personal=()=>[...app.$('patchResults').querySelectorAll('[data-pro-birder]')];
-    assert.deepEqual([...app.$('patchResults').querySelectorAll('.propersonal th')].map(n=>n.textContent),
-      ['Rank','Birder','Patch','Distance']);
+    assert.ok(app.$('patchResults').querySelector('ul.propersonal-list[aria-label="Birder Patches"]'));
+    assert.equal(app.$('patchResults').querySelector('.propersonal'),null);
     assert.equal(personal().length,101);
     assert.equal(personal()[0].dataset.proYou,'true');
     assert.equal(personal().filter(n=>n.dataset.proBirder==='compact-204').length,1);
-    assert.doesNotMatch(app.$('patchResults').querySelector('.propersonal').textContent,/checklists|acquired lists|Observed repeat/);
+    assert.match(app.$('patchResults').querySelector('.propersonal-list').textContent,/2 checklists/);
     app.click(app.$('proMorePersonal'));
     assert.equal(personal().length,201);
     app.click(app.$('proMorePersonal'));
@@ -88119,7 +88495,7 @@ test('F1657 F1660 F1662 F1663 actual compact tables paginate after controls, dis
     // Unknown rank is not a fabricated leaderboard position.
     d.ownerBirder={...d.ownerBirder,id:'verified-owner',r:null};
     A.renderRegionChoicePatches(d);
-    assert.match(personal()[0].textContent,/—You/);
+    assert.match(personal()[0].textContent,/—.*You/);
     app.click(app.$('patchControls').querySelector('[data-pro-sort="distance"]'));
     const ids=personal().filter(n=>!n.dataset.proYou).map(n=>n.dataset.proBirder);
     const expected=A.proPatchLeaders(d).sort((a,b)=>A.patchDistMi(a.best)-A.patchDistMi(b.best)
@@ -88128,6 +88504,34 @@ test('F1657 F1660 F1662 F1663 actual compact tables paginate after controls, dis
     app.click(app.$('patchControls').querySelector('[data-pro-range="near"]'));
     assert.ok(personal().every(row=>!row.textContent.includes('Unknown')));
     assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1681 actual compact Birder Patches preserves all five sorts and exact checklist counts',async()=>{
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app,d=compactProData(A,4);
+    d.birders.forEach((birder,i)=>{
+      birder.n=['Zulu','Alpha','Mike','Beta'][i]+' Representative Observer';
+      birder.r=[4,2,1,3][i];birder.p[0][1]=[9,5,7,3][i];birder.t=birder.p[0][1];
+      d.places[birder.p[0][0]][0]=['West','North','East','South'][i]+' Public Wetland';
+    });
+    A.showSection('sec-patchBtn',{load:false});A.renderRegionChoicePatches(d);
+    const expected={rank:[2,1,3,0],name:[1,3,2,0],hotspot:[2,1,3,0],checklists:[0,2,1,3],distance:[0,1,2,3]};
+    for (const [sort,order] of Object.entries(expected)) {
+      app.click(app.$('patchControls').querySelector('[data-pro-sort="'+sort+'"]'));
+      const rows=[...app.$('patchResults').querySelectorAll('ul.propersonal-list > li')];
+      assert.deepEqual(rows.map(row=>row.dataset.proBirder),order.map(i=>'compact-'+i),sort);
+      assert.equal(rows[0].querySelector('br'),null);
+      assert.match(rows[0].querySelector('.pro-checklists').textContent,/^\d+ checklists$/);
+      const style=app.window.getComputedStyle(rows[0].querySelector('.patchwho'));
+      assert.match(style.fontWeight,/^(400|normal)$/);assert.equal(style.textDecoration,'none');
+      assert.ok(rows[0].querySelector('.hslink[data-loc]'),'existing hotspot action remains canonical');
+    }
+    const reads=app.state.fetches.length;
+    app.click(app.$('patchResults').querySelector('[data-birder]'));
+    assert.equal(app.$('patchDetail').hidden,false);
+    assert.equal(app.state.fetches.length,reads,'list actions use acquired data');
   } finally {app.window.close();}
 });
 
@@ -88177,6 +88581,9 @@ test('F1672 actual Popular map follows visible rows, skips invalid coordinates a
     assert.match(pins()[0].title,/^4:/,'missing map coordinates do not renumber the remaining pins');
     assert.match(app.$('proMapNote').textContent,/7 of 10.*Missing or invalid/);
     assert.equal(rows()[0].lastElementChild.textContent,'Unknown');
+    map.setView([20,10],2);
+    A.renderRegionChoicePatches(d);
+    assert.ok(map.getCenter().lat>47,'programmatic movement is not retained as user viewport intent');
     const selected=rows()[3];
     let scrolled=false;
     selected.scrollIntoView=()=>{scrolled=true;};
@@ -88184,6 +88591,7 @@ test('F1672 actual Popular map follows visible rows, skips invalid coordinates a
     assert.equal(scrolled,true);
     assert.equal(selected.getAttribute('aria-current'),'true');
     assert.equal(app.document.activeElement,selected.querySelector('.hslink'));
+    app.$('proSharedMap').querySelector('.mapcanvas').dispatchEvent(new app.window.Event('pointerdown'));
     map.setView([47.9,-122.3],12);
     const center=map.getCenter();
     A.renderRegionChoicePatches({...d,acquiring:true});
@@ -88233,7 +88641,8 @@ test('F1675 actual loading panel separates stages and date progress from source 
     A.renderRegionChoicePatches({...d,coverage:{...coverage,scanned:90,partial:12}});
     assert.equal(app.$('proLoadPanel').dataset.phase,'ready');
     assert.match(app.$('proPhase').textContent,/source-limited/);
-    assert.match(app.$('patchStatus').textContent,/12 unresolved capped dates/);
+    assert.match(app.$('patchStatus').textContent,/90\/90 dates.*source-limited/);
+    assert.ok(app.$('patchStatus').textContent.length<100);
     assert.doesNotMatch(app.$('proLoadPanel').textContent,/100%|complete personal history acquired/i);
     app.click(app.$('patchResults').querySelector('[data-birder]'));
     assert.equal(app.$('proLoadPanel').hidden,true);
@@ -88303,6 +88712,89 @@ test('F1676 actual cached recent base paints before older cache reads and comple
     assert.equal(app.$('proLoadPanel').dataset.phase,'ready');
     assert.equal(app.state.fetches.filter(url=>/\/product\/lists\//.test(url)).length,0);
   } finally {releaseRoster();releaseRecent();release();app.window.close();}
+});
+
+test('F1678 F1680 actual 100-to-200 cohort reuses 90 cached dates, bounds paints and finishes selected map order',async()=>{
+  const people=Array.from({length:200},(_,i)=>({rank:i+1,name:'Cohort Observer '+i,
+    profileId:'cohort-'+i,species:300-i,checklists:10}));
+  const sites=Array.from({length:12},(_,i)=>({locId:'L167800'+i,locName:'Public cohort patch '+i,
+    lat:47.76+i*.01,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033'}));
+  const app=await proFixtureBoot({sample:false,storage:{ebird_pro_window_v1:'90',
+    ebird_patch_sort_v2:'distance'},fetch(url){
+    if(/\/top100\?/.test(url))return dualRankFixture('spp',people,'US-WA',new Date().getFullYear());
+    if(/\/ref\/hotspot\//.test(url))return sites;
+    return [];
+  }});
+  let release,hold=false,held=false,map;
+  const L=app.window.L,create=L.map;
+  L.map=function(...args){map=create.apply(this,args);return map;};
+  try {
+    const A=app.window.__app,store=A.proHistoryStore(),wanted=app.window.ProHistory.currentYearDates(Date.now(),90);
+    const prefix=A.bcProfile()+':US-WA:US-WA:';
+    for(let i=0;i<wanted.length;i++)await store.putJson(prefix+wanted[i],{
+      v:1,region:'US-WA',date:wanted[i],resolved:true,readAt:Date.now(),
+      rows:i<2 ? people.map((person,j)=>({subId:'S1678'+i+String(j).padStart(3,'0'),
+        locId:sites[j%12].locId,isoObsDate:wanted[i]+' 08:00',
+        userDisplayName:person.name,profileId:person.profileId})) : []
+    });
+    A.showSection('sec-patchBtn',{load:false});await A.loadChoicePatches();
+    app.$('proSharedMap').querySelector('.mapcanvas').dispatchEvent(new app.window.Event('pointerdown'));
+    map.setView([20,10],2);
+    const read=store.getJson;
+    store.getJson=async function(key,...args){
+      if(hold && !held && key===prefix+wanted[30]){
+        held=true;await new Promise(resolve=>{release=resolve;});
+      }
+      return read.call(this,key,...args);
+    };
+    let paints=0;
+    const observer=new app.window.MutationObserver(records=>{
+      paints+=records.filter(record=>record.target===app.$('patchResults') && record.addedNodes.length).length;
+    });
+    observer.observe(app.$('patchResults'),{childList:true});
+    hold=true;app.$('proCohort').value='200';
+    app.$('proCohort').dispatchEvent(new app.window.Event('change'));
+    await waitFor(()=>held,'changed cohort reaches older cached history');
+    assert.ok(app.$('patchResults').querySelector('[data-pro-birder]'),'useful cached first paint precedes older reads');
+    release();
+    await waitFor(()=>app.$('proLoadPanel').dataset.phase==='ready','200-cohort final projection');
+    assert.ok(paints<=3,'cached evidence must not project and repaint once per acquired date: '+paints);
+    assert.equal(app.state.fetches.filter(url=>/\/product\/lists\/|\/historic\//.test(url)).length,0,
+      '90 acquired dates are reused cache entries, not 90 HTTP reads');
+    assert.equal(app.$('proCohort').value,'200');
+    assert.ok(map.getCenter().lat>47,'cohort change resets an unrelated inherited map viewport');
+    const rows=[...app.$('patchResults').querySelectorAll('[data-pro-shared]')];
+    assert.deepEqual([...app.$('proSharedMap').querySelectorAll('[data-pin-place]')].map(node=>node.dataset.pinPlace),
+      rows.map(row=>row.dataset.proShared));
+    const distance=rows.map(row=>parseFloat(row.querySelector('.pro-distance').textContent));
+    assert.deepEqual(distance,distance.slice().sort((a,b)=>a-b),'final selected distance order completes');
+    // A real navigation retires the producer and never rebuilds an inactive page.
+    held=false;const pending=A.loadChoicePatches();await waitFor(()=>held,'held retained refresh');
+    A.showMenu();const menu=app.$('menuPanel'),button=menu.querySelector('button');
+    button.focus();const html=app.$('patchResults').innerHTML;
+    release();await pending;
+    assert.equal(app.$('patchResults').innerHTML,html);
+    assert.equal(app.document.activeElement,button);
+    assert.equal(menu.hidden,false);
+    observer.disconnect();assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release();L.map=create;app.window.close();}
+});
+
+test('F1679 actual concise progress leaves detailed source coverage in the existing Info consumer',async()=>{
+  const app=await boot({sample:false});
+  try {
+    const A=app.window.__app,d=compactProData(A,2);
+    d.coverage={...d.coverage,scanned:90,requested:90,partial:12,calls:3};
+    A.showSection('sec-patchBtn',{load:false});A.renderRegionChoicePatches(d);
+    assert.equal(app.$('patchStatus').textContent,'90/90 dates · ready · source-limited');
+    await A.toggleSectionDoc(app.$('patchBtn').closest('section'));
+    await waitFor(()=>app.document.querySelector('[data-pro-diagnostics]'),'existing Pro Info includes current coverage');
+    const details=app.document.querySelector('[data-pro-diagnostics]').textContent;
+    assert.match(details,/12 unresolved capped dates/);
+    assert.match(details,/3 completed dated network reads/);
+    assert.match(details,/cache reuse.*reconciliation is separate/);
+    assert.doesNotMatch(app.$('patchStatus').textContent,/unresolved capped|roster|requested.*to/);
+  } finally {app.window.close();}
 });
 
 test('F1676 year rollover rejects old projections and January 1 never fetches previous-year history',async()=>{
@@ -88421,7 +88913,7 @@ test('F1661 F1663 F1664 F1645 F1646 F1652 F1653 actual acquired windows separate
     const you=app.$('patchResults').querySelector('[data-pro-you]');
     assert.ok(you);
     assert.equal(you.dataset.proBirder,people[0].profileId);
-    assert.match(you.textContent,/1You/);
+    assert.match(you.textContent,/#1.*You/);
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-birder="'+people[0].profileId+'"]').length,1);
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,10);
     assert.ok(app.$('proMoreDestinations'));
@@ -88433,7 +88925,7 @@ test('F1661 F1663 F1664 F1645 F1646 F1652 F1653 actual acquired windows separate
     assert.match(app.$('patchResults').textContent,/Popular Patches/);
     assert.match(app.$('patchResults').textContent,/Birder Patches/);
     assert.equal(app.$('patchUnplaced'),null);
-    assert.match(app.$('patchStatus').textContent,/60\/60 dates acquired.*incomplete|incomplete personal history.*60\/60 dates acquired/);
+    assert.match(app.$('patchStatus').textContent,/60\/60 dates.*source-limited/);
     const calls=app.state.fetches.filter(url=>/\/product\/lists\//.test(url)).length;
     await A.loadChoicePatches();
     assert.equal(app.state.fetches.filter(url=>/\/product\/lists\//.test(url)).length,calls,
@@ -88457,7 +88949,7 @@ test('F1661 F1663 F1664 F1645 F1646 F1652 F1653 actual acquired windows separate
     const outside=A.projectChoicePatchData(ownerBoard,[{...part,rows:ownedRows}],A.activeScope(),true).birders[0];
     assert.equal(outside.t,2);
     A.renderRegionChoicePatches({...data,ownerBirder:outside});
-    assert.match(app.$('patchResults').querySelector('[data-pro-you]').textContent,/—You/);
+    assert.match(app.$('patchResults').querySelector('[data-pro-you]').textContent,/—.*You/);
     await A.setDisplayNameValue('Different verified account','manual');
     const pending=A.loadChoicePatches();
     assert.equal(app.$('patchResults').querySelector('[data-pro-birder]'),null);
@@ -88553,23 +89045,26 @@ function f1633Source(url) {
 
 test('F1651 actual Pro recovery validates discovered readers and resumes pending IDs without duplicating history', async () => {
   const date=recentObsStamp(1), exact=[];
+  const people=Array.from({length:200},(_,i)=>({rank:i+1,name:i===0 ? 'Recovery Observer'
+    : i===150 ? 'Additional Observer' : 'Unresolved cohort '+i,profileId:'recovery-'+i,
+    species:300-i,checklists:100}));
   const observations=Array.from({length:13},(_,i)=>({subId:'S165100'+i,locId:'L1651PUBLIC',
     userDisplayName:'Recovery Observer',obsDt:date}));
+  const additional={subId:'S1651777',locId:'L1651PUBLIC',userDisplayName:'Additional Observer',obsDt:date};
   const app=await proFixtureBoot({sample:false,fetch(url) {
-    if (/\/top100\?/.test(url)) return dualRankFixture('spp',[
-      {rank:1,name:'Recovery Observer',profileId:'recovery-owner',species:200,checklists:100}
-    ],'US-WA',new Date().getFullYear());
+    if (/\/top100\?/.test(url)) return dualRankFixture('spp',people,'US-WA',new Date().getFullYear());
     if (/\/ref\/hotspot\/US-WA\?/.test(url)) return [
       {locId:'L1651PUBLIC',locName:'Recovery public marsh',lat:47.76,lng:-122.16,
         subnational1Code:'US-WA',subnational2Code:'US-WA-033'}
     ];
     if (/\/historic\//.test(url)) return url.includes(date.slice(0,10).replace(/-/g,'/'))
-      ? [...observations,{subId:'S1651999',locId:'PRIVATE-NOT-IN-DIRECTORY',
+      ? [...observations,additional,{subId:'S1651999',locId:'PRIVATE-NOT-IN-DIRECTORY',
         userDisplayName:'Recovery Observer',obsDt:date}] : [];
     const id=/\/checklist\/view\/(S\d+)/.exec(url)?.[1];
     if (id) {
       exact.push(id);
-      return {...observations.find(row=>row.subId===id),isoObsDate:date,profileId:'recovery-owner'};
+      return {...[...observations,additional].find(row=>row.subId===id),isoObsDate:date,
+        profileId:id===additional.subId ? 'recovery-150' : 'recovery-0'};
     }
     return [];
   }});
@@ -88579,14 +89074,28 @@ test('F1651 actual Pro recovery validates discovered readers and resumes pending
     const first=await A.loadChoicePatches();
     assert.ok(first,app.$('patchStatus').textContent);
     assert.equal(first.birders[0].t,12);
-    assert.match(app.$('patchStatus').textContent,/1 pending readers retained/);
+    assert.match(app.$('patchStatus').textContent,/30\/30 dates.*source-limited/);
+    await A.toggleSectionDoc(app.$('patchBtn').closest('section'));
+    await waitFor(()=>app.document.querySelector('[data-pro-diagnostics]'),'recovery details in Info');
+    assert.match(app.document.querySelector('[data-pro-diagnostics]').textContent,/1 pending readers retained/);
+    await A.toggleSectionDoc(app.$('patchBtn').closest('section'));
     assert.match(app.$('patchResults').textContent,/Recovery public marsh/);
     const resumed=await A.loadChoicePatches();
     assert.equal(resumed.birders[0].t,13);
     assert.equal(new Set(exact).size,13);
     assert.equal(exact.length,13,'each source-returned ID is read once across actual opens');
     assert.ok(!exact.includes('S1651999'),'a non-directory location never gets an exact reader');
-    assert.match(app.$('patchStatus').textContent,/0 pending readers retained.*not complete history/);
+    await A.toggleSectionDoc(app.$('patchBtn').closest('section'));
+    await waitFor(()=>app.document.querySelector('[data-pro-diagnostics]'),'resumed recovery details in Info');
+    assert.match(app.document.querySelector('[data-pro-diagnostics]').textContent,/0 pending readers retained.*not complete history/);
+    const historicReads=app.state.fetches.filter(url=>/\/historic\//.test(url)).length;
+    app.window.localStorage.setItem('ebird_pro_cohort_v1','200');
+    const expanded=await A.loadChoicePatches();
+    assert.equal(expanded.birders.find(row=>row.id==='recovery-150').t,1,
+      'v2 discovery retains candidates outside the old cohort and validates newly selected exact evidence');
+    assert.equal(exact.length,14);
+    assert.equal(app.state.fetches.filter(url=>/\/historic\//.test(url)).length,historicReads,
+      'roster-independent discovery reuse is not a new dated network refetch');
     A.cancelStalledWork();
   } finally {app.window.close();}
 });
@@ -88611,7 +89120,7 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
       'latest recorded visit breaks an equal-count tie');
     const controls=app.$('patchControls');
     assert.deepEqual(arr(controls.querySelectorAll('button')).map(button=>button.textContent),
-      ['All',A.chaseMaxMi()+'mi','Distance','Rank']);
+      ['All',A.chaseMaxMi()+'mi','Distance','Rank','Birder','Hotspot','Checklists']);
     assert.ok(controls.compareDocumentPosition(app.$('patchResults').querySelector('table'))
       & app.window.Node.DOCUMENT_POSITION_FOLLOWING);
     assert.equal(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] .hslink').dataset.loc,'LPROA');
@@ -88698,6 +89207,7 @@ test('F1640 Busy and Cold pending source clears retain the chosen map viewport',
       L.map=function(...args){const result=create.apply(this,args);if(args[0].parentNode.id===id)map=result;return result;};
       const render=()=>A.renderDestinations([point],app.$(id),app.$(coldOnly?'coldResults':'hotResults'),true);
       render();
+      app.$(id).querySelector('.mapcanvas').dispatchEvent(new app.window.Event('pointerdown'));
       map.setView([47.9,-122.3],13);
       const center=map.getCenter();
       const pending=coldOnly?A.runColdPatchScan({}):A.runHotspotScan({});
@@ -88724,6 +89234,7 @@ test('F1640 saved-location summary repaint preserves zoom but a changed saved po
     L.map=function(...args){const result=create.apply(this,args);if(args[0].parentNode.id==='homeSavedMap')map=result;return result;};
     const repaint=()=>{A.openSavedLocationEditor('home');app.click(app.$('clearHomeBtn'));};
     repaint();
+    app.$('homeSavedMap').querySelector('.mapcanvas').dispatchEvent(new app.window.Event('pointerdown'));
     map.setView([47.9,-122.3],15);
     const center=map.getCenter();
     repaint();

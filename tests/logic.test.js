@@ -1053,6 +1053,36 @@ test('computeChaseViews: returns the section arrays and excludes seen birds', ()
   assert.equal(need.kind, 'Need', 'recent-only obs flagged Need');
 });
 
+test('F1669 Today ranks recent genuine needs, older genuine needs and Watch-only patches without widening',()=>{
+  const profile={...BL.profileFor('wa'),chaseMaxMi:20};
+  const rows=[];
+  function add(i,code,name,date) {
+    rows.push(OBS({obsId:'tier'+rows.length,subId:'S'+rows.length,
+      locId:'Ltier'+i,locName:'Tier patch '+i,lat:47.75+i*.008,lng:-122.16,
+      speciesCode:code,comName:name,obsDt:date+' 08:30'}));
+  }
+  add(0,'mallar3','Mallard','2026-01-15');
+  add(1,'buffle','Bufflehead','2026-01-10');
+  add(2,'amerob','American Robin','2026-01-14');
+  add(2,'mallar3','Mallard','2026-01-15');
+  add(2,'brnboo','Brown Booby','2026-01-12');
+  for(let i=3;i<11;i++) add(i,'buffle','Bufflehead','2026-01-10');
+  add(11,'brnboo','Brown Booby','2026-01-07');
+  const base={rowsToday:waSnapshot({'king-recent.json':rows}),snapshotDate:'2026-01-15',
+    seen:{},watch:{mallar3:1,amerob:1},officialEvidence:{complete:true,species:{mallar3:1}},
+    home:{lat:47.75,lng:-122.16}};
+  const result=BL.computeChaseViews(profile,base).destinations;
+  assert.equal(result.length,10,'ten qualifying locations, not the four-row sparse threshold');
+  assert.equal(result[0].locId,'Ltier2','a genuinely unseen watched bird is still a recent genuine need');
+  assert.deepEqual(result.map(row=>row.todayTier),[0,1,1,1,1,1,1,1,1,1]);
+  assert.deepEqual(result[0].species.map(row=>row.name),['American Robin','Brown Booby','Mallard']);
+  const small=BL.computeChaseViews(profile,{...base,
+    rowsToday:waSnapshot({'king-recent.json':rows.filter(row=>['Ltier0','Ltier1','Ltier2','Ltier11'].includes(row.locId))})});
+  assert.deepEqual(small.destinations.map(row=>row.locId),['Ltier2','Ltier1','Ltier0']);
+  const unknown=BL.computeChaseViews(profile,{...base,officialEvidence:{complete:false,species:{mallar3:1}}});
+  assert.ok(unknown.destinations.every(row=>row.todayTier===2),'unknown official absence is never promoted');
+});
+
 test('F1460 Today and Day-trip rebuild mixed clusters and fallback scores before ranking while retaining broad evidence',()=>{
   const profile={...BL.profileFor('wa'),tierBaseRadiusMi:10,dailyDriveMi:10};
   profile.counties=profile.counties.concat({code:'US-OR-051',slug:'multnomah',label:'Multnomah'});

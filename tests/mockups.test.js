@@ -1885,7 +1885,7 @@ test('fixture specs point at real hosts and maps in index.html', () => {
 test('Pro patches and Stakeout bird exercise their production component shapes', () => {
   assert.equal(mockups.STUB_SPEC.patchBtn.kind, 'patches');
   assert.deepEqual(mockups.STUB_SPEC.patchBtn.expects,
-    ['#patchResults .proshared [data-pro-members]', '#patchResults .propersonal .patchwho']);
+    ['#patchResults .proshared [data-pro-members]', '#patchResults .propersonal-list .patchwho']);
   assert.match(source, /A\.projectChoicePatchData\(\{rows:patchRoster\}/,
     'Pro patches must project source evidence rather than a retired bundled population');
   assert.match(source, /A\.renderRegionChoicePatches\(patchData\)/,
