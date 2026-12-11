@@ -254,8 +254,9 @@ module.exports = async function patchesForwardLayout(scan) {
       watch:!!document.querySelector('.stakeoutSpeciesActions .spLookupWatchlist')}));
   const actionBox=personalAction.getBoundingClientRect(),labelBox=personalAction.querySelector('span').getBoundingClientRect();
   check(actionBox.left>=0 && actionBox.right<=innerWidth+.5 && labelBox.left>=actionBox.left
-    && labelBox.right<=actionBox.right+.5 && actionBox.height>=44,
+    && labelBox.right<=actionBox.right+.5,
     'F1695 personal action wraps inside its actual touch target');
+  check(actionBox.height>=44,'F1695 personal action target at least 44px at normal text');
   out.push({...scan('F1695 personal observation action after Watch'),personalAction:{wrapped:true,afterWatch:true}});
   if(retainedPersonal===null)localStorage.removeItem(personalKey);
   else localStorage.setItem(personalKey,retainedPersonal);
