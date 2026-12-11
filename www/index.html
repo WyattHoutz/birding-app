@@ -10026,7 +10026,7 @@
         var selected = getCountyView();
         if (selected) return Promise.resolve(getCounties());
         if (!report.custom && !report.generic) return Promise.resolve(baseCounties());
-        anchor = anchor || activeSavedBase();
+        anchor = legacyReportPresets() ? anchor || activeSavedBase() : activeSavedBase();
         radius = Number(radius == null ? chaseMaxMi() : radius);
         var parent = countyParentCode(report);
         if (!anchor || !parent || !isFinite(radius) || radius <= 0) {

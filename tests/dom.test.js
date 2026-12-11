@@ -10724,12 +10724,15 @@ test('F1694 generic province shares discovery across readers and retains explici
   }});
   try {
     const A=app.window.__app;
-    const old=A.ensureCountyAcquisitionScope(null,20,false,{current:()=>alive}).catch(error=>error);
-    const current=A.ensureCountyAcquisitionScope(null,20,false,{current:()=>true});
+    const transient={lat:60,lng:-130,label:'One-off Find, not saved Home'};
+    const old=A.ensureCountyAcquisitionScope(transient,20,false,{current:()=>alive}).catch(error=>error);
+    const current=A.ensureCountyAcquisitionScope(transient,20,false,{current:()=>true});
     await waitFor(()=>held,'shared province catalog request');
     alive=false;release();
     assert.equal((await old).queueCancelled,true,'cancelled owner cannot publish county scope');
-    assert.equal((await current)[0].code,'CA-NS-HL','the other current reader still receives its scope');
+    const counties=await current;
+    assert.equal(counties.length,1,'generic county scope follows saved Home, not an explicit one-off Find anchor');
+    assert.equal(counties[0].code,'CA-NS-HL','the other current reader still receives its scope');
     assert.equal(app.state.fetches.filter(url=>/ref\/region\/list\/subnational2\/CA-NS/.test(url)).length,1);
     assert.equal(app.state.fetches.filter(url=>/ref\/hotspot\/CA-NS/.test(url)).length,1);
     A.showSection('sec-refreshBtn',{load:false});await A.refresh();
