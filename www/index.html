@@ -8500,7 +8500,12 @@
         return readPersonalListEvidence(scope, ignoreWatch);
       }
       function readPersonalListEvidence(scope, ignoreWatch) {
-        var owner = personalListOwner(scope), saved = personalListRead(owner);
+        var owner = personalListOwner(scope), snapshotKey = personalListKey(owner);
+        var snapshots = _personalEvidenceBatch && (_personalEvidenceBatch.snapshots
+          || (_personalEvidenceBatch.snapshots = Object.create(null)));
+        var saved = snapshots && Object.prototype.hasOwnProperty.call(snapshots, snapshotKey)
+          ? snapshots[snapshotKey] : personalListRead(owner);
+        if (snapshots) snapshots[snapshotKey] = saved;
         var seed = window.__SEED_BIRDLIST__ || {};
         var parents = canonicalParents(seed.reportAsParents || seed.domesticParents || {});
         var watch = ignoreWatch ? {} : watchCodes();
@@ -21280,6 +21285,7 @@
           try {
             preparePersonalScope(batch);
             batch.evidence = {};
+            batch.snapshots = null;
             batch.watch = null;
             batch.speciesLookups = null;
             return batch.scope;

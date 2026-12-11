@@ -4590,7 +4590,7 @@ test('F1532 cold provincial patches paint before a held direct scan without laun
       'useful early cards cannot mark a held direct scan complete');
     assert.match(app.$('destStatus').textContent,/Loading more patch birds/i);
     release();release=null;
-    await waitFor(()=>/hotspots from direct evidence/.test(app.$('destStatus').textContent),
+    await waitFor(()=>/1 of 10 target hotspots established/.test(app.$('destStatus').textContent),
       'bounded direct scan completion');
     await waitFor(()=>app.$('destResults').querySelector('[data-unseen-n]'),'completed evidence hydration');
     await waitFor(()=>app.$('destStatus').getAttribute('aria-busy')==='false','settled direct scan status');
@@ -15977,9 +15977,9 @@ test('F965 leaving Today patches cancels its queued direct scan without adopting
       assert.equal(calls.length, mode === 'leave' ? 1 : 2);
       if (mode === 'stay') {
         await waitFor(() => app.$('destStatus').getAttribute('aria-busy') === 'false'
-          && /hotspots from direct evidence/.test(app.$('destStatus').textContent),
+          && /0 of 10 target hotspots established/.test(app.$('destStatus').textContent),
           'owned direct checkpoints complete after their cooperative task boundaries');
-        assert.match(app.$('destStatus').textContent, /hotspots from direct evidence/);
+        assert.match(app.$('destStatus').textContent, /0 of 10 target hotspots established/);
       } else {
         assert.equal(app.$('destStatus').textContent, before,
           'abandoned direct evidence repainted a later navigation');
