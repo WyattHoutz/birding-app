@@ -3941,7 +3941,10 @@
     .propersonal-list .pro-distance { text-align: right; white-space: nowrap; font-weight: 800; }
     .stakeEbirdDestinations { list-style: none; padding: 0; margin: 12px 0 0;
       display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-    .stakeEbirdDestinations .stakeEbird { white-space: normal; text-align: left; height: auto; }
+    .stakeEbirdDestinations > li { min-width: 0; max-width: 100%; }
+    .stakeEbirdDestinations button.qrbtn.stakeEbird {
+      max-width: 100%; white-space: normal; text-align: left; height: auto; }
+    .stakeEbirdDestinations .stakeEbird > span { min-width: 0; overflow-wrap: anywhere; }
     .proshared:not(.propersonal) th:nth-child(2),
     .proshared:not(.propersonal) th:last-child { width: calc(66px * var(--s)); }
     .proscope { display: grid;
@@ -19105,6 +19108,7 @@
             sub: stakeoutPersonalListHtml(g.code, g.name),
             below: '<div class="stakeoutSpeciesActions">'
               + qrButton('species', g.code)
+              + stakeEbirdButton('species', g.code, g.name)
               + ((watched || seenIt)
                 ? watchlistActionHtml(g.code, g.name, 'spLookupWatchlist') : '')
               + '</div>'
@@ -49360,7 +49364,8 @@
 
         box.innerHTML = '<ul class="obs">' + HotspotCards.large({
           name: esc(name || loc.locName || locId),
-          headingAction: '<span class="stakeHsHeadingActions">' + qrButton('hotspot', locId) + '</span>',
+          headingAction: '<span class="stakeHsHeadingActions">' + qrButton('hotspot', locId)
+            + stakeEbirdButton('hotspot', locId, name) + '</span>',
           sub: facts,
           // The bird split moved into `below` so it could carry a header like
           // every other block on this card. These slots stay empty rather than

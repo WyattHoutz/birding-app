@@ -9950,10 +9950,15 @@ test('F1292/F1322 TWITCH headings hard-refresh only applicable RBA inputs while 
       pending.forEach(release => release());
       await waitFor(() => !button.disabled && /S1292602/.test(
         app.$('results').innerHTML), 'new rarity evidence paints');
-      const expected = 1;
-      assert.equal(calls().length, before + expected, 'latest reacquires only the planned notable inputs');
-      assert.ok(calls().slice(before).every(url=>url.includes('/data/obs/US-WA/recent/notable')),
-        'the selected state consumer uses one exact notable route');
+      const expectedRegions = [...new Set([A.activeScope().effectiveRegion,
+        ...A.chaseProfile().counties.map(county => county.code)])];
+      assert.equal(calls().length, before + expectedRegions.length,
+        'latest reacquires only the state and configured matching-county notable inputs');
+      for (const region of expectedRegions) {
+        assert.equal(calls().slice(before).filter(url =>
+          url.includes('/data/obs/' + region + '/recent/notable')).length, 1,
+        'each applicable notable source is refreshed exactly once: ' + region);
+      }
       assert.ok(calls().slice(before).every(url => /\/notable(?:\?|$)/.test(url)),
         'latest cannot broaden into ordinary or species observations');
       assert.equal(webReads.length, webBefore + (1), 'only the consumer using website RBA updates it');
@@ -10590,7 +10595,13 @@ test('F1685 actual hotspot destination list adds exact current-year personal lin
       assert.equal(opened.pop(),'https://ebird.org/lifelist?r='+id+'&time=year');
       const publicHotspot=root.querySelector('[data-stake-ebird="hotspot"]');
       assert.ok(publicHotspot,'the original public hotspot button remains a distinct action');
+      assert.ok(publicHotspot.closest('.stakeHsHeadingActions'),
+        'the existing heading shortcut must not move into or depend on the personal destination list');
+      const listedPublic=root.querySelector('.stakeEbirdDestinations [data-stake-ebird="hotspot"]');
+      assert.ok(listedPublic,'the separate destination list also keeps its public-page choice');
       app.click(publicHotspot);
+      assert.equal(opened.pop(),'https://ebird.org/hotspot/'+id);
+      app.click(listedPublic);
       assert.equal(opened.pop(),'https://ebird.org/hotspot/'+id);
     }
     for(const place of [{locId:'personal',locationPrivate:true},
@@ -10628,6 +10639,8 @@ test('F1199 actual public Stakeout eBird action and QR stay independent and read
     const action = app.$('spLookupEbirdDestinations').querySelector('.stakeEbird[data-stake-ebird]');
     const qr = app.$('spLookupResults').querySelector('.qrbtn[data-qr-kind="species"]');
     assert.ok(action && qr && action.querySelector('svg.qricon'));
+    assert.ok(app.$('spLookupResults').querySelector('.stakeoutSpeciesActions [data-stake-ebird="species"]'),
+      'the existing public species shortcut stays alongside QR independently of the bottom list');
     assert.ok(action.closest('ul[aria-label="eBird destinations"]'));
     assert.equal(action.textContent.trim(), 'eBird');
     assert.match(action.getAttribute('aria-label'), /Eastern Kingbird.*current region.*external website/);
@@ -16990,6 +17003,9 @@ function seedCompleteNotableChase(app, rowsByFile, at = Date.now()) {
   A.seedEbirdCache('data/obs/' + A.activeScope().effectiveRegion
     + '/recent/notable?back=' + app.window.BirdLogic.CONST.FETCH_BACK
     + '&detail=full&maxResults=10000', Object.values(rows).flat());
+  (profile.counties || []).forEach(county => A.seedEbirdCache('data/obs/' + county.code
+    + '/recent/notable?back=' + app.window.BirdLogic.CONST.FETCH_BACK
+    + '&detail=full&maxResults=10000', rows[county.slug + '-notable.json'] || []));
 }
 
 async function seedRarityChase(app, rows, at = Date.now()) {

@@ -3704,6 +3704,11 @@ const AUDIT = `<script>
     window.__app.seedEbirdCache('data/obs/' + window.__app.activeScope().effectiveRegion
       + '/recent/notable?back=' + window.BirdLogic.CONST.FETCH_BACK
       + '&detail=full&maxResults=10000', Object.values(result.rows).flat());
+    (profile.counties || []).forEach(function (county) {
+      window.__app.seedEbirdCache('data/obs/' + county.code
+        + '/recent/notable?back=' + window.BirdLogic.CONST.FETCH_BACK
+        + '&detail=full&maxResults=10000', result.rows[county.slug + '-notable.json'] || []);
+    });
     return result;
   }
   async function twitchRegression(out) {
