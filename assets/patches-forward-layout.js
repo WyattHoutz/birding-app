@@ -47,7 +47,7 @@ module.exports = async function patchesForwardLayout(scan) {
       LNEAR:['Representative nearby public marsh and observation trail',10,47.76,-122.16]
     },birders:[
       {id:'geometry-one',n:'Representative Observer One',r:1,t:2,p:[['LFAR',2,2,2]]},
-      {id:'geometry-two',n:'Representative Observer Two',r:1,t:2,p:[['LFAR',2,2,2]]},
+      {id:'geometry-two',n:'Li',r:1,t:2,p:[['LFAR',2,2,2]]},
       {id:'geometry-three',n:'Representative Observer Three',r:3,t:2,p:[['LNEAR',2,2,2]]},
       {id:'geometry-four',n:'Representative Observer Four',r:4,t:2,p:[['LNEAR',2,2,2]]}
     ]};
@@ -101,6 +101,11 @@ module.exports = async function patchesForwardLayout(scan) {
     'the map has the same number of numbered public destinations as the visible table');
   window.scrollTo(0,0);
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  for (const button of document.querySelectorAll('.propersonal-list .patchwho')) {
+    const box=button.getBoundingClientRect();
+    check(box.width>=44 && box.height>=44,
+      'F1681 birder names keep real 44px touch targets, including short names');
+  }
   const pro=scan('F1633 F1634 F1635 shared and individual Pro Patches');
   check(pro.over<=.5 && pro.docScrollW<=innerWidth+.5
     && !['items','small','clipped','midword','crushed'].some(key=>(pro[key]||[]).length),

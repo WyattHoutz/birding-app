@@ -3935,7 +3935,8 @@
     .propersonal-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto;
       gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: calc(15px * var(--s)); }
     .propersonal-list .pro-inline { min-width: 0; overflow-wrap: anywhere; }
-    .propersonal-list .patchwho { display: inline; padding: 0; min-height: 0; border: 0;
+    .propersonal-list .patchwho { display: inline-block; padding: 0; min-width: 44px;
+      min-height: 44px; max-width: 100%; vertical-align: middle; text-align: left; border: 0;
       background: none; color: var(--accent); font: inherit; font-weight: 400; text-decoration: none; }
     .propersonal-list .hslink { font-size: inherit; }
     .propersonal-list .pro-distance { text-align: right; white-space: nowrap; font-weight: 800; }
