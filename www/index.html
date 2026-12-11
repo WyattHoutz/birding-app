@@ -15277,7 +15277,8 @@
               + ' to show them with the nearby reports.</div></li>');
           }
           var rowKey = grouped ? function (row) { return row.code; } : rarityRowId;
-          var shown = list.initialCount(rows, rowKey), batch = 10, notePaintSeq = 0;
+          var batch = 10, shown = Math.max(list.initialCount(rows, rowKey),
+            Math.min(batch, rows.length)), notePaintSeq = 0;
           var todayNoteObserver = null, todayNoteQueue = [], todayNoteBusy = false;
           list.stopNotes = function () {
             notePaintSeq++;
@@ -15397,7 +15398,7 @@
         return Promise.all([
           focusedPpte ? Promise.resolve({cv:{merged:[]},t:Date.now()})
             : getTwitchRarity(force ? 'notable' : false,function (partial) {
-              return presentTwitch([partial,stateSnapshot]);
+              if (!list.shown) return presentTwitch([partial,stateSnapshot]);
             }),
           stateRba
         ]).then(presentTwitch).catch(function (e) { if (current()) st.textContent = netErr(e); })

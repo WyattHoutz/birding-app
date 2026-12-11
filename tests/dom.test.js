@@ -88682,7 +88682,9 @@ test('F1657 F1660 F1662 F1663 actual compact tables paginate after controls, dis
     assert.equal(personal().length,101);
     assert.equal(personal()[0].dataset.proYou,'true');
     assert.equal(personal().filter(n=>n.dataset.proBirder==='compact-204').length,1);
-    assert.match(app.$('patchResults').querySelector('.propersonal-list').textContent,/2 checklists/);
+    const count=app.$('patchResults').querySelector('.propersonal-list .pro-checklists');
+    assert.equal(count.textContent,'2cl');
+    assert.equal(count.getAttribute('aria-label'),'2 checklists');
     app.click(app.$('proMorePersonal'));
     assert.equal(personal().length,201);
     app.click(app.$('proMorePersonal'));
@@ -89417,7 +89419,7 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
       'latest recorded visit breaks an equal-count tie');
     const controls=app.$('patchControls');
     assert.deepEqual(arr(controls.querySelectorAll('button')).map(button=>button.textContent),
-      ['All',A.chaseMaxMi()+'mi','Distance','Rank','Birder','Hotspot','Checklists']);
+      ['All',A.chaseMaxMi()+'mi','Distance','Rank']);
     assert.ok(controls.compareDocumentPosition(app.$('patchResults').querySelector('table'))
       & app.window.Node.DOCUMENT_POSITION_FOLLOWING);
     assert.equal(app.$('patchResults').querySelector('[data-pro-shared="LPROA"] .hslink').dataset.loc,'LPROA');
@@ -90573,7 +90575,7 @@ test('F619 hydrated destination evidence recomputes yield, rarity, and target fa
             howMany: 2, subId: 'S2' },
           { speciesCode: 'target3', comName: 'Target Three', obsDt: ymd + ' 08:20',
             howMany: 3, subId: 'S3' },
-        ];
+        ].map(row=>({...row,subnational1Code:'US-WA'}));
       }
       if (/product\/lists\//.test(String(url))) return [];
       return null;
