@@ -3932,14 +3932,22 @@
     .propersonal th:first-child { width: 12%; }
     .propersonal th:last-child { width: 20%; }
     .propersonal-list { list-style: none; margin: 0; padding: 0; }
-    .propersonal-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto;
-      gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: calc(15px * var(--s)); }
-    .propersonal-list .pro-inline { min-width: 0; overflow-wrap: anywhere; }
-    .propersonal-list .patchwho { display: inline-block; padding: 0; min-width: 44px;
-      min-height: 44px; max-width: 100%; vertical-align: middle; text-align: left; border: 0;
-      background: none; color: var(--accent); font: inherit; font-weight: 400; text-decoration: none; }
-    .propersonal-list .hslink { font-size: inherit; }
-    .propersonal-list .pro-distance { text-align: right; white-space: nowrap; font-weight: 800; }
+    .propersonal-list > li { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content;
+      gap: 0 8px; padding: 0; border-top: 1px solid var(--line); font-size: calc(15px * var(--s));
+      align-items: start; }
+    .propersonal-list .pro-rank { grid-column: 1; grid-row: 1 / span 2; font-size: 1.5em; font-weight: 800; }
+    .propersonal-list .patchwho { grid-column: 2; grid-row: 1; display: block; padding: 0; min-width: 44px;
+      min-height: 44px; max-width: 100%; text-align: left; border: 0; align-content: start;
+      background: none; color: var(--safe-blue); font: inherit; font-weight: 400; text-decoration: none; }
+    .propersonal-list .pro-patch { grid-column: 2; grid-row: 2; min-width: 0; }
+    .propersonal-list .pro-patch .hslink { display: block; min-height: 44px; min-width: 44px;
+      font-size: inherit; color: var(--accent); font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
+    .propersonal-list .pro-checklists { white-space: nowrap; font-weight: 400; }
+    .propersonal-list .pro-distance { grid-column: 3; grid-row: 1 / span 2;
+      text-align: right; white-space: nowrap; font-weight: 800; }
+    #patchControls .sortpick { flex-wrap: wrap; }
+    #patchControls [data-pro-sort] { flex: 1 0 auto; white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+    .stakeoutSpeciesActions [data-personal-ebird] { max-width: 100%; white-space: normal; height: auto; text-align: left; }
     .stakeEbirdDestinations { list-style: none; padding: 0; margin: 12px 0 0;
       display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .stakeEbirdDestinations > li { min-width: 0; max-width: 100%; }
@@ -6264,7 +6272,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.30.0';
+      var APP_VERSION = '2.31.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -6341,7 +6349,7 @@
         var home = activeSavedBase();
         var counties = getCounties();
         if (!p || !isFinite(mi) || mi < CHASE_MI_MIN) return p;
-        var feedHome = home || (p.custom && p.regionCenter) || null;
+        var feedHome = home || (legacyReportPresets() && p.custom && p.regionCenter) || null;
         var sameHome = (!feedHome && !p.home)
           || (feedHome && p.home && +feedHome.lat === +p.home.lat
               && +feedHome.lng === +p.home.lng);
@@ -7584,11 +7592,23 @@
           tzObservesDst: true, unselected: true
         };
       }
+      var LEGACY_PRESETS_KEY='bc_legacy_report_presets_v1';
+      function legacyReportPresets() {
+        return localStorage.getItem(LEGACY_PRESETS_KEY)==='on';
+      }
+      function genericReport(profile) {
+        if (!profile || profile.custom || profile.unselected || legacyReportPresets()) return profile;
+        return Object.assign({},profile,{
+          generic:true, counties:[], home:null, homeLabel:'', regionCenter:null,
+          chaseMaxMi:CHASE_DEFAULT_MI, dailyDriveMi:(BL.CONST.DAILY_DRIVE_MI || 12),
+          tideStation:'', birdlistSlug:profile.slug, seenFromRegion:''
+        });
+      }
       function getReport() {
         var s = getReportSlug();
         if (!s) return emptyReport();
         var mine = getCustomRegions().filter(function (r) { return r.slug === s; })[0];
-        return mine ? customProfile(mine) : BL.profileFor(s);
+        return mine ? customProfile(mine) : genericReport(BL.profileFor(s));
       }
       function homeKey(field, slug) {
         return 'ebird_home_' + field + ':shared-v1';
@@ -9962,18 +9982,19 @@
         var report = getReport();
         var selected = getCountyView();
         if (!selected) {
-          return report.custom
-            ? ((_runtimeCountyScopes[getReportSlug()] || []).slice())
+          var resolved=_runtimeCountyScopes[getReportSlug()];
+          return report.custom || report.generic
+            ? (resolved && resolved._ownerContext===countyOwnerContext() ? resolved.slice() : [])
             : baseCounties();
         }
         var chosen = getCountyChoices().filter(function (county) {
           return String(county.code || '').toUpperCase() === selected.toUpperCase();
         })[0];
-        if (!chosen) return report.custom ? [] : baseCounties();
+        if (!chosen) return report.custom || report.generic ? [] : baseCounties();
         var alreadyGathered = baseCounties().some(function (county) {
           return String(county.code || '').toUpperCase() === selected.toUpperCase();
         });
-        return report.custom || !alreadyGathered ? [chosen] : baseCounties();
+        return report.custom || report.generic || !alreadyGathered ? [chosen] : baseCounties();
       }
       function countyCodes() { return getCounties().map(function (c) { return c.code; }); }
       function countyLabelStr() {
@@ -9987,36 +10008,47 @@
         anchor = anchor || {};
         return [
           getReportSlug(),
+          bcProfile(), getRegion(), legacyReportPresets() ? 'legacy' : 'generic',
           Number(anchor.lat).toFixed(4),
           Number(anchor.lng).toFixed(4),
           Number(radius).toFixed(1)
         ].join('|');
+      }
+      function countyOwnerContext() {
+        return JSON.stringify([bcProfile(),activeScope().cacheIdentity,savedBaseIdentity(),chaseMaxMi(),
+          legacyReportPresets()]);
       }
 
       function ensureCountyAcquisitionScope(anchor, radius, refreshHotspots, ownerWork) {
         var report = getReport(), slug = getReportSlug();
         var selected = getCountyView();
         if (selected) return Promise.resolve(getCounties());
-        if (!report.custom) return Promise.resolve(baseCounties());
-        anchor = anchor || anchorPoint();
+        if (!report.custom && !report.generic) return Promise.resolve(baseCounties());
+        anchor = anchor || activeSavedBase();
         radius = Number(radius == null ? chaseMaxMi() : radius);
         var parent = countyParentCode(report);
         if (!anchor || !parent || !isFinite(radius) || radius <= 0) {
           return Promise.resolve([]);
         }
-        var key = countyScopeKey(anchor, radius);
-        if (!refreshHotspots && _runtimeCountyScopes[slug] && _runtimeCountyScopes[slug]._scopeKey === key) {
+        var key = countyScopeKey(anchor, radius), ownerContext=countyOwnerContext();
+        if (!refreshHotspots && _runtimeCountyScopes[slug] && _runtimeCountyScopes[slug]._scopeKey === key
+            && _runtimeCountyScopes[slug]._ownerContext===ownerContext) {
           return Promise.resolve(_runtimeCountyScopes[slug].slice());
         }
-        if (_countyScopeInflight[key]) return _countyScopeInflight[key];
+        var savedBase=savedBaseIdentity(), scope=activeScope(), originalRadius=chaseMaxMi();
         var work = ownerWork || navWork('county acquisition scope');
         var promise = deriveCountyCandidates(anchor, radius, parent, work, refreshHotspots)
           .then(function (rows) {
-          if (!workCurrent(work) || slug !== getReportSlug()) {
+          if (!workCurrent(work) || slug !== getReportSlug() || !scopeCurrent(scope)
+              || savedBase!==savedBaseIdentity() || originalRadius!==chaseMaxMi()
+              || key!==countyScopeKey(anchor,radius)) {
             throw queueCancelledError(work);
           }
           Object.defineProperty(rows, '_scopeKey', {
             configurable: true, enumerable: false, value: key
+          });
+          Object.defineProperty(rows,'_ownerContext',{
+            configurable:true,enumerable:false,value:ownerContext
           });
           _runtimeCountyScopes[slug] = rows;
           renderMenuList();
@@ -14549,9 +14581,13 @@
         });
       }
       function twitchContext(view) {
-        return JSON.stringify([getReportSlug(), chaseFetchBaseKey(chaseProfile()),
+        return JSON.stringify([getReportSlug(), twitchSourceIdentity(),
           getCountyView(), chaseMaxMi(), rarityFilters(), raritySort(), rarityNotes(), view,
           ppteTwitchContext() && ppteTwitchContext().event.id]);
+      }
+      function twitchSourceIdentity() {
+        return JSON.stringify([activeScope().cacheIdentity,bcProfile(),getKey(),activeSavedBase(),
+          chaseMaxMi(),legacyReportPresets()]);
       }
       var _ppteTwitchContext = null;
       function ppteTwitchContext() {
@@ -14763,15 +14799,19 @@
               ? row.__localRbaRegion : region});
         });
       }
-      function getTwitchRarity(force) {
+      function getTwitchRarity(force,onProgress) {
         var region = twitchCountyCode();
         if (!region) return getChaseRarity(force);
-        var scope = activeScope(), credential = getKey(), started = Date.now();
+        var scope = activeScope(), credential = getKey(), started = Date.now(), sourceIdentity=twitchSourceIdentity();
         var work = navWork('Selected-region Twitch rarity reports');
         var path = 'data/obs/' + region + '/recent/notable?back=' + BL.CONST.FETCH_BACK
           + '&detail=full&maxResults=10000';
-        return ebird(path, false, false, force, work).then(function (rows) {
-          if (!scopeCurrent(scope) || credential !== getKey() || !workCurrent(work)) {
+        function current() {
+          return scopeCurrent(scope) && credential===getKey() && workCurrent(work)
+            && sourceIdentity===twitchSourceIdentity();
+        }
+        return ebird(path, false, false, force, work).then(async function (rows) {
+          if (!current()) {
             throw queueCancelledError(work);
           }
           if (!Array.isArray(rows)) throw new Error('Invalid notable feed response');
@@ -14781,15 +14821,32 @@
             {kind:'notable', src:region, rows:local}
           ]), chaseProfile());
           BL.annotateDistance(merged, activeSavedBase());
-          var counties = region.split('-').length === 2 ? (chaseProfile().counties || [])
-            .map(function (county) { return county.code; })
+          var completed=0, failed=0, discoveryFailed=false, counties=[];
+          function snapshot(pending) {
+            return {cv:{merged:twitchCountyRows(merged,region)},t:(_ebCache[path] || {}).t || started,
+              county:region,withheld:rows.length-local.length,countySources:{
+                completed:completed,total:counties.length,failed:failed,pending:pending,
+                discoveryFailed:discoveryFailed,missingHome:!activeSavedBase(),
+                limited:!legacyReportPresets() && !COUNTY_SEED_FILES[region]}};
+          }
+          if (onProgress && region.split('-').length===2) await onProgress(snapshot(true));
+          try {
+            counties=region.split('-').length===2
+              ? await ensureCountyAcquisitionScope(activeSavedBase(),chaseMaxMi(),false,work) : [];
+          } catch (error) {
+            if (!current()) throw queueCancelledError(work);
+            discoveryFailed=true;
+          }
+          if (!current()) throw queueCancelledError(work);
+          counties=counties.map(function (county) { return county.code; })
             .filter(function (code, index, all) {
               return code.indexOf(region + '-') === 0 && all.indexOf(code) === index;
-            }) : [];
+            });
           return pool(counties, CKL_EVID_CONC, function (county) {
             return ebird('data/obs/' + county + '/recent/notable?back=' + BL.CONST.FETCH_BACK
               + '&detail=full&maxResults=10000', false, false, force, work).then(function (countyRows) {
-                if (!scopeCurrent(scope) || !workCurrent(work)) throw queueCancelledError(work);
+                if (!current()) throw queueCancelledError(work);
+                if (!Array.isArray(countyRows)) throw new Error('Invalid county notable response');
                 var matching = twitchCountyRows(BL.mergeSnapshot([
                   {kind:'notable',src:county,rows:countyRows}
                 ]), county);
@@ -14800,10 +14857,14 @@
                       && original.dateStr === candidate.dateStr;
                   });
                 }));
+                completed++;
+              }).catch(function (error) {
+                if (!current()) throw queueCancelledError(work);
+                failed++;
               });
           }).then(function () {
-            return {cv:{merged:twitchCountyRows(merged, region)}, t:(_ebCache[path] || {}).t || started,
-              county:region, withheld:rows.length - local.length};
+            if (!current()) throw queueCancelledError(work);
+            return snapshot(false);
           });
         });
       }
@@ -14847,13 +14908,13 @@
         if (!getKey()) { $('status').textContent = 'Add your eBird API key in Settings to begin.'; showSettings(true); return; }
         var btn = $('refreshBtn'), st = $('status'), out = $('results'), label = getReport().label;
         var refreshId = ++_twitchRefreshGeneration, chaseGeneration = _chaseGeneration;
-        var reportSlug = getReportSlug(), fetchKey = chaseFetchBaseKey(chaseProfile());
+        var reportSlug = getReportSlug(), fetchKey = twitchSourceIdentity();
         var context = twitchContext(twitchView()), list = twitchList(out, context);
         if (list.stopNotes) list.stopNotes();
         function current() {
           return !!window.document && !_appUnloading
             && refreshId === _twitchRefreshGeneration && chaseGeneration === _chaseGeneration
-            && reportSlug === getReportSlug() && fetchKey === chaseFetchBaseKey(chaseProfile())
+            && reportSlug === getReportSlug() && fetchKey === twitchSourceIdentity()
             && context === twitchContext(twitchView()) && out._twitchList === list;
         }
         var visit = rarityVisitContext(current);
@@ -14868,15 +14929,14 @@
         // stands, newest first) and is covered by the cross-repo golden.
         var force = takeForce() || fetchLatest;
         var startingFilters = focusedPpte ? { year: 'all', distance: 'region' } : rarityFilters();
-        var stateRba = !focusedPpte && startingFilters.distance === 'region'
-          ? stateRbaRecords(force, function (message) { if (current()) st.textContent = message; },
+        var stateSnapshot={rows:[],complete:false};
+        var stateRba = (!focusedPpte && startingFilters.distance === 'region'
+          ? stateRbaRecords(force, function (message) { if (current() && !list.shown) st.textContent = message; },
             twitchCountyCode() || null, fetchLatest ? false : undefined, current)
-          : Promise.resolve({ rows: [], complete: true });
-        return Promise.all([
-          focusedPpte ? Promise.resolve({ cv: { merged: [] }, t: Date.now() })
-            : getTwitchRarity(force ? 'notable' : false),
-          stateRba
-        ]).then(async function (loaded) {
+          : Promise.resolve({ rows: [], complete: true })).then(function (value) {
+            stateSnapshot=value;return value;
+          });
+        async function presentTwitch(loaded) {
           if (!current()) return false;
           var c = loaded[0], stateSource = loaded[1] || { rows: [], complete: false };
           if (c.rarity) { rarityRedirect(st); return true; }
@@ -14999,6 +15059,15 @@
             + 'your saved seen/distance filters are unchanged. '
             + '<button type="button" data-ppte-clear>Show all Twitches</button></p>' : '')
             + (focusedPpte ? twitchSummary : rarityControls('today', { view: true, summary: twitchSummary }));
+          if (c.countySources) {
+            var coverage=c.countySources;
+            st.insertAdjacentHTML('beforeend','<p class="hint" role="status" data-county-progress>'
+              +esc(coverage.pending ? 'State/province evidence available · checking nearby county sources'
+                : coverage.completed+'/'+coverage.total+' county sources checked'
+                  +(coverage.failed || coverage.discoveryFailed ? ' · partial; state/province fallback retained' : '')
+                  +(coverage.missingHome ? ' · saved Home needed for county discovery' : '')
+                  +(coverage.limited ? ' · discovery limited to known public hotspots' : ''))+'</p>');
+          }
           if (focusedPpte) st.querySelector('[data-ppte-clear]').addEventListener('click', function () {
             _ppteTwitchContext = null;
             refresh();
@@ -15322,7 +15391,14 @@
           // Marked only now that they are on screen. Everything in the list,
           // not just the near half, or the far ones would read as new forever.
           await markRaritySeen(all.map(rarityRowId), visit);
-        }).catch(function (e) { if (current()) st.textContent = netErr(e); })
+        }
+        return Promise.all([
+          focusedPpte ? Promise.resolve({cv:{merged:[]},t:Date.now()})
+            : getTwitchRarity(force ? 'notable' : false,function (partial) {
+              return presentTwitch([partial,stateSnapshot]);
+            }),
+          stateRba
+        ]).then(presentTwitch).catch(function (e) { if (current()) st.textContent = netErr(e); })
           .finally(function () {
             if (_appUnloading || !window.document || refreshId !== _twitchRefreshGeneration) return;
             rarityRefreshState(btn, false);
@@ -19167,9 +19243,20 @@
         var personalBirdUrl=confirmedSeen && supportedRegion && qrUrl('species',g.code)
           ? 'https://ebird.org/lifelist/'+encodeURIComponent(supportedRegion)
             +'?time=year&spp='+encodeURIComponent(g.code) : '';
+        var actions=out.querySelector('.stakeoutSpeciesActions');
+        if (actions) {
+          var oldPersonal=actions.querySelector('[data-personal-ebird]');
+          var personalHtml=stakePersonalEbirdButton('species',personalBirdUrl,
+            'My observations on eBird · '+linkScope.label+' · '+new Date().getFullYear()+' year');
+          if (oldPersonal && oldPersonal.outerHTML!==personalHtml) oldPersonal.remove();
+          if (personalHtml && !actions.querySelector('[data-personal-ebird]')) {
+            var watchAction=actions.querySelector('.spLookupWatchlist');
+            if (watchAction) watchAction.insertAdjacentHTML('afterend',personalHtml);
+            else actions.insertAdjacentHTML('beforeend',personalHtml);
+          }
+        }
         updateStakeoutHtml($('spLookupEbirdDestinations'),
-          stakeEbirdDestinationList('species',g.code,g.name,personalBirdUrl,
-            'My observations on eBird · '+linkScope.label+' · '+new Date().getFullYear()+' year'));
+          stakeEbirdDestinationList('species',g.code,g.name,'',''));
         if ($('spLookupTaxonomy')) $('spLookupTaxonomy').hidden = false;
         if (detailsHost) detailsHost.hidden = false;
         var iconicHost = $('spLookupUnwatched');
@@ -21362,8 +21449,8 @@
         var old = getCountyView();
         var base = baseCounties();
         function changesAcquisition(value) {
-          if (!value) return getReport().custom;
-          return getReport().custom || !base.some(function (county) {
+          if (!value) return getReport().custom || getReport().generic;
+          return getReport().custom || getReport().generic || !base.some(function (county) {
             return String(county.code || '').toUpperCase() === String(value).toUpperCase();
           });
         }
@@ -23171,6 +23258,7 @@
         // the recent feed cannot"* on its first run.
         try {
           if (el.id && typeof _leafletMaps === 'object' && _leafletMaps && _leafletMaps[el.id]) {
+            if (_leafletMaps[el.id]._bcResize) _leafletMaps[el.id]._bcResize.disconnect();
             try { _leafletMaps[el.id].remove(); } catch (e) {}
             delete _leafletMaps[el.id];
           }
@@ -23185,12 +23273,16 @@
         if (!el.id) el.id = 'lmap-' + (renderMap._n = (renderMap._n || 0) + 1);
         rememberMapView(el.id);
         var viewContext = JSON.stringify([activeScope().cacheIdentity,
-          h && h.lat, h && h.lng, !!connect]);
+          h && h.lat, h && h.lng, !!connect,
+          el.id==='proSharedMap' ? [proViewContext(),proPatchRange(),proPatchSort()] : null]);
         var view = _leafletViews[el.id];
         if (!view || view.context !== viewContext) {
           view = _leafletViews[el.id] = {context:viewContext,user:false};
         }
-        if (_leafletMaps[el.id]) { try { _leafletMaps[el.id].remove(); } catch (e) {} delete _leafletMaps[el.id]; }
+        if (_leafletMaps[el.id]) {
+          if (_leafletMaps[el.id]._bcResize) _leafletMaps[el.id]._bcResize.disconnect();
+          try { _leafletMaps[el.id].remove(); } catch (e) {} delete _leafletMaps[el.id];
+        }
         el.innerHTML = '';
         if (!points.length && !h) { delete _leafletViews[el.id]; return; }
         var canvas = document.createElement('div');
@@ -23260,9 +23352,31 @@
           finally { fitting = false; }
         }
         fit();
+        map._bcFit=fit;
+        if (typeof ResizeObserver==='function') {
+          map._bcResize=new ResizeObserver(fit);
+          map._bcResize.observe(canvas);
+        }
         var gesture = false;
-        ['pointerdown','mousedown','touchstart','wheel','keydown','click'].forEach(function (event) {
+        ['pointerdown','mousedown','touchstart'].forEach(function (event) {
           canvas.addEventListener(event, function () { gesture = true; }, {passive:true,capture:true});
+        });
+        ['keydown','click'].forEach(function (event) {
+          canvas.addEventListener(event,function (e) {
+            if (event==='click' && !e.target.closest('.leaflet-control-zoom')) return;
+            gesture=true;
+            setTimeout(function () {gesture=false;},0);
+          },{capture:true});
+        });
+        function releaseGesture() {gesture=false;}
+        var releaseEvents=['pointerup','pointercancel','mouseup','touchend','touchcancel','keyup'];
+        releaseEvents.forEach(function (event) {
+          window.addEventListener(event,releaseGesture,{passive:true,capture:true});
+        });
+        map.on('unload',function () {
+          releaseEvents.forEach(function (event) {
+            window.removeEventListener(event,releaseGesture,true);
+          });
         });
         map.on('movestart zoomstart', function () {
           if (!fitting && gesture) {
@@ -23280,7 +23394,9 @@
         setTimeout(function () {
           Object.keys(_leafletMaps).forEach(function (k) {
             var el = document.getElementById(k), m = _leafletMaps[k];
-            if (el && m && el.offsetParent !== null) { try { m.invalidateSize(); } catch (e) {} }
+            if (el && m && el.offsetParent !== null) {
+              try { if (m._bcFit) m._bcFit(); else m.invalidateSize({pan:false}); } catch (e) {}
+            }
           });
         }, 40);
       }
@@ -23860,11 +23976,11 @@
             : (name || code)
         };
       }
-      function stakeHotspotLink(locId, name, keyboard) {
+      function stakeHotspotLink(locId, name, keyboard, suffix) {
         if (!locId) return esc(name || '');
         return '<a class="hslink' + (keyboard ? ' stakeoutSourceAction' : '') + '"'
           + (keyboard ? ' role="link" tabindex="0"' : '') + ' data-loc="' + esc(locId) + '" data-locname="'
-          + esc(name || locId) + '">' + esc(name || locId) + '</a>';
+          + esc(name || locId) + '">' + esc(name || locId) + (suffix || '') + '</a>';
       }
       // The eBird page, still one tap away and now SAID rather than implied.
       //
@@ -23928,9 +24044,12 @@
         if (!qrUrl(kind,id)) return '';
         return '<ul class="stakeEbirdDestinations" aria-label="eBird destinations"><li>'
           +stakeEbirdButton(kind,id,name)+' <span>Public '+(kind==='species' ? 'species' : 'hotspot')+' page</span></li>'
-          +(personalUrl ? '<li><button type="button" class="qrbtn stakeEbird extlink" data-personal-ebird="'
-            +esc(kind)+'" data-href="'+esc(personalUrl)+'">'+externalLinkIconHtml()
-            +'<span>'+esc(label)+'</span></button></li>' : '')+'</ul>';
+          +(personalUrl ? '<li>'+stakePersonalEbirdButton(kind,personalUrl,label)+'</li>' : '')+'</ul>';
+      }
+      function stakePersonalEbirdButton(kind,url,label) {
+        return url ? '<button type="button" class="qrbtn stakeEbird extlink" data-personal-ebird="'
+          +esc(kind)+'" data-href="'+esc(url)+'">'+externalLinkIconHtml()
+          +'<span>'+esc(label)+'</span></button>' : '';
       }
       function showQr(kind, id) {
         var url = qrUrl(kind, id);
@@ -24194,8 +24313,16 @@
 
       function countyAlertLink(rec) {
         var code = rec && (rec.__localRbaRegion || rec.county), name = (rec && rec.countyName) || '';
-        if (rec && rec.__localRbaRegion) name = activeScope().effectiveRegion === code ? activeScope().label : code;
+        if (rec && rec.__localRbaRegion) {
+          var known=getCountyChoices().concat(_runtimeCountyScopes[getReportSlug()] || []).find(function (county) {
+            return county.code===code;
+          });
+          name=activeScope().effectiveRegion===code ? activeScope().label
+            : known ? known.label : rec.county===code ? name : '';
+        }
         if (!code) return '';
+        if (/^US-[A-Z]{2}-\d{3}$/.test(code) && name && name!==code
+            && !/\b(county|parish|borough|census area|municipality)\b/i.test(name)) name+=' County';
         var label = (name || code) + ' RBA';
         // SORTED NEWEST FIRST. "the RBA tag should link to the corresponding
         // ebird rare bird alert page sorted by date time."
@@ -41129,11 +41256,27 @@
         }
         async function saveRecovery(key,value) {
           if (!current()) throw queueCancelledError(work);
-          if (!await store.putJson(key,value,{shouldWrite:current})
-              || JSON.stringify(await store.getJson(key))!==JSON.stringify(value)) {
-            throw new Error('Pro reconciliation save/readback failed');
+          var expected=JSON.stringify(value), snapshot=JSON.parse(expected);
+          function failure(message) {
+            var error=new Error(message);error.name='ProPersistenceError';return error;
+          }
+          var written, saved;
+          try {written=await store.putJson(key,snapshot,{shouldWrite:current});}
+          catch (error) {
+            if (!current()) throw queueCancelledError(work);
+            throw failure('Pro reconciliation write failed; retained results remain available');
           }
           if (!current()) throw queueCancelledError(work);
+          if (!written) throw failure('Pro reconciliation write rejected; retained history is unchanged');
+          try {saved=await store.getJson(key);}
+          catch (error) {
+            if (!current()) throw queueCancelledError(work);
+            throw failure('Pro reconciliation readback failed; saved history could not be verified');
+          }
+          if (!current()) throw queueCancelledError(work);
+          if (JSON.stringify(saved)!==expected) {
+            throw failure('Pro reconciliation readback mismatch; saved history could not be verified');
+          }
         }
         var latest=null, reconciling=false, initialPaints=0;
         var recoveryStatus='Source-limited; dated feeds can omit directly readable checklists';
@@ -41570,7 +41713,7 @@
         }
         _proRenderedContext=proViewContext();
         _renderedChoicePatchData=d;
-        var leaders=proPatchLeaders(d), near=proPatchRange()==='near', sort=patchSort();
+        var leaders=proPatchLeaders(d), near=proPatchRange()==='near', sort=proPatchSort();
         var shown=leaders.filter(function (birder) {
           var distance=patchDistMi(birder.best);
           return !near || distance != null && distance<=chaseMaxMi();
@@ -41604,10 +41747,7 @@
           ]})
           + ToggleControls.group({cls:'sortpick',label:'Sort Pro Patches',options:[
             {label:'Distance',cls:'sortbtn',data:{'pro-sort':'distance'},pressed:sort==='distance'},
-            {label:'Rank',cls:'sortbtn',data:{'pro-sort':'rank'},pressed:sort==='rank'},
-            {label:'Birder',cls:'sortbtn',data:{'pro-sort':'name'},pressed:sort==='name'},
-            {label:'Hotspot',cls:'sortbtn',data:{'pro-sort':'hotspot'},pressed:sort==='hotspot'},
-            {label:'Checklists',cls:'sortbtn',data:{'pro-sort':'checklists'},pressed:sort==='checklists'}
+            {label:'Rank',cls:'sortbtn',data:{'pro-sort':'rank'},pressed:sort==='rank'}
           ]})+'</div>';
         var visibleShared=shared.slice(0,_proDestinationRows);
         var table='<h3>Popular Patches</h3><p class="hint">Latest 30 complete dates, capped at January 1. '
@@ -41630,11 +41770,13 @@
         function personalRow(birder, own) {
             var row=birder.best;
             return '<li id="'+esc(proPatchTarget(birder.id))+'" data-pro-birder="'+esc(birder.id)+'"'
-              +(own ? ' data-pro-you="true"' : '')+'><span class="pro-inline">'+(birder.r ? '#'+esc(birder.r)
-                : '<span aria-label="Leaderboard rank unknown">—</span>')+' · '
+              +(own ? ' data-pro-you="true"' : '')+'><span class="pro-rank">'+(birder.r ? '#'+esc(birder.r)
+                : '<span aria-label="Leaderboard rank unknown">—</span>')+'</span>'
               +'<button type="button" class="patchwho" data-birder="'+esc(birder.id)+'">'
-              +esc(own ? 'You' : birder.n)+'</button> · '+stakeHotspotLink(row.locId,row.name,true)
-              +' · <span class="pro-checklists">'+row.mine+' checklists</span></span>'
+              +esc(own ? 'You' : birder.n)+'</button><span class="pro-patch">'
+              +stakeHotspotLink(row.locId,row.name,true,' <span class="pro-checklists" aria-label="'
+                +row.mine+' '+(row.mine===1 ? 'checklist' : 'checklists')+'">'+row.mine+'cl</span>')
+              +'</span>'
               +'<span class="pro-distance">'+proPatchDistance(row)+'</span></li>';
         }
         var owner=d.ownerBirder, owned=owner && proPatchLeaders({birders:[owner],places:d.places,grand:d.grand})[0];
@@ -41796,6 +41938,12 @@
         try { var value=localStorage.getItem(PATCH_SORT_KEY);
           return ['distance','name','hotspot','checklists'].indexOf(value)>=0 ? value : 'rank'; }
         catch (e) { return 'rank'; }
+      }
+      function proPatchSort() {
+        var sort=patchSort();
+        if (sort==='rank' || sort==='distance') return sort;
+        setPatchSort('rank');
+        return 'rank';
       }
       function setPatchSort(v) {
         try { localStorage.setItem(PATCH_SORT_KEY, ['distance','name','hotspot','checklists'].indexOf(v)>=0 ? v : 'rank'); }
@@ -42028,12 +42176,13 @@
             return null;
           }
           dbg('warn','Pro Patches: '+((error && error.message) || error));
+          var failureMessage=error && error.name==='ProPersistenceError' ? error.message : netErr(error);
           if (_renderedChoicePatchData && _renderedChoicePatchData.region===scope.effectiveRegion) {
             setProProgress('paused','Acquisition paused · results retained',_renderedChoicePatchData.coverage);
-            $('patchStatus').textContent+=' · acquisition paused: '+netErr(error)+'. Reopen to resume retained dates.';
+            $('patchStatus').textContent+=' · acquisition paused: '+failureMessage+'. Reopen to resume retained dates.';
             return null;
           }
-          $('patchStatus').textContent='Pro Patches unavailable for '+scope.label+': '+netErr(error);
+          $('patchStatus').textContent='Pro Patches unavailable for '+scope.label+': '+failureMessage;
           setProProgress('error','Pro Patches unavailable',null);
           $('patchResults').innerHTML='<p class="hint">The current-region roster or bounded public evidence '
             +'could not be verified. No legacy county harvest is substituted.</p>';
@@ -48182,7 +48331,7 @@
       }
       function coldHotspotContext(scope) {
         var codes = scope.level === 'subregion' ? [scope.effectiveRegion.toUpperCase()]
-          : getReport().custom ? [countyParentCode(getReport())] : baseCounties().map(function (c) { return c.code; });
+          : getReport().custom || getReport().generic ? [countyParentCode(getReport())] : baseCounties().map(function (c) { return c.code; });
         return hotspotContextKey(codes, anchorPoint(), getAnchors(), scope)
           + '::cold-origin:' + coldLocationIdentity();
       }
@@ -48209,7 +48358,7 @@
       }
       function coldHotspotCounties(home, work) {
         if (getCountyView()) return Promise.resolve(getCounties());
-        if (!getReport().custom) return Promise.resolve(baseCounties());
+        if (!getReport().custom && !getReport().generic) return Promise.resolve(baseCounties());
         var parent = countyParentCode(getReport());
         return parent ? deriveCountyCandidates(home, chaseMaxMi(), parent, work)
           : Promise.resolve([]);
@@ -54928,7 +55077,7 @@
           });
           return ensureCountyAcquisitionScope(activeSavedBase(), chaseMaxMi()).then(function (counties) {
             if (!current()) throw queueCancelledError(work);
-            if (getReport().custom && !counties.length) {
+            if ((getReport().custom || getReport().generic) && !counties.length) {
               throw new Error('County acquisition scope is unavailable.');
             }
             return loadPpteAlertSource(force, current, publish);
@@ -57027,7 +57176,7 @@
               });
           });
         });
-        var countyState = getReport().custom ? 'loading'
+        var countyState = getReport().custom || getReport().generic ? 'loading'
           : hasCounties() ? 'ok' : 'notApplicable';
         var countyRetry = null;
         function resolveCountyAcquisition(refreshHotspots) {
@@ -57039,7 +57188,7 @@
             }
             loadContext = surgeSourceContext();
             countyState = counties.length ? 'ok'
-              : getReport().custom ? 'failed' : 'notApplicable';
+              : getReport().custom || getReport().generic ? 'failed' : 'notApplicable';
             if (countyState === 'failed') {
               delete _runtimeCountyScopes[getReportSlug()];
               dbg('warn', 'Bird Gen county scope resolved no checklist feeds');
@@ -58969,7 +59118,7 @@
           }
           if (!(getReport().isRarityTracker && sec._at === 'destBtn')
               && (spec.needsCountyScope || sec._needs === 'county')
-              && getReport().custom && !getCountyView() && !hasCounties()) {
+              && (getReport().custom || getReport().generic) && !getCountyView() && !hasCounties()) {
             return ensureCountyAcquisitionScope(anchorPoint(), chaseMaxMi())
               .then(function (counties) {
                 if (_appUnloading || !window.document || !counties.length
@@ -62903,6 +63052,38 @@
         manual.innerHTML = '<summary>Account profile and manual API connection</summary>';
         move(boundaries.manual, boundaries.account, manual);
         groups.advanced.appendChild(manual);
+        var presets=document.createElement('div');
+        presets.innerHTML='<label for="legacyReportPresets">Legacy report presets - compatibility mode</label>'
+          +'<select id="legacyReportPresets"><option value="off">Off - generic configuration</option>'
+          +'<option value="on">On - legacy report configuration</option></select>'
+          +'<p id="legacyReportPresetsStatus" class="hint" role="status"></p>';
+        groups.advanced.appendChild(presets);
+        var presetSelect=presets.querySelector('select'), presetStatus=presets.querySelector('[role="status"]');
+        function reflectPresets() {
+          presetSelect.value=legacyReportPresets() ? 'on' : 'off';
+          presetStatus.textContent=legacyReportPresets()
+            ? 'Legacy configuration active. Saved Home and personal history are retained.'
+            : 'Generic configuration active. Counties follow saved Home and chase distance.';
+        }
+        reflectPresets();
+        presetSelect.onchange=function () {
+          var wanted=presetSelect.value;
+          try {
+            localStorage.setItem(LEGACY_PRESETS_KEY,wanted);
+            if (localStorage.getItem(LEGACY_PRESETS_KEY)!==wanted) throw new Error('Readback failed');
+            cancelStalledWork();
+            Object.keys(_runtimeCountyScopes).forEach(function (slug) {delete _runtimeCountyScopes[slug];});
+            _chase={};_chaseRarity={};
+            _chaseGeneration++;_chaseTargetGeneration++;
+            resetHotspotCache();resetListsCache();
+            _autoLoaded={};
+            renderMenuIdentity();renderMenuList();
+            reflectPresets();
+          } catch (error) {
+            reflectPresets();
+            presetStatus.textContent='Compatibility setting could not be saved. Effective mode: '+presetSelect.value+'.';
+          }
+        };
         var accountStatus = document.createElement('p');
         accountStatus.id = 'settingsAccountStatus'; accountStatus.setAttribute('role', 'status');
         groups.account.appendChild(accountStatus);
@@ -64704,7 +64885,7 @@
         renderMenuIdentity();
         renderMenuList();
         renderKeyBanner();
-        if (getReport().custom && countyParentCode(getReport()) && getKey()) {
+        if ((getReport().custom || getReport().generic) && countyParentCode(getReport()) && getKey()) {
           setTimeout(function () {
             ensureActiveCountyCatalog();
           }, 0);
@@ -68439,6 +68620,7 @@
         projectChoicePatchData: projectChoicePatchData, proPatchLeaders: proPatchLeaders,
         proPatchShared: proPatchShared, renderRegionChoicePatches: renderRegionChoicePatches,
         proHistoryStore: proHistoryStore, proViewContext: proViewContext,
+        liveChoicePatchData: liveChoicePatchData,
         renderChoicePatchData: renderChoicePatchData, patchDistMi: patchDistMi,
         applyPatchCountyBoards: applyPatchCountyBoards,
         patchOpenBirder: patchOpenBirder, patchCloseBirder: patchCloseBirder,

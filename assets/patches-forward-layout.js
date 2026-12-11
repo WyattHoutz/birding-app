@@ -58,7 +58,36 @@ module.exports = async function patchesForwardLayout(scan) {
   data.birders=data.birders.concat(data.destinations.birders.map(b=>({...b,p:[]})));
   localStorage.removeItem('ebird_pro_patch_range_v1');
   localStorage.removeItem('ebird_patch_sort_v2');
+  const originalMap=window.L.map;
+  let liveMap;
+  window.L.map=function(...args){liveMap=originalMap.apply(this,args);return liveMap;};
   A.renderRegionChoicePatches(data);
+  window.L.map=originalMap;
+  const mapHost=document.getElementById('proSharedMap'), mapCanvas=mapHost.querySelector('.mapcanvas');
+  function markersFit() {
+    const size=liveMap.getSize();
+    return Math.abs(size.x-mapCanvas.clientWidth)<=1 && Math.abs(size.y-mapCanvas.clientHeight)<=1
+      && ['LFAR','LNEAR'].every(id=>{
+      const place=data.places[id],point=liveMap.latLngToContainerPoint([place[2],place[3]]);
+      return point.x>=20 && point.x<=size.x-20 && point.y>=20 && point.y<=size.y-20;
+    });
+  }
+  await new Promise(resolve=>setTimeout(resolve,120));
+  mapHost.style.width='65%';
+  await new Promise(resolve=>setTimeout(resolve,150));
+  check(markersFit(),'F1688 resize observer must fit current destinations to changed map geometry');
+  mapCanvas.dispatchEvent(new Event('pointerdown'));
+  mapCanvas.dispatchEvent(new Event('pointerup'));
+  mapCanvas.click();
+  liveMap.setView([20,10],2);
+  mapHost.style.width='100%';
+  await new Promise(resolve=>setTimeout(resolve,150));
+  check(markersFit(),'F1688 completed tap cannot make a later programmatic resize retain an unrelated view');
+  mapHost.style.display='none';
+  await new Promise(resolve=>setTimeout(resolve,50));
+  mapHost.style.display='';
+  await new Promise(resolve=>setTimeout(resolve,150));
+  check(markersFit(),'F1688 hidden-to-visible map refits after real Chrome sizing');
   const rowsNow=()=>[...document.querySelectorAll('[data-pro-shared]')];
   check(rowsNow().map(row=>row.dataset.proShared).join(',')==='LFAR,LNEAR',
     'shared initial rank must use the destination blend, not distance');
@@ -111,7 +140,7 @@ module.exports = async function patchesForwardLayout(scan) {
     && !['items','small','clipped','midword','crushed'].some(key=>(pro[key]||[]).length),
     'Pro controls and tables must fit: '+JSON.stringify(pro));
   const controls=[...document.querySelectorAll('#patchControls button')];
-  check(controls.length===7 && controls.every(button=>{
+  check(controls.length===4 && controls.every(button=>{
     const box=button.getBoundingClientRect();
     return box.width>0 && box.left>=0 && box.right<=innerWidth+.5;
   }),'all shared controls must remain visible within the viewport');
@@ -119,14 +148,20 @@ module.exports = async function patchesForwardLayout(scan) {
   check(personal().length===4 && !document.querySelector('.propersonal'),
     'F1681 Birder Patches uses an accessible compact list instead of the wrapping table');
   for (const row of personal()) {
-    const text=row.querySelector('.pro-inline').getBoundingClientRect();
+    const rank=row.querySelector('.pro-rank').getBoundingClientRect();
+    const name=row.querySelector('.patchwho').getBoundingClientRect();
+    const text=row.querySelector('.pro-patch').getBoundingClientRect();
     const distance=row.querySelector('.pro-distance').getBoundingClientRect();
     const nameStyle=getComputedStyle(row.querySelector('.patchwho'));
-    check(text.right<=distance.left+.5 && distance.right<=innerWidth+.5,
-      'F1681 inline content and right-aligned distance never overlap');
+    check(rank.right<=name.left+.5 && name.right<=distance.left+.5
+      && text.right<=distance.left+.5 && distance.right<=innerWidth+.5
+      && Math.abs(rank.top-name.top)<=1 && Math.abs(name.top-distance.top)<=1
+      && Math.abs(name.left-text.left)<=1 && text.top>=name.bottom-.5,
+      'F1689 two-row, three-column content is top aligned without overlap');
     check(nameStyle.fontWeight==='400' && nameStyle.textDecorationLine==='none'
-      && !row.querySelector('br') && /2 checklists/.test(row.textContent),
-      'F1681 natural flow, labelled checklist count and normal non-underlined birder names');
+      && !row.querySelector('br') && /2cl/.test(row.textContent)
+      && row.querySelector('.pro-checklists').getAttribute('aria-label')==='2 checklists',
+      'F1689 natural flow, accessible abbreviated checklist count and non-underlined birder names');
   }
   document.querySelector('[data-pro-members="LFAR"]').click();
   check(document.querySelectorAll('#appSheet .pro-member').length===33,'all 33 ranked birders remain available');

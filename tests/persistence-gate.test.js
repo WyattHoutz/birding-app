@@ -66,6 +66,12 @@ test('persistence gate recognizes only the reviewed storage adapter boundaries',
   ]) assert.ok(analyzeJavaScript(source, 'www/audit-log.js').length, source);
 });
 
+test('F1693 compatibility choice admits scalar configuration but not payload bypass', () => {
+  assert.deepEqual(analyzeJavaScript('localStorage.getItem(LEGACY_PRESETS_KEY);'), []);
+  assert.deepEqual(analyzeJavaScript('localStorage.setItem(LEGACY_PRESETS_KEY, "off");'), []);
+  assert.equal(analyzeJavaScript('localStorage.setItem(LEGACY_PRESETS_KEY, JSON.stringify({rows:[]}));').length,1);
+});
+
 test('F1588 target-region county preference remains scalar without admitting JSON or arbitrary keys', () => {
   assert.deepEqual(analyzeJavaScript('localStorage.getItem(countyViewKey(slug));'), []);
   assert.deepEqual(analyzeJavaScript('localStorage.setItem(countyViewKey(slug), "US-WA-033");'), []);
