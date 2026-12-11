@@ -10901,7 +10901,6 @@
           promoted.push(job);
           return false;
         });
-        _fgWaiters = _fgWaiters.concat(promoted);
         var active = _fgActiveJob;
         if (active && active.work === work && active.bg && !active.started) {
           if (active.timer) clearTimeout(active.timer);
@@ -10909,8 +10908,9 @@
           active.bg = false;
           _fgActive--;
           _fgActiveJob = null;
-          _fgWaiters.unshift(active);
+          promoted.unshift(active);
         }
+        _fgWaiters = _fgWaiters.concat(promoted);
         fgDrain();
       }
       // A torn-down page must stop spending the key: calls are queued now, so
@@ -11364,8 +11364,13 @@
         params.set('includeProvisional', 'true');
         return route + '?' + params.toString();
       }
-      function ebClearCache() {
-        _ebCache = {};
+      function ebClearCache(keepPending) {
+        var pending = {};
+        if (keepPending) Object.keys(_ebCache).forEach(function (path) {
+          var hit = _ebCache[path];
+          if (!hit.settled && hit.work && workCurrent(hit.work)) pending[path] = hit;
+        });
+        _ebCache = pending;
         ebRefPurge();
       }
       // Just the OBSERVATION memo, keeping the durable reference cache
@@ -23045,7 +23050,7 @@
         }
         // The per-URL memo has to go with it, or Refresh is answered from the
         // in-memory copy of the very feeds it is trying to re-read.
-        ebClearCache();
+        ebClearCache(!!seenOnly);
         _partialDone = {};
         // Refresh has to drop the DURABLE copy too, or the wave it triggers is
         // answered from disk and the button does nothing.

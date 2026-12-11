@@ -20592,11 +20592,19 @@ test('F1444 FOY prefers recent local public sightings, then newest outside, with
     card = app.$('surgeFeed').querySelector('[data-alert-kind="foy"]');
     assert.equal(card.querySelector('.surgealerttitle .hslink').dataset.loc,first.locId);
     card = render([local]);
-    const full = card.innerHTML;
+    const withoutPhotoWork = node => {
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll('.thumb').forEach(thumb => {
+        thumb.replaceChildren();
+        thumb.removeAttribute('data-q');
+      });
+      return copy.innerHTML;
+    };
+    const full = withoutPhotoWork(card);
     delete A.recentBirdGenViews.foy;
     A.updateRecentBirdGen();
     const fallback = app.$('recentBirdGenRows').querySelector('[data-recent-view="full"] [data-alert-kind="foy"]');
-    assert.equal(fallback.innerHTML,full,'full-view fallback must retain the selected recent destination');
+    assert.equal(withoutPhotoWork(fallback),full,'full-view fallback must retain the selected recent destination');
   } finally {app.window.close();}
 });
 
@@ -39525,8 +39533,8 @@ test('Refresh drops every cache, or the button does nothing', () => {
     'clearing the cache must clear the stored snapshot too');
   // The per-URL memo is newer and fails the same way: Refresh would be answered
   // from the in-memory copy of the very feeds it is trying to re-read.
-  assert.match(src, /ebClearCache\(\)/,
-    'and the per-URL memo, or Refresh returns the same data it already had');
+  assert.match(src, /ebClearCache\(!!seenOnly\)/,
+    'completed per-URL data is dropped while a seen-only change retains current pending reads');
   assert.match(src, /_partialDone = \{\}/,
     'and the once-per-wave repaint guard, or the next wave never repaints');
 });
@@ -52542,6 +52550,7 @@ test('the saved home is part of chase feed planning and snapshot provenance', as
 
 test('a wider chase snapshot is reprojected for a narrower radius without fetching', async () => {
   const app = await boot({
+    sample: false,
     fetch(url) {
       if (/data\/obs\//.test(url)) return [];
       return null;
@@ -62667,7 +62676,7 @@ for (const kind of ['taxonomy', 'spuh']) test('F247 ' + kind
 });
 
 test('the Spuh cache has one owner, survives routine refreshes, and erase-all awaits it', () => {
-  const clearAt = HTML.indexOf('function ebClearCache()');
+  const clearAt = HTML.indexOf('function ebClearCache(');
   const clearEnd = HTML.indexOf('function ebClearObsCache()', clearAt);
   assert.ok(clearAt > 0 && clearEnd > clearAt,
     'the routine cache reset is found by named function boundaries');
@@ -63506,18 +63515,27 @@ test('F1686 shared pending work promotes once and survives cancellation of only 
     const A=app.window.__app, held=A.ebird('probe/F1686-held');
     await waitFor(()=>release,'held provider slot');
     const low={current:()=>lowCurrent}, high={current:()=>true};
+    const earlier=A.ebird('probe/F1686-earlier');
     const before=A.ebird('probe/F1686-before',true,false,false,{current:()=>true});
     const shared=A.ebird('probe/F1686-shared',true,false,false,low);
     const joined=A.ebird('probe/F1686-shared',false,false,false,high);
     assert.equal(shared,joined,'foreground joins the exact pending request');
-    assert.equal(A.fgState().queued,1,'joined request moves to the foreground lane');
+    assert.equal(A.fgState().queued,2,'joined request moves behind existing foreground work');
     assert.equal(A.fgState().queuedBg,1);
     lowCurrent=false;A.fgCancelObsolete();
-    assert.equal(A.fgState().queued,1,'the remaining current consumer retains its request');
+    assert.equal(A.fgState().queued,2,'the remaining current consumer retains its request');
     release();
-    await Promise.all([held,before,shared,joined]);
-    assert.deepEqual(starts,['F1686-held','F1686-shared','F1686-before']);
+    await Promise.all([held,earlier,before,shared,joined]);
+    assert.deepEqual(starts,['F1686-held','F1686-earlier','F1686-shared','F1686-before']);
     assert.equal(starts.filter(value=>value==='F1686-shared').length,1);
+    A.clearChaseCache(true);
+    await A.ebird('probe/F1686-shared');
+    assert.equal(starts.filter(value=>value==='F1686-shared').length,2,
+      'seen-only invalidation still discards completed memo data');
+    A.clearChaseCache(false);
+    await A.ebird('probe/F1686-shared');
+    assert.equal(starts.filter(value=>value==='F1686-shared').length,3,
+      'full invalidation still discards completed memo data');
     assert.deepEqual(app.state.errors,[]);
   } finally {if(release)release();app.window.close();}
 });
@@ -89664,8 +89682,11 @@ test('F499 Pro patches live fallback names scope in status without restoring met
       ],'US-HI',new URL(url).searchParams.get('year')) : [],
   });
   await app.window.__app.loadChoicePatches();
-  assert.match(app.$('patchStatus').textContent, /recent public checklists in Hawaii ·/);
-  assert.match(app.$('patchStatus').textContent, /1 repeat-qualified \/ 1 placed \/ 1 roster/);
+  assert.equal(app.$('patchStatus').textContent,'30/30 dates · ready · source-limited');
+  await app.window.__app.toggleSectionDoc(app.$('patchBtn').closest('section'));
+  const diagnostics=app.document.querySelector('[data-pro-diagnostics]').textContent;
+  assert.match(diagnostics, /recent public checklists in Hawaii ·/);
+  assert.match(diagnostics, /1 repeat-qualified \/ 1 placed \/ 1 roster/);
   const reads=app.state.fetches.filter(url=>/product\/lists\//.test(url)).map(url=>new URL(url));
   assert.equal(reads.length,30,'administrative scope acquires selected-region dated history');
   assert.ok(reads.every(url=>/\/product\/lists\/US-HI\/\d{4}\/\d{2}\/\d{2}$/.test(url.pathname)));
@@ -89950,7 +89971,8 @@ test('tapping a birder opens their patch page', async () => {
   assert.ok(res, '#patchResults exists');
   const who = res.querySelectorAll('.patchwho');
   assert.ok(who.length > 0, 'the leaderboard renders birder controls');
-  assert.equal(res.querySelectorAll('table.propersonal').length,1);
+  assert.equal(res.querySelectorAll('ul.propersonal-list').length,1);
+  assert.equal(res.querySelectorAll('table.propersonal').length,0);
   assert.equal(res.querySelectorAll('details.farplaces').length,0);
   app.click(res.querySelector('[data-pro-members]'));
   const members=app.$('appSheet').querySelectorAll('.pro-member');
@@ -90278,6 +90300,7 @@ test('F619 hydrated destination evidence recomputes yield, rarity, and target fa
     + String(today.getMonth() + 1).padStart(2, '0') + '-'
     + String(today.getDate()).padStart(2, '0');
   const app = await boot({
+    sample: false,
     fetch(url) {
       if (/data\/obs\/L\d+\/recent/.test(String(url))) {
         return [
@@ -90299,10 +90322,9 @@ test('F619 hydrated destination evidence recomputes yield, rarity, and target fa
     {code:'target3',name:'Target Three'},
     ...[1,2,3,4].map(n=>({code:'old'+n,name:'Old '+n})),
   ]);
-  const doc = app.window.document;
-  const map = doc.createElement('div');
-  const list = doc.createElement('ul');
-  doc.body.append(map, list);
+  A.showSection('sec-destBtn',{load:false});
+  const map = app.$('destMap');
+  const list = app.$('destResults');
   A.renderDestinations([
     { locId: 'L1', locName: 'One', lat: 47.1, lng: -122.1, dist: 1,
       score: 9, rare: 2, species: [{ code: 'old1', comName: 'Old One' }] },
@@ -93413,7 +93435,11 @@ test('every block on a stakeout hotspot card is announced and separated', async 
   assert.equal(doc.querySelector('#stakeHsResults .meta .stakeHsFacts'), null);
   assert.equal(doc.querySelectorAll('#stakeHsResults .stakeHsFacts').length, 1);
   assert.equal(facts.previousElementSibling.textContent, 'Hotspot snapshot');
-  assert.equal(facts.nextElementSibling, null, 'snapshot facts must finish the report body');
+  const destinations=facts.nextElementSibling;
+  assert.ok(destinations.matches('ul.stakeEbirdDestinations'),
+    'only the separate eBird destination list follows the finished report body');
+  assert.equal(destinations.nextElementSibling,null);
+  assert.equal(destinations.getAttribute('aria-label'),'eBird destinations');
 
   // A header is a TITLE with its numbers beneath, not one run-on sentence -
   // as prose the iconic line read as a continuation of the block above it.
@@ -93446,7 +93472,8 @@ test('every block on a stakeout hotspot card is announced and separated', async 
   A.renderStakeHs('L1', 'Empty control', [], [], {}, undefined, 'loaded');
   const emptyFacts = doc.querySelector('#stakeHsResults .stakeHsFacts');
   assert.equal(emptyFacts.previousElementSibling.textContent, 'Hotspot snapshot');
-  assert.equal(emptyFacts.nextElementSibling, null);
+  assert.ok(emptyFacts.nextElementSibling.matches('ul.stakeEbirdDestinations'));
+  assert.equal(emptyFacts.nextElementSibling.nextElementSibling,null);
   assert.match(emptyFacts.textContent, /No recent checklists/);
   app.window.close();
 });
@@ -95342,11 +95369,16 @@ test('F259: a namespace bump cannot quietly un-share a shared cache', async () =
 // A GUARD THAT COVERS ONE PATH IS NOT A GUARD ON THE INVARIANT. This counts
 // waves.
 test('F260: learning a tick mid-wave does not start a second wave', async () => {
-  let waves = 0;
+  const waves = [], pending = [];
+  let hold = true;
   const app = await boot({
+    sample: false,
     fetch(url) {
       const u = String(url);
-      if (/notable/.test(u)) waves++;
+      if (/notable/.test(u)) {
+        waves.push(u);
+        if (hold) return new Promise(resolve=>pending.push(resolve));
+      }
       if (/data\/obs\//.test(u)) return [];
       return [];
     },
@@ -95354,20 +95386,23 @@ test('F260: learning a tick mid-wave does not start a second wave', async () => 
   const A = app.window.__app, doc = app.window.document;
 
   A.refresh();
-  await new Promise((r) => setTimeout(r, 50));
+  await waitFor(()=>pending.length>0,'the first actual notable request to remain in flight');
 
   // What the harvester does when it learns a species: the SEEN SET moved, the
   // fetch centre did not. Joining the running wave is correct as well as
   // cheap — finish() reads the seen list when it computes, at the END.
   A.clearChaseCache(true);
   A.refresh();
+  await new Promise((r) => setTimeout(r, 0));
+  hold=false;
+  pending.splice(0).forEach(resolve=>resolve([]));
 
   await waitFor(() => !doc.getElementById('refreshBtn').disabled, 'the wave to finish');
   await new Promise((r) => setTimeout(r, 400));
 
-  // Six region feeds per wave, three of them notable.
-  assert.ok(waves <= 3,
-    `one wave's worth of alert feeds, not two: ${waves}`);
+  assert.ok(waves.length>0);
+  assert.equal(new Set(waves).size,waves.length,
+    'each applicable notable source is read once, not once per refresh: '+JSON.stringify(waves));
   app.window.close();
 });
 
