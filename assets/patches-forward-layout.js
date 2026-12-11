@@ -233,5 +233,31 @@ module.exports = async function patchesForwardLayout(scan) {
   A.showSection('sec-surgeBtn',{load:false});window.scrollTo(0,0);
   out.push({...scan('F1682 Full and Recent bundled-image lifecycle'),
     birdImageLifecycle:{fullDecoded:true,recentDecoded:true,retainedNode:true,settleMs:imageMs}});
+  A.showSection('sec-spLookupBtn',{load:false});
+  const personalOwner=A.personalListOwner(),personalKey=A.personalListKey(personalOwner);
+  const retainedPersonal=localStorage.getItem(personalKey);
+  localStorage.setItem(personalKey,JSON.stringify({owner:personalOwner,coverage:'complete',
+    declaredCount:1,unresolved:0,paginated:false,codes:['amerob'],
+    rows:[{code:'amerob',name:'American Robin'}],source:A.personalListUrl(personalOwner),
+    readAt:new Date().toISOString(),readDate:A.todayStr()}));
+  A.getReportSeen();
+  A.seedEbirdCache(A.speciesLookupPath('US-WA','amerob',A.SP_LOOKUP_BACK),[]);
+  await A.lookupSpecies('amerob','American Robin');
+  window.scrollTo(0,0);
+  const personalAction=document.querySelector('.stakeoutSpeciesActions [data-personal-ebird]');
+  check(personalAction && personalAction.previousElementSibling.classList.contains('spLookupWatchlist'),
+    'F1695 actual personal action follows Watch: '+JSON.stringify({
+      evidence:A.personalListEvidence().state,action:!!personalAction,
+      preceding:personalAction && personalAction.previousElementSibling.className,
+      status:document.getElementById('spLookupStatus').textContent,
+      actions:document.querySelector('.stakeoutSpeciesActions')?.innerHTML,
+      watch:!!document.querySelector('.stakeoutSpeciesActions .spLookupWatchlist')}));
+  const actionBox=personalAction.getBoundingClientRect(),labelBox=personalAction.querySelector('span').getBoundingClientRect();
+  check(actionBox.left>=0 && actionBox.right<=innerWidth+.5 && labelBox.left>=actionBox.left
+    && labelBox.right<=actionBox.right+.5 && actionBox.height>=44,
+    'F1695 personal action wraps inside its actual touch target');
+  out.push({...scan('F1695 personal observation action after Watch'),personalAction:{wrapped:true,afterWatch:true}});
+  if(retainedPersonal===null)localStorage.removeItem(personalKey);
+  else localStorage.setItem(personalKey,retainedPersonal);
   return out;
 };

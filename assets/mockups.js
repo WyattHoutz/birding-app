@@ -2961,6 +2961,7 @@ const BOOTSTRAP = `
   try {
     localStorage.clear();
     localStorage.setItem('ebird_report', 'wa');
+    localStorage.setItem('bc_legacy_report_presets_v1', 'on');
     localStorage.setItem('ebird_api_key', 'mockupmockup');
     localStorage.setItem('ebird_seen_field', 'speciesCode');
     localStorage.setItem('ebird_seen_meta', JSON.stringify({

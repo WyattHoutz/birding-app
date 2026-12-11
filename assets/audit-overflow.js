@@ -90,6 +90,7 @@ const BOOTSTRAP = `<script>
     localStorage.setItem('ebird_home_lat', '47.75');
     localStorage.setItem('ebird_home_lng', '-122.16');
     localStorage.setItem('ebird_report', 'wa');
+    localStorage.setItem('bc_legacy_report_presets_v1', 'on');
     localStorage.setItem('ebird_species_v2:US-WA', JSON.stringify({t:Date.now(), rows:[
       {name:'Common Ringed Plover',code:'coripl'},
       {name:'American Golden-Plover',code:'amgplo'}
@@ -6251,9 +6252,10 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'patches-forward') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===4 && report.some(r=>r.forwardPatchGeometry?.continuousRow)
+      process.exit(report.length===5 && report.some(r=>r.forwardPatchGeometry?.continuousRow)
         && report.some(r=>r.birdImageLifecycle?.fullDecoded && r.birdImageLifecycle?.recentDecoded)
-        && report.every(r=>(r.forwardPatchGeometry || r.birdImageLifecycle)
+        && report.some(r=>r.personalAction?.wrapped && r.personalAction?.afterWatch)
+        && report.every(r=>(r.forwardPatchGeometry || r.birdImageLifecycle || r.personalAction)
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }

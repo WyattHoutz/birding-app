@@ -3947,7 +3947,9 @@
       text-align: right; white-space: nowrap; font-weight: 800; }
     #patchControls .sortpick { flex-wrap: wrap; }
     #patchControls [data-pro-sort] { flex: 1 0 auto; white-space: nowrap; word-break: normal; overflow-wrap: normal; }
-    .stakeoutSpeciesActions [data-personal-ebird] { max-width: 100%; white-space: normal; height: auto; text-align: left; }
+    .stakeoutSpeciesActions button.qrbtn.stakeEbird[data-personal-ebird] {
+      max-width: 100%; white-space: normal; height: auto; text-align: left; }
+    .stakeoutSpeciesActions [data-personal-ebird] > span { min-width: 0; overflow-wrap: anywhere; }
     .stakeEbirdDestinations { list-style: none; padding: 0; margin: 12px 0 0;
       display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .stakeEbirdDestinations > li { min-width: 0; max-width: 100%; }
@@ -23361,7 +23363,7 @@
         ['pointerdown','mousedown','touchstart'].forEach(function (event) {
           canvas.addEventListener(event, function () { gesture = true; }, {passive:true,capture:true});
         });
-        ['keydown','click'].forEach(function (event) {
+        ['keydown','click','dblclick'].forEach(function (event) {
           canvas.addEventListener(event,function (e) {
             if (event==='click' && !e.target.closest('.leaflet-control-zoom')) return;
             gesture=true;

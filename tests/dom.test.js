@@ -89067,6 +89067,10 @@ test('F1688 actual map release gestures cannot turn a later size correction into
     assert.equal(map.getZoom(),2,'actual held interaction remains deliberate same-context pan');
     app.click(app.$('patchControls').querySelector('[data-pro-sort="distance"]'));
     assert.ok(map.getCenter().lat>47,'changed sort resets fitting context');
+    app.$('proSharedMap').querySelector('.mapcanvas').dispatchEvent(new app.window.Event('dblclick'));
+    map.setView([20,10],2);
+    A.renderRegionChoicePatches({...d,acquiring:true});
+    assert.equal(map.getZoom(),2,'intentional double-click zoom retains its same-context viewport');
   } finally {L.map=create;app.window.close();}
 });
 
