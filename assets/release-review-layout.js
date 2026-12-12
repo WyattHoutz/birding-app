@@ -66,7 +66,13 @@ async function releaseReviewLayout(scan, mutation, stage=()=>{}) {
     const taxonomy=document.getElementById('spLookupTaxonomy');
     const path=taxonomy.querySelector('.spuhpathsentence');
     const chips=[...path.querySelectorAll('[data-compact-label]')];
-    check(chips.length===11,'actual taxonomy lost a Storm-Petrel relationship: '+chips.map(n=>n.textContent));
+    const provenCodes=new Set(['bird','storm','hydro','three','two','two-dark','two-white']);
+    const expectedLabels=[species[0].comName,...uncertain
+      .filter(row=>provenCodes.has(row.speciesCode)).map(row=>row.comName)];
+    check(chips.length===expectedLabels.length&&expectedLabels.every(label=>
+      chips.some(chip=>chip.dataset.compactLabel===label)),
+      'actual taxonomy must retain proven relationships without claiming bounded membership: '
+        +chips.map(n=>n.textContent));
     check(path.tagName==='OL'&&path.firstElementChild.classList.contains('selected')
       &&chips[0].dataset.compactLabel==="Leach's Storm-Petrel"
       &&chips.at(-1).dataset.compactLabel==='bird sp.','selected-to-broad order changed');
@@ -87,8 +93,9 @@ async function releaseReviewLayout(scan, mutation, stage=()=>{}) {
       if(chip.classList.contains('limited'))check(style.borderTopStyle==='dashed'
         &&chip.querySelector('[aria-label="Coverage limit"]'),'coverage limit lost its noncolor warning');
     }
-    check(path.querySelectorAll('.spuhpatharrow svg').length===5
-      &&path.querySelectorAll('.spuhsiblingsep').length===5,'relationship markers changed');
+    check(path.querySelectorAll('.spuhpatharrow svg').length===path.children.length-1
+      &&path.querySelectorAll('.spuhsiblingsep').length===chips.length-path.children.length,
+      'relationship markers must match the proven levels and siblings');
     const markers=[...path.querySelectorAll('.spuhpatharrow,.spuhsiblingsep')];
     const center=node=>{const box=fits(node);return box.left+box.width/2;};
     check(markers.every(node=>Math.abs(center(node)-center(markers[0]))<.5),'arrow and or columns differ');
