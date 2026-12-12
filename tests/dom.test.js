@@ -92684,19 +92684,19 @@ test('F1504 typography follows taxonomy category rather than name punctuation', 
   const app=await boot({fetch:url=>/api\.ebird/.test(url)?[]:null});
   try {
     const model=installSpuhFixture(app);
-    model.node('peep').category='slash';
-    model.node('peep').name='Alternative candidate label';
-    model.node('cal').name='Calidris/X sp.';
+    model.node('cal').category='slash';
+    model.node('cal').name='Alternative candidate label';
+    model.node('scol').name='Scolopacidae/X sp.';
     await app.window.__app.lookupSpecies('sem','Semipalmated Sandpiper');
     const host=app.$('spLookupIdHelp');
-    const slash=host.querySelector('.spuhpathchip[data-spuh="peep"]');
-    const spuh=host.querySelector('.spuhpathchip[data-spuh="cal"]');
+    const slash=host.querySelector('.spuhpathchip[data-spuh="cal"]');
+    const spuh=host.querySelector('.spuhpathchip[data-spuh="scol"]');
     assert.equal(slash.dataset.category,'slash');
     assert.equal(app.window.getComputedStyle(slash).fontStyle,'normal');
     assert.equal(app.window.getComputedStyle(spuh).fontStyle,'italic');
     assert.ok(spuh.querySelector('wbr'),'slash break opportunities do not classify the taxon');
-    assert.equal(slash.querySelectorAll('[aria-label="Coverage limit"]').length,1);
-    assert.equal(app.window.getComputedStyle(slash).borderTopStyle,'dashed');
+    assert.equal(host.querySelector('.spuhpathchip[data-spuh="peep"]'),null,
+      'bounded membership must not be added merely to test typography');
   } finally {app.window.close();}
 });
 
