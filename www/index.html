@@ -5125,7 +5125,7 @@
     </section>
 
     <section class="panel">
-      <h2>Region Scorecard</h2>
+      <h2>📊 Region Scorecard</h2>
       <div class="row"><button id="scorecardBtn" type="button">Refresh scorecard</button></div>
       <p><button id="scorecardLeaderboard" type="button" class="secondary">Current-year leaderboard</button></p>
       <div id="scorecardStatus" class="status" role="status"></div>
@@ -39492,8 +39492,7 @@
             })
             .catch(function () { return null; }),
           // 12s: long enough for a page fetch on a phone, short enough that a
-          // stalled one does not keep the promise — and the negative cache —
-          // pending for the whole session.
+          // stalled one does not keep the request pending for the whole session.
           new Promise(function (res) { setTimeout(function () { res(null); }, 12000); })
         ]).then(done).finally(function () { delete _ebirderCountPending[pendingKey]; });
         return _ebirderCountPending[pendingKey];

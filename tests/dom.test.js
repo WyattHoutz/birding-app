@@ -8776,7 +8776,9 @@ test('F1292 a complete actual prefetch makes zero provider requests through Cont
     if (/dashboard\.birdcast\.org\/region\//.test(url)) return dashboard;
     if (/dashboard\.birdcast\.org\/api\//.test(url)) return { dataRows: [] };
     if (/\/bird-list\?.*rank=hc/.test(url)) return f1576MonthlyPage('Sep 2026');
+    if (/\/bird-list\?.*rank=mrec/.test(url)) return scorecardHtml();
     if (/\/bird-list\?/.test(url)) return foySourceFixture(1);
+    if (/\/ebirders\/count\?/.test(url)) return { value: 3180 };
     if (/alert\/summary/.test(url)) return otherStateMegaAlertHtml();
     if (/alert\/rba\//.test(url)) return rba;
     if (/top100/.test(url)) return dualRankFixture(new URL(url).searchParams.get('rankedBy'), [{
@@ -8840,7 +8842,11 @@ test('F1292 a complete actual prefetch makes zero provider requests through Cont
       + JSON.stringify(providerCalls().slice(before)));
     assert.deepEqual(await acquisitionTimes(), sourceTimes, 'reused sources retain their original acquisition times');
     for (const at of ['foyBtn', 'rankBtn', 'massBtn', 'ppteBtn']) {
-      if (at === 'rankBtn') await A.ebirderCount('US-WA');
+      if (at === 'rankBtn') {
+        await A.ebirderCount('US-WA');
+        assert.ok(await A.loadRegionScorecard(false),
+          'warm the new optional regional-species denominator before checking board reuse');
+      }
       const headingBefore = providerCalls().length;
       const section = app.$(at).closest('section');
       A.showSection(section.id, { load: false });
@@ -19316,6 +19322,8 @@ test('F1540 loaded taxonomy refreshes Top 100 identities without guessing ambigu
   const app = await boot({ sample: false, indexedDB: new IDBFactory(), fetch: url => {
     if (/ref\/taxonomy\/versions/.test(url)) return [{ authorityVer: 2026, latest: true }];
     if (/ref\/taxonomy\/ebird/.test(url)) return rows;
+    if (/\/bird-list\?/.test(url)) return scorecardHtml();
+    if (/\/ebirders\/count\?/.test(url)) return { value: 3180 };
     return [];
   } });
   try {
@@ -19330,6 +19338,9 @@ test('F1540 loaded taxonomy refreshes Top 100 identities without guessing ambigu
     }));
     paint();
     assert.equal(await A.checkTaxonomyEdition(true), true);
+    assert.ok(await A.loadRegionScorecard(false),
+      'regional coverage belongs to the newly loaded taxonomy before testing a pure identity repaint');
+    await A.ebirderCount('US-WA');
     const before = app.state.fetches.length;
     paint();
     assert.equal(app.state.fetches.length, before, 'identity decoration makes no provider requests');
@@ -19777,7 +19788,9 @@ test('F857 nearby targets use verified source rows and bounded neighborhood cove
     assert.match(panel.querySelector('.rankclimb').textContent,/#181\+4 species/);
     assert.equal(panel.querySelector('.rankclimb-stop.current').textContent,'#182You are here');
     assert.equal(panel.querySelector('[aria-current="true"]').textContent,'#182You209—');
-    assert.equal(app.$('rankSummary').firstElementChild,panel);
+    assert.equal(panel.parentElement,app.$('rankSummary'));
+    assert.ok(app.$('rankSummary').querySelector('.rankparticipants'),
+      'the independent participant total shares the summary without replacing the ladder');
     assert.equal(panel.querySelector('h3').textContent,'Your ladder');
     pair.boards.cl={...board,metric:'cl',me:null,rows:[{...rows[0],name:'Other-board only',profileId:'cl-only'}]};
     paint();
@@ -59863,10 +59876,10 @@ test('F367 a transport-only sightings failure retries once and keeps the selecte
   installSpuhFixture(app);
   app.window.__app.setSpeciesLookupSort('dist');
   app.window.__app.setSpeciesLookupWithinChase(false);
-  await app.window.__app.renderSpuhNode('peep');
+  await app.window.__app.renderSpuhNode('cal');
   const ruff = app.document.querySelector(
     '#spLookupQueryHelp .spuhcandidatecard[data-sp="ruff"]');
-  assert.ok(ruff, 'Ruff is missing from the peep candidate controls');
+  assert.ok(ruff, 'Ruff is missing from the exact Calidris candidate controls');
   app.click(ruff);
   await waitFor(() => /Hoquiam STP/.test(stakeoutSurfaceText(app)),
     'the automatically retried Ruff sightings');
@@ -74118,24 +74131,32 @@ test('a forced refresh joins a running wave instead of racing it', async () => {
 // a two-step that then tries a web token scraped from ebird.org. Logging it as
 // an ERROR made a working design look broken in every session log.
 //
-// What WAS wrong is that the whole dance repeated on every rankings load — one
-// dead call plus one HTML fetch each time — for a number the card simply omits
-// when it cannot be had.
-test('a number eBird will not give is asked for once a day, not once a load', () => {
+// F1700 retains pending coalescing and daily successful reuse, but a failed
+// total must remain unknown and recoverable rather than poisoning the day.
+test('F1700 regional counts coalesce and reuse verified daily totals without caching invalid responses', async () => {
+  let value = null, reads = 0;
+  const app = await boot({ sample: false, fetch: url => {
+    if (/\/ebirders\/count\?/.test(url)) { reads++; return { value }; }
+    return [];
+  } });
+  try {
+    const A = app.window.__app;
+    for (value of [null, '100', -1, 1.5]) {
+      const before = reads;
+      assert.deepEqual(await Promise.all([A.ebirderCount('US-WA'), A.ebirderCount('US-WA')]), [null, null]);
+      assert.equal(reads, before + 1, 'pending invalid reads coalesce but do not prevent the next retry');
+      assert.equal(readPersistedFixture(app.window, 'ebird_ebirders_count_v1')?.['US-WA'], undefined);
+    }
+    value = 0;
+    assert.equal(await A.ebirderCount('US-WA'), 0, 'a verified integer zero is distinct from unknown');
+    const before = reads;
+    assert.equal(await A.ebirderCount('US-WA'), 0);
+    assert.equal(reads, before, 'a verified daily result does not repeat the provider call');
+    assert.equal(readPersistedFixture(app.window, 'ebird_ebirders_count_v1')['US-WA'].n, 0);
+  } finally { app.window.close(); }
   const fn = HTML.slice(HTML.indexOf('function ebirderCount('),
     HTML.indexOf('function rankNum('));
 
-  // The failure is remembered. store() used to return early on null, so only
-  // successes were cached and a failure was retried forever.
-  assert.match(fn, /n == null \? null : Math\.round\(n\)/,
-    'a null is written to the cache rather than discarded');
-  assert.match(fn, /function done\(n\) \{[\s\S]*return store\(n\);/,
-    'and the failing path actually calls store');
-
-  // ...and it always settles. The fallback fetches a PAGE, and a request that
-  // never resolves would leave this pending — which would also mean the
-  // negative result is never recorded, so the dead call returns every load
-  // anyway. Verified functionally: the second call costs zero attempts.
   assert.match(fn, /Promise\.race\(/, 'the attempt is capped');
   assert.match(fn, /setTimeout\(function \(\) \{ res\(null\); \}, 12000\)/,
     'at 12 seconds — long enough for a page on a phone, short enough that a '
@@ -78835,24 +78856,28 @@ test('F247 an obsolete automatic taxonomy finalizer cannot retire a newer same-o
   }
 });
 
-test('F247 daily regional counts migrate and compressed restart reuses positive and explicit-negative results', async () => {
+test('F247 daily regional counts migrate and compressed restart reuses verified totals while healing legacy unknowns', async () => {
   const key = 'ebird_ebirders_count_v1', values = eBirderCountFixture();
   const date = values['XX-F247-0'].date;
   values['US-WA'] = { date, n: 16870 };
   values['US-KS'] = { date, n: null };
   let saved = JSON.stringify(values);
   for (const restart of [false, true]) {
-    const app = await boot({ sample: false, nativeCompression: true, storage: { [key]: saved } });
+    const app = await boot({ sample: false, nativeCompression: true, storage: { [key]: saved },
+      fetch: url => /\/ebirders\/count\?/.test(url) ? { value: 3180 } : [] });
     const W = app.window, A = W.__app;
     try {
       saved = W.localStorage.getItem(key);
       assert.ok(saved.startsWith('z:'));
       assert.equal(A.cachedEbirderCount('US-WA'), 16870);
       assert.equal(await A.ebirderCount('US-WA'), 16870);
-      assert.equal(await A.ebirderCount('US-KS'), null);
-      assert.deepEqual(readPersistedFixture(W, key), values);
       assert.equal(app.state.fetches.filter(url => /\/ebirders\/count\?/.test(url)).length, 0,
-        'neither a known count nor a daily unknown may be reacquired after restart');
+        'a verified known count is reused after migration or restart');
+      assert.equal(await A.ebirderCount('US-KS'), 3180);
+      assert.deepEqual(readPersistedFixture(W, key), { ...values, 'US-KS': { date, n: 3180 } });
+      assert.equal(app.state.fetches.filter(url => /\/ebirders\/count\?/.test(url)).length, restart ? 0 : 1,
+        'the legacy unknown heals once, and its verified replacement survives restart');
+      saved = W.localStorage.getItem(key);
     } finally { W.close(); }
   }
 });
@@ -89689,7 +89714,7 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
     const data=await A.loadChoicePatches();
     assert.ok(data,app.$('patchStatus').textContent+' '+JSON.stringify(
       app.window.__dbg.buf.filter(row=>/rank|Pro Patches|html/i.test(row.msg)).slice(-12)));
-    assert.deepEqual(arr(app.$('patchResults').querySelectorAll('[data-pro-birder] .patchwho')).map(node=>node.textContent),
+    assert.deepEqual(arr(app.$('patchResults').querySelectorAll('[data-pro-birder] .pro-birder-name')).map(node=>node.textContent),
       ['First Birder','Second Birder','Third Birder','Low Effort Eligible']);
     assert.doesNotMatch(app.$('patchResults').textContent,/Excluded Birder|All regions|Leaderboard|Snohomish/);
     assert.equal(app.$('patchUnplaced'),null,'the entire unplaced block is removed');
@@ -89708,7 +89733,7 @@ test('F1633 actual Pro loader ignores legacy counties and effort in favor of the
     app.click(member);
     assert.equal(app.$('patchDetail').hidden,false,'shared member button opens the real detail');
     app.click(controls.querySelector('[data-pro-range="near"]'));
-    assert.deepEqual(arr(app.$('patchResults').querySelectorAll('[data-pro-birder] .patchwho')).map(node=>node.textContent),
+    assert.deepEqual(arr(app.$('patchResults').querySelectorAll('[data-pro-birder] .pro-birder-name')).map(node=>node.textContent),
       ['First Birder','Second Birder']);
     assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,1);
     app.click(app.$('patchControls').querySelector('[data-pro-range="all"]'));
