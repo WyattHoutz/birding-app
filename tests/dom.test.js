@@ -30337,9 +30337,12 @@ test('F1496 ladder and live Info follow the selected leaderboard without borrowi
 
 test('F1558 successful personal reads refresh checklist-only evidence with unchanged species and bounded retries', async () => {
   let total = 6, reads = [], offset = 0, fail = false, unmatched = false, release;
+  // Keep retry controls within one source day; expiry is exercised explicitly below.
+  const clockStart=new Date(); clockStart.setHours(12,0,0,0);
+  const realStart=Date.now();
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [Clock.now()])); }
-    static now() { return Date.now() + offset; }
+    static now() { return clockStart.getTime()+Date.now()-realStart+offset; }
   }
   const options = {sample:false, online:false, Date:Clock, indexedDB:new IDBFactory(),
     storage:{ebird_display_name:'Sample Observer'}, fetch(url) {
