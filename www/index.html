@@ -1403,6 +1403,17 @@
     #myYearList.obs.xl > li > .name > .thumb { grid-row: 1 / 3; }
     #myYearList.obs.xl > li > .name > .ntext { grid-column: 2 / 4; grid-row: 1; }
     #myYearList.obs.xl > li > .meta { grid-column: 2; grid-row: 2; min-width: 0; margin: 0; }
+    html[data-display="high-visibility"] #myYearList.obs.xl > li > .name > .ntext {
+      grid-column: 1 / -1; grid-row: 2; margin-top: 8px; }
+    html[data-display="high-visibility"] #myYearList.obs.xl > li > .name > .thumb { grid-row: 1; }
+    html[data-display="high-visibility"] #myYearList.obs.xl > li > .meta { grid-column: 1 / 3; grid-row: 3; }
+    html[data-display="high-visibility"] #myYearList > li > .myYearWatchRow { grid-row: 3; }
+    @container species-card (max-width: 18em) {
+      #myYearList.obs.xl > li > .name > .ntext { grid-column: 1 / -1; grid-row: 2; margin-top: 8px; }
+      #myYearList.obs.xl > li > .name > .thumb { grid-row: 1; }
+      #myYearList.obs.xl > li > .meta { grid-column: 1 / 3; grid-row: 3; }
+      #myYearList > li > .myYearWatchRow { grid-row: 3; }
+    }
     #myYearList > li > .meta > .spsci { display: block; font-style: italic; color: var(--muted);
       font-size: calc(14px * var(--s)); font-weight: 500; line-height: 1.25; }
     #myYearList > li > .meta > .spsci > .spcodes-inline { display: inline; font-style: normal; font-weight: 600; }
@@ -3929,22 +3940,53 @@
       line-height: 1.1; font-variant-numeric: tabular-nums; }
     .pro-distance small { display: block; font-size: calc(12px * var(--s)); color: var(--muted); }
     .proshared tr[aria-current="true"] { background: color-mix(in srgb, var(--safe-blue) 10%, var(--card)); }
+    .scorecard-summary { padding: 16px; border: 1px solid var(--safe-blue); border-radius: 12px; }
+    .scorecard-summary > strong { display: block; font-size: calc(38px * var(--s)); line-height: 1.15; }
+    .scorecard-summary progress { width: 100%; accent-color: var(--safe-blue); }
+    .scorecard-filter { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 12px 0; }
+    .scorecard-filter input { min-width: 24px; min-height: 24px; }
+    .scorecard-sort { height: auto; min-height: 44px; max-width: 100%; width: 100%;
+      flex-wrap: wrap; margin-left: 0; border-radius: var(--btn-radius); }
+    .scorecard-sort > .sortbtn { flex: 1 1 7em; height: auto; min-height: 44px; white-space: normal; }
+    #scorecardLeaderboard, #easyScorecard { min-height: 44px; max-width: 100%; white-space: normal; }
+    .scorecard-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+    .scorecard-table th, .scorecard-table td { text-align: left; vertical-align: top; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+    .scorecard-bird { padding: 0; border: 0; background: none; color: var(--link); font: inherit;
+      font-weight: 700; min-height: 44px; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: break-word; }
+    .scorecard-membership { display: block; font-size: calc(13px * var(--s)); }
+    html[data-display="high-visibility"] .scorecard-table :is(thead, th) { display: none; }
+    html[data-display="high-visibility"] .scorecard-table :is(tbody, tr, td) { display: block; width: auto; }
+    html[data-display="high-visibility"] .scorecard-table tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+    html[data-display="high-visibility"] .scorecard-table td { border: 0; }
+    html[data-display="high-visibility"] .scorecard-table td::before { content: attr(data-label) ": "; font-weight: 700; }
+    @media (max-width: 380px) {
+      .scorecard-table :is(thead, th) { display: none; }
+      .scorecard-table :is(tbody, tr, td) { display: block; width: auto; }
+      .scorecard-table tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+      .scorecard-table td { border: 0; }
+      .scorecard-table td::before { content: attr(data-label) ": "; font-weight: 700; }
+    }
+    .rankcoverage-share { display: block; font-size: calc(12px * var(--s)); font-weight: 400; }
     .propersonal th:first-child { width: 12%; }
     .propersonal th:last-child { width: 20%; }
-    .propersonal-list { list-style: none; margin: 0; padding: 0; }
-    .propersonal-list > li { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content;
-      gap: 0 8px; padding: 0; border-top: 1px solid var(--line); font-size: calc(15px * var(--s));
+    .propersonal-list { list-style: none; margin: 0; padding: 0; min-width: calc(300px * var(--s));
+      display: grid; grid-template-columns: max-content minmax(min-content, 1fr) 44px max-content; column-gap: 8px; }
+    .propersonal-list > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;
+      gap: 0 8px; padding: 0; border-top: 1px solid var(--line); font-size: calc(18px * var(--s));
       align-items: start; }
-    .propersonal-list .pro-rank { grid-column: 1; grid-row: 1 / span 2; font-size: 1.5em; font-weight: 800; }
-    .propersonal-list .patchwho { grid-column: 2; grid-row: 1; display: block; padding: 0; min-width: 44px;
-      min-height: 44px; max-width: 100%; text-align: left; border: 0; align-content: start;
-      background: none; color: var(--safe-blue); font: inherit; font-weight: 400; text-decoration: none; }
+    .propersonal-list .pro-rank { grid-column: 1; grid-row: 1 / span 2; font-size: inherit; font-weight: 400; }
+    .propersonal-list .pro-birder-name { grid-column: 2; grid-row: 1; display: block; min-width: 0;
+      color: var(--ink); font: inherit; font-weight: 400; text-decoration: none; overflow-wrap: normal; word-break: normal; }
+    .propersonal-list .pro-notes { grid-column: 3; grid-row: 1 / span 2; min-width: 44px;
+      min-height: 44px; padding: 0; display: grid; place-items: center; text-decoration: none;
+      color: var(--link); }
     .propersonal-list .pro-patch { grid-column: 2; grid-row: 2; min-width: 0; }
-    .propersonal-list .pro-patch .hslink { display: block; min-height: 44px; min-width: 44px;
-      font-size: inherit; color: var(--accent); font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
-    .propersonal-list .pro-checklists { white-space: nowrap; font-weight: 400; }
-    .propersonal-list .pro-distance { grid-column: 3; grid-row: 1 / span 2;
-      text-align: right; white-space: nowrap; font-weight: 800; }
+    .propersonal-list .pro-patch .hslink { display: block; min-height: 24px; min-width: 24px;
+      font-size: calc(16px * var(--s)); color: var(--accent); font-weight: 700; text-decoration: none; overflow-wrap: break-word; }
+    .propersonal-list .pro-checklists { white-space: nowrap; font-size: calc(18px * var(--s)); font-weight: 400; }
+    .propersonal-list .pro-distance { grid-column: 4; grid-row: 1 / span 2;
+      text-align: right; white-space: nowrap; font-weight: 400; }
+    .propersonal-list .pro-distance small { font-size: calc(13.5px * var(--s)); font-weight: 400; }
     #patchControls .sortpick { flex-wrap: wrap; }
     #patchControls [data-pro-sort] { flex: 1 0 auto; white-space: nowrap; word-break: normal; overflow-wrap: normal; }
     .stakeoutSpeciesActions button.qrbtn.stakeEbird[data-personal-ebird] {
@@ -4173,7 +4215,7 @@
     .spuhresulthero { margin: 0; }
     .spuhresultcard .spuhsummaryname { font: inherit; white-space: normal; }
     .spuhresultdetails { margin: 0; }
-    .spuhresultdetails > summary { display: none; }
+    .spuhresultdetails > summary { display: list-item; min-height: 44px; cursor: pointer; color: var(--link); }
     .spuhsummaryname { min-width: 0; overflow: hidden; text-overflow: ellipsis;
                  white-space: nowrap; font-size: calc(18px * var(--s));
                  font-weight: 900; }
@@ -5083,6 +5125,14 @@
     </section>
 
     <section class="panel">
+      <h2>Region Scorecard</h2>
+      <div class="row"><button id="scorecardBtn" type="button">Refresh scorecard</button></div>
+      <p><button id="scorecardLeaderboard" type="button" class="secondary">Current-year leaderboard</button></p>
+      <div id="scorecardStatus" class="status" role="status"></div>
+      <div id="scorecardResults"></div>
+    </section>
+
+    <section class="panel">
       <h2>🏆 Top 100 <span class="dim" id="rankRegionLabel"></span></h2>
       <div class="row">
         <button id="rankBtn">Load rankings</button>
@@ -5180,6 +5230,7 @@
       <div class="row">
         <button id="easyBtn">Find birds I need</button>
       </div>
+      <p><button id="easyScorecard" type="button" class="secondary">Region Scorecard</button></p>
       <div id="easyStatus" class="status" role="status"></div>
       <div class="raritycontrols" id="easySortRow" hidden>
         <div class="raritycontrolrow rarityfilterrow raritysortrow" id="easyControls">
@@ -5882,6 +5933,13 @@
     "group": "My Bird List"
   },
   {
+    "at": "scorecardBtn",
+    "icon": "📊",
+    "title": "Region Scorecard",
+    "subtitle": "Your share of this year's regional birds",
+    "group": "My Bird List"
+  },
+  {
     "at": "nvResults",
     "icon": "❓",
     "title": "Watch List",
@@ -6274,7 +6332,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.31.0';
+      var APP_VERSION = '2.32.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -14145,7 +14203,9 @@
           return a.day.localeCompare(b.day) || String(a.id).localeCompare(String(b.id));
         })
           .forEach(function (event) {
-            var site = event.siteKey || String(event.id).replace(/\|\d{4}-\d{2}-\d{2}$/, '');
+            var publicId = event.publicHotspot && event.publicHotspot.locId;
+            var site = /^L\d+$/.test(publicId || '') ? 'public:' + publicId
+              : event.siteKey || String(event.id).replace(/\|\d{4}-\d{2}-\d{2}$/, '');
             var key = site + '::' + event.species.map(function (bird) { return bird.code; }).sort().join(',');
             var previous = groups[key];
             var qualifications = event.qualifications || [{ day: event.day, species: event.species }];
@@ -16329,7 +16389,7 @@
           + (node.limit ? ' limited' : '') + '" data-spuh="' + esc(node.code)
           + '">' + esc(node.name) + spuhStateHtml(node)
           + '<span class="spuhmeta">' + esc(meta || (
-              coverage.species.length + ' possible birds'))
+              node.limit ? 'Exact membership unpublished' : coverage.species.length + ' possible birds'))
           + '</span></button>';
       }
 
@@ -16374,6 +16434,14 @@
         }
         var region = getObsRegion();
         var regionLabel = getReport().label || region;
+        if (node.limit) {
+          var boundedLane = host.closest('.spuhcandidatelane');
+          boundedLane.querySelector('.spuhcandidateheading').textContent = 'Candidate membership unresolved';
+          boundedLane.querySelector('.spuhcandidatestatus').textContent =
+            'eBird does not publish exact membership for this label. Birds in its enclosing group are not verified candidates.';
+          host.innerHTML = '';
+          return Promise.resolve([]);
+        }
         var candidates = model.candidates(node);
         var byCode = {};
         candidates.forEach(function (row) { byCode[row.code] = row; });
@@ -16506,7 +16574,7 @@
             backboneName: backboneName || 'Published group',
             count: coverage.species.length,
             alternates: nodes.filter(function (candidate) {
-              return candidate !== backboneNode && (!orderBackbone || candidate.limit);
+              return !candidate.limit && candidate !== backboneNode && !orderBackbone;
             })
           };
         });
@@ -16590,8 +16658,8 @@
           + 'aria-label="About marked spuh names">i</button></div>'
           + '<div class="spuhhierarchytoggle">' + spuhViewToggleHtml() + '</div>'
           + spuhCondensedHierarchyHtml(levels)
-          + '<details class="spuhresultdetails"><summary hidden>'
-          + 'Detailed taxonomic hierarchy</summary>'
+          + '<details class="spuhresultdetails"><summary class="spuhdetailslink">'
+          + 'Show Hierarchy Details</summary>'
           + '<div class="spuhresultdetailsbody"><div class="spuhhierarchy">'
           + spuhDetailedHierarchyHtml(levels)
           + '</div></div></details></div>';
@@ -16801,11 +16869,12 @@
                 icon: example ? photoSlot(example.name, example.code) : '',
                 name: '<span class="spuhsummaryname" role="heading" aria-level="3">'
                   + esc(node.name) + '</span>',
-                tags: ' <span class="spuhcount">' + coverage.species.length
-                  + ' birds</span>',
+                tags: ' <span class="spuhcount">' + (node.limit
+                  ? 'Exact membership unpublished' : coverage.species.length + ' birds') + '</span>',
                 code: node.code,
                 sci: spuhPublishedSci(node),
-                sub: coverage.species.length + ' possible birds'
+                sub: (node.limit ? 'Enclosing group: ' + coverage.species.length
+                  + ' species; not this label’s verified membership.' : coverage.species.length + ' possible birds')
                   + (example ? ' · Representative candidate: '
                     + '<span class="spuhrepresentativename">'
                     + esc(example.name) + '</span>' : ''),
@@ -16824,6 +16893,8 @@
               if (resultCard) {
                 resultCard.classList.toggle('spuhdetailopen', detailedView);
               }
+              resultDetails.querySelector('summary').textContent =
+                (detailedView ? 'Hide' : 'Show') + ' Hierarchy Details';
             };
             resultDetails.addEventListener('toggle', syncSpuhView);
             syncSpuhView();
@@ -17004,8 +17075,8 @@
         return '<button type="button" class="spuhtaxlink'
           + (node.limit ? ' limited' : '') + '" data-spuh="' + esc(node.code)
           + '"><span>' + esc(node.name) + '</span>' + spuhStateHtml(node)
-          + '<span class="spuhmeta">' + coverage.species.length
-          + ' possible birds</span></button>';
+          + '<span class="spuhmeta">' + (node.limit ? 'Exact membership unpublished'
+            : coverage.species.length + ' possible birds') + '</span></button>';
       }
 
       function spuhTaxNavigatorHtml(model, species, sourceSpuhCode) {
@@ -38031,7 +38102,7 @@
           'parseStatus:!onPage?"wrong-page":!owned?"wrong-source":A.length===found?"ok":"incomplete",data:A}});' +
           '}catch(e){try{window.mobileApp.postMessage({detail:{__ebird:true,kind:"aba",ok:false,error:String(e&&e.message||e)}});}catch(_){}}})();';
       }
-      function buildFirstYearInject(expectRegion, attempt, expectYear) {
+      function buildFirstYearInject(expectRegion, attempt, expectYear, lastObserved) {
         return '(function(){' +
           'function send(message){' +
           'try{if(window.mobileApp&&typeof window.mobileApp.postMessage==="function"){' +
@@ -38048,8 +38119,9 @@
           pageKind.toString() + ';' + parseFirstYearBirdList.toString() + ';' +
           firstYearSourceMatches.toString() + ';' +
           'var I=parseEbirdAccountIdentity(H);' +
-          'var R=parseFirstYearBirdList(H);' +
-          'var owned=firstYearSourceMatches(R,want,' + (Number(expectYear) || new Date().getFullYear()) + ');' +
+          'var R=parseFirstYearBirdList(H,' + JSON.stringify(!!lastObserved) + ');' +
+          'var owned=firstYearSourceMatches(R,want,' + (Number(expectYear) || new Date().getFullYear())
+            + ',' + JSON.stringify(!!lastObserved) + ');' +
           'var status=!onPage?"wrong-page":R&&R.valid&&!owned?"wrong-source":owned?"ok":R&&R.rows&&R.rows.length?"incomplete":"no-rows";' +
           'var attempt=' + Math.max(0, Number(attempt) || 0) + ';' +
           'var shape=(attempt===0||attempt===19||attempt===59||attempt===119)' +
@@ -39356,7 +39428,7 @@
         try {
           var c = _persistence.peekJson(EBIRDERS_CACHE_KEY) || {};
           var hit = c[regionCode];
-          return (hit && hit.date === todayStr() && hit.n != null) ? hit.n : null;
+          return (hit && hit.date === todayStr() && Number.isInteger(hit.n) && hit.n >= 0) ? hit.n : null;
         } catch (e) { return null; }
       }
       var _ebirderCountPending = Object.create(null), _ebirderCountSaveQueue = Promise.resolve();
@@ -39374,20 +39446,14 @@
         var cache = {};
         try { cache = _persistence.peekJson(EBIRDERS_CACHE_KEY) || {}; } catch (e) {}
         var hit = cache[regionCode];
-        if (hit && hit.date === countDay) return Promise.resolve(hit.n);
+        if (hit && hit.date === countDay && Number.isInteger(hit.n) && hit.n >= 0) return Promise.resolve(hit.n);
         if (_ebirderCountPending[pendingKey]) return _ebirderCountPending[pendingKey];
         var path = 'product/region/' + encodeURIComponent(regionCode) + '/ebirders/count?yr=cur';
         var previousEntry = JSON.stringify(hit || null);
         function owns() { return owner === gbifOwner() && countDay === todayStr(); }
         function store(n) {
-          // A NULL IS WORTH REMEMBERING TOO. This endpoint 403s for every
-          // public API key — verified against the live API, so it is not a
-          // key problem — and the fallback scrapes a web token out of
-          // ebird.org. When that comes up empty the whole dance repeats on
-          // every rankings load: one dead call plus one HTML fetch, each time,
-          // for a number the card simply omits. Recording the failure for the
-          // day makes it cost once.
-          var value = n == null ? null : Math.round(n);
+          if (!Number.isInteger(n) || n < 0) return Promise.resolve(null);
+          var value = n;
           var pending = _ebirderCountSaveQueue.then(async function () {
             if (!owns()) return false;
             var observed = {};
@@ -39410,7 +39476,7 @@
             .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
             .then(function (d) {
               var v = d && d.value;
-              return (typeof v === 'number' && isFinite(v)) ? Math.round(v) : null;
+              return Number.isInteger(v) && v >= 0 ? v : null;
             });
         }
         var settled = false;
@@ -40689,6 +40755,10 @@
             + '<span class="hint" id="rankIdentityStatus"></span></div>';
         }
         (sum || out).appendChild(card);
+        var participants = document.createElement('p');
+        participants.className = 'rankparticipants hint';
+        (sum || out).appendChild(participants);
+        renderScopedParticipants(participants, region, String(period));
         var rankFetch = card.querySelector('#rankFetchNameBtn');
         if (rankFetch) rankFetch.addEventListener('click', function () {
           var status = card.querySelector('#rankIdentityStatus');
@@ -40838,7 +40908,9 @@
               + (r.rank == null ? 'n/a' : esc(r.rank)) + '</span>' + movement + '</span>',
             name: '<span class="wholine">' + who
               + (mine ? ' <span class="star">you</span>' : '') + '</span>'
-              + rankInlineDetailsHTML(r, latestCodes, historyOwner),
+              + rankInlineDetailsHTML(r, latestCodes, historyOwner)
+              + '<span class="rankcoverage-share" data-species="' + esc(Number.isInteger(r.species) ? r.species : '')
+              + '">Regional percentage unavailable</span>',
             metricHtml: rankMetricHTML(r, metric),
             sub: '',
             below: ''
@@ -40846,6 +40918,33 @@
         });
         tbl.innerHTML = HotspotCards.list('medium', cards, 'ranktable rankcards');
         out.appendChild(tbl);
+        var coverageOwner = gbifOwner(), coverageDay = todayStr(),
+          coverageEdition = taxonomyEdition(), coverageNavigation = _navGeneration;
+        function coverageCurrent() {
+          return tbl.isConnected && coverageOwner === gbifOwner() && coverageDay === todayStr()
+            && coverageEdition === taxonomyEdition() && coverageNavigation === _navGeneration;
+        }
+        function paintCoverage(page) {
+          if (!coverageCurrent()) return;
+          tbl.querySelectorAll('.rankcoverage-share').forEach(function (node) {
+            var species = node.dataset.species === '' ? NaN : Number(node.dataset.species);
+            node.textContent = rankRegionalPercentage(species, page, region, period);
+          });
+        }
+        var annualKey = scorecardKey(region);
+        paintCoverage(_scorecardAnnual[annualKey]);
+        if (String(period) === String(year) && !_scorecardAnnual[annualKey]) {
+          if (!_scorecardAnnualPending[annualKey]) {
+            _scorecardAnnualPending[annualKey] = firstYearFetch(region, coverageCurrent,
+              function () {}, false, true).then(function (page) {
+              if (!coverageCurrent() || !scorecardAnnualValid(page, region, year)) return null;
+              page.readAt = new Date().toISOString(); page.taxonomyEdition = coverageEdition;
+              _scorecardAnnual[annualKey] = page;
+              return page;
+            }).catch(function () { return null; }).finally(function () { delete _scorecardAnnualPending[annualKey]; });
+          }
+          _scorecardAnnualPending[annualKey].then(paintCoverage);
+        }
         // F246. The icons are inert without this, and that failure mode is
         // already on the record: the trip planner shipped a whole section of
         // grey squares because it was the one list that never hydrated. A
@@ -41775,8 +41874,9 @@
             return '<li id="'+esc(proPatchTarget(birder.id))+'" data-pro-birder="'+esc(birder.id)+'"'
               +(own ? ' data-pro-you="true"' : '')+'><span class="pro-rank">'+(birder.r ? '#'+esc(birder.r)
                 : '<span aria-label="Leaderboard rank unknown">—</span>')+'</span>'
-              +'<button type="button" class="patchwho" data-birder="'+esc(birder.id)+'">'
-              +esc(own ? 'You' : birder.n)+'</button><span class="pro-patch">'
+              +'<span class="pro-birder-name">'+esc(own ? 'You' : birder.n)+'</span>'
+              +'<button type="button" class="patchwho pro-notes" data-birder="'+esc(birder.id)+'"'
+              +' aria-label="Notes for '+esc(own ? 'You' : birder.n)+'">&#128203;</button><span class="pro-patch">'
               +stakeHotspotLink(row.locId,row.name,true,' <span class="pro-checklists" aria-label="'
                 +row.mine+' '+(row.mine===1 ? 'checklist' : 'checklists')+'">'+row.mine+'cl</span>')
               +'</span>'
@@ -41794,10 +41894,11 @@
           +'<p class="hint">One most-used repeat patch per birder, not every visited hotspot. '
           +'History is acquired progressively; a longer request does not prove complete coverage.</p>'
           +(!ownVisible ? '<p class="hint" data-pro-you-empty>'+esc(ownEmpty)+'</p>' : '')
+          +'<div class="prosharedwrap pro-personalwrap" role="region" aria-label="Birder Patches; scroll horizontally for Notes and distance on narrow screens" tabindex="0">'
           +'<ul class="propersonal-list" aria-label="Birder Patches">'
           +(ownVisible ? personalRow(owned,true) : '')
           +shown.slice(0,_proPersonalRows).map(function (birder) {return personalRow(birder,false);}).join('')
-          +'</ul>'
+          +'</ul></div>'
           +(shown.length
             ? ''
             : '<p class="hint">No repeat-qualified Birder Patches in this distance scope.</p>')
@@ -50079,7 +50180,224 @@
         return out;
       }
 
-      function parseFirstYearBirdList(html) {
+      var _scorecardAnnual = Object.create(null), _scorecardAnnualPending = Object.create(null), _scorecardRun = 0;
+      var _scorecardUnseen = true, _scorecardSort = 'latest', _scorecardLimit = 20;
+      var _scorecardCommon = null;
+      function scorecardKey(region) {
+        return [gbifOwner(), region, new Date().getFullYear(), taxonomyEdition(), todayStr()].join('|');
+      }
+      function scorecardAnnualValid(page, region, year) {
+        return firstYearSourceMatches(page, region, year, true)
+          && page.countingBasis === 'native-naturalized-provisional'
+          && (!page.taxonomyEdition || page.taxonomyEdition === taxonomyEdition())
+          && new Set(page.rows.map(function (row) { return row.code; })).size === page.declared
+          && page.rows.every(function (row) { return !row.date
+            || scorecardDayValid(row.date) && row.date <= todayStr(); });
+      }
+      function scorecardDayValid(day) {
+        var date = new Date(String(day) + 'T12:00:00Z');
+        return /^\d{4}-\d{2}-\d{2}$/.test(day) && isFinite(date.getTime())
+          && date.toISOString().slice(0, 10) === day;
+      }
+      function rankRegionalPercentage(species, page, region, period) {
+        if (String(period) !== String(new Date().getFullYear())
+            || !scorecardAnnualValid(page, region, Number(period)) || !page.declared
+            || !Number.isInteger(species) || species < 0 || species > page.declared
+            || !page.readAt || new Date(page.readAt).toDateString() !== new Date().toDateString()
+            || Date.parse(page.readAt) > Date.now()
+            || page.taxonomyEdition !== taxonomyEdition()) return 'Regional percentage unavailable';
+        return (100 * species / page.declared).toFixed(1) + '% of '
+          + page.declared + ' regional species (published totals)';
+      }
+      function scorecardModel(page, personal, region, year, common) {
+        if (!scorecardAnnualValid(page, region, year)) return null;
+        var known = 0, unknown = 0;
+        var rows = page.rows.map(function (row) {
+          var member = personalMembership(personal, row.code, row.name);
+          if (member === true) known++;
+          if (member == null) unknown++;
+          return Object.assign({}, row, { seen: member,
+            common: !row.sensitive && common && common.region === region
+              && common.day === todayStr() ? common.counts[row.code] || 0 : null });
+        });
+        var complete = personal.complete && !personal.stale && !unknown;
+        return { rows: rows, seen: complete ? known : null, known: known, unknown: unknown,
+          total: rows.length, percent: complete && rows.length ? 100 * known / rows.length : null,
+          stale: !!personal.stale, savedAt: personal.savedAt || '' };
+      }
+      function scorecardPersonalEvidence(scope) {
+        var evidence = personalListEvidence(scope, true);
+        var saved = personalListRead(personalListOwner(scope));
+        if (saved && Array.isArray(saved.countableCodes)) {
+          var parents = canonicalParents((window.__SEED_BIRDLIST__ || {}).reportAsParents || {});
+          var counted = new Set(saved.countableCodes.map(function (code) { return BL.resolveReportAs(code, parents); }));
+          var species = {};
+          Object.keys(evidence.species).forEach(function (code) {
+            if (counted.has(BL.resolveReportAs(code, parents))) species[code] = 1;
+          });
+          evidence = Object.assign({}, evidence, { species: species });
+        }
+        return evidence;
+      }
+      function scorecardCommonness(rows, region) {
+        var days = Object.create(null);
+        (rows || []).forEach(function (row) {
+          var day = String(row.obsDt || '').slice(0, 10), date = Date.parse(day + 'T12:00:00Z');
+          if (!row.speciesCode || !row.locId || !/^\d{4}-\d{2}-\d{2}$/.test(day)
+              || !scorecardDayValid(day) || day > todayStr() || Date.now() - date > 30 * 86400000
+              || row.locationPrivate || row.location_private || row.obsSensitive
+              || row.locationSensitive || row.isSensitive
+              || row.locName && !BL.isPublicPlace(row.locName)
+              || row.obsReviewed && row.obsValid === false) return;
+          var parents = canonicalParents((window.__SEED_BIRDLIST__ || {}).reportAsParents || {});
+          var code = BL.resolveReportAs(row.speciesCode, parents);
+          if (!days[code]) days[code] = new Set();
+          days[code].add(row.locId + '|' + day);
+        });
+        var counts = {};
+        Object.keys(days).forEach(function (code) { counts[code] = days[code].size; });
+        return { region: region, day: todayStr(), counts: counts };
+      }
+      function renderScopedParticipants(host, region, period, alive) {
+        var currentYear = String(new Date().getFullYear()), owner = gbifOwner(), day = todayStr();
+        function paint(total) {
+          if (!host.isConnected || owner !== gbifOwner() || day !== todayStr() || alive && !alive()) return;
+          host.textContent = rankRegionName(region) + ' · ' + (period === 'AAAA' ? 'All time' : period)
+            + ' · ' + (Number.isInteger(total) && total >= 0
+              ? rankNum(total) + ' participating eBird birders'
+              : 'Participating-birder total unavailable');
+        }
+        paint(String(period) === currentYear ? cachedEbirderCount(region) : null);
+        if (String(period) !== currentYear) return Promise.resolve(null);
+        return ebirderCount(region).then(function (total) { paint(total); return total; }).catch(function () { paint(null); });
+      }
+      function renderScorecard(page, common) {
+        var scope = activeScope(), year = new Date().getFullYear(), host = $('scorecardResults');
+        var personalScope = Object.assign({}, scope, { targetPeriod: 'year:' + year });
+        var personal = scorecardPersonalEvidence(personalScope);
+        var model = scorecardModel(page, personal, scope.effectiveRegion, year, common);
+        host.innerHTML = '<p class="scorecard-scope">' + esc(scope.label) + ' · ' + year
+          + ' year to date</p><p class="scorecard-participants hint"></p>';
+        renderScopedParticipants(host.querySelector('.scorecard-participants'), scope.effectiveRegion, String(year),
+          function () { return scopeCurrent(scope); });
+        if (!model) {
+          host.insertAdjacentHTML('beforeend', '<p>No verified annual regional list is available yet. '
+            + 'Refresh to read the matching eBird Last Observed page. An unreadable page is not zero birds.</p>');
+          return;
+        }
+        var score = model.percent == null ? 'Score unavailable' : model.percent.toFixed(1) + '%';
+        var totals = model.seen == null ? model.known + ' known seen; complete personal membership unavailable'
+          : model.seen + ' of ' + model.total + ' regional species seen · ' + (model.total - model.seen) + ' unseen';
+        host.insertAdjacentHTML('beforeend', '<div class="scorecard-summary"><strong>' + esc(score)
+          + '</strong><p>' + esc(totals) + '</p>'
+          + (model.total && model.seen != null ? '<progress max="' + model.total + '" value="' + model.seen
+            + '" aria-label="' + esc(totals) + '"></progress>' : '') + '</div>'
+          + '<p class="hint">' + (model.stale ? 'Saved personal snapshot; refresh needed. ' : '')
+          + 'Counted species: Native, Naturalized and Provisional. Regional list read '
+          + esc(page.readAt ? fmtDateTime(page.readAt) : 'this session')
+          + '. Coverage is not a measure of birding skill.</p>'
+          + (!personal.complete ? '<p class="hint">Verify your eBird identity, official taxonomy and matching regional Year List in Settings, then refresh.</p>'
+            + '<button id="scorecardSettings" type="button" class="secondary">Open personal-list Settings</button>' : '')
+          + '<label class="scorecard-filter"><input id="scorecardUnseen" type="checkbox"'
+          + (_scorecardUnseen ? ' checked' : '') + '> Unseen only</label>'
+          + ToggleControls.group({ fullWidth: true, cls: 'scorecard-sort', label: 'Sort Region Scorecard', options: [
+              { label: 'Last reported', data: { 'scorecard-sort': 'latest' }, pressed: _scorecardSort === 'latest' },
+              { label: 'Commonness', data: { 'scorecard-sort': 'common' }, pressed: _scorecardSort === 'common' }
+            ] })
+          + '<p class="hint">Last reported helps plan a search; it does not prove the bird is still present. '
+          + 'Commonness counts sampled site-days in the returned 30-day regional feed, not annual frequency or encounter odds. '
+          + 'Zero sampled rows does not mean absent. Sensitive dates and locations stay withheld.</p>');
+        var rows = model.rows.filter(function (row) { return !_scorecardUnseen || row.seen === false; });
+        rows.sort(function (a, b) {
+          return (_scorecardSort === 'common'
+            ? (b.common == null ? -1 : b.common) - (a.common == null ? -1 : a.common)
+            : String(b.sensitive ? '' : b.date).localeCompare(String(a.sensitive ? '' : a.date)))
+            || a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
+        });
+        host.insertAdjacentHTML('beforeend', '<p role="status">' + rows.length + ' matching birds'
+          + (model.unknown && _scorecardUnseen ? '; ' + model.unknown + ' unknown memberships excluded. Uncheck Unseen only to browse all birds.' : '')
+          + '</p><table class="scorecard-table"><caption class="vh">Regional species, personal membership, last reported and sampled commonness</caption>'
+          + '<thead><tr><th scope="col">Bird / status</th><th scope="col">Last reported</th>'
+          + '<th scope="col">Sampled site-days</th></tr></thead><tbody>'
+          + rows.slice(0, _scorecardLimit).map(function (row) {
+              var age = row.date ? Math.max(0, Math.floor((Date.parse(todayStr() + 'T12:00:00Z')
+                - Date.parse(row.date + 'T12:00:00Z')) / 86400000)) : null;
+              return '<tr data-scorecard-code="' + esc(row.code) + '"><td data-label="Bird / status">'
+                + '<button type="button" class="scorecard-bird splink" data-sp="' + esc(row.code)
+                + '" data-spname="' + esc(row.name) + '">' + esc(row.name) + '</button>'
+                + '<span class="scorecard-membership">' + (row.seen === true ? 'Seen'
+                  : row.seen === false ? 'Unseen' : 'Membership unknown') + '</span></td>'
+                + '<td data-label="Last reported">' + (row.sensitive ? 'Withheld'
+                  : row.date ? '<time datetime="' + esc(row.observedAt) + '">' + esc(row.date) + '</time>'
+                    + '<br>' + age + (age === 1 ? ' day ago' : ' days ago') : 'Unavailable') + '</td>'
+                + '<td data-label="Sampled site-days">' + (row.common == null ? 'Unavailable' : row.common) + '</td></tr>';
+            }).join('') + '</tbody></table>'
+          + (!rows.length ? '<p>No verified unseen birds match. Uncheck Unseen only to browse the regional list.</p>' : '')
+          + (rows.length > _scorecardLimit ? '<button id="scorecardMore" type="button">Show more birds</button>' : ''));
+        $('scorecardUnseen').onchange = function () {
+          _scorecardUnseen = this.checked; _scorecardLimit = 20; renderScorecard(page, common);
+          $('scorecardUnseen').focus({ preventScroll: true });
+        };
+        if ($('scorecardSettings')) $('scorecardSettings').onclick = function () { showSection('settingsPanel'); };
+        host.querySelectorAll('[data-scorecard-sort]').forEach(function (button) {
+          button.onclick = function () {
+            _scorecardSort = button.dataset.scorecardSort; _scorecardLimit = 20;
+            renderScorecard(page, common);
+            host.querySelector('[data-scorecard-sort="' + _scorecardSort + '"]').focus({ preventScroll: true });
+          };
+        });
+        if ($('scorecardMore')) $('scorecardMore').onclick = function () {
+          var previous = _scorecardLimit; _scorecardLimit += 20; renderScorecard(page, common);
+          var next = host.querySelectorAll('.scorecard-bird')[previous];
+          if (next) next.focus({ preventScroll: true });
+        };
+      }
+      function loadRegionScorecard(explicit) {
+        var scope = activeScope(), owner = gbifOwner(), run = ++_scorecardRun;
+        var region = scope.effectiveRegion, key = scorecardKey(region);
+        function current() {
+          return run === _scorecardRun && scopeCurrent(scope) && owner === gbifOwner() && !_appUnloading;
+        }
+        function paint() {
+          if (current()) renderScorecard(_scorecardAnnual[key], _scorecardCommon);
+        }
+        function status(message) { if (current()) $('scorecardStatus').textContent = message; }
+        var yearScope = Object.assign({}, scope, { targetPeriod: 'year:' + scope.year });
+        paint(); status('Reading annual regional birds and your exact regional Year List…');
+        var annual = _scorecardAnnual[key] && explicit !== true ? Promise.resolve(_scorecardAnnual[key])
+          : firstYearFetch(region, current, status, true, true).then(function (page) {
+              if (!current()) return null;
+              if (!scorecardAnnualValid(page, region, scope.year)) throw new Error('Regional counted membership is incomplete.');
+              page.readAt = new Date().toISOString();
+              page.taxonomyEdition = taxonomyEdition();
+              _scorecardAnnual[key] = page; paint(); return page;
+            });
+        var personal = ensurePersonalList(yearScope, explicit === true, status).catch(function () { return null; })
+          .then(function () { paint(); });
+        var common = getKey() ? ebird('data/obs/' + encodeURIComponent(region) + '/recent?back=30&maxResults=10000')
+          .then(function (rows) {
+            if (current()) { _scorecardCommon = scorecardCommonness(rows, region); paint(); }
+          }).catch(function () {
+            if (current()) { _scorecardCommon = null; paint(); }
+          }) : Promise.resolve();
+        return Promise.allSettled([annual, personal, common]).then(function (results) {
+          if (!current()) return null;
+          if (_scorecardAnnual[key] && (!_scorecardAnnual[key].taxonomyEdition
+              || _scorecardAnnual[key].taxonomyEdition === taxonomyEdition())) {
+            if (!_scorecardAnnual[key].taxonomyEdition) _scorecardAnnual[key].taxonomyEdition = taxonomyEdition();
+            _scorecardAnnual[scorecardKey(region)] = _scorecardAnnual[key];
+          } else if (_scorecardAnnual[key]) {
+            delete _scorecardAnnual[key];
+          }
+          paint();
+          status(results[0].status === 'rejected'
+            ? 'Regional list unavailable; refresh to retry. No empty list or definitive score was inferred.'
+            : 'Annual regional birds loaded. Personal coverage and sampled commonness are labelled separately.');
+          return _scorecardAnnual[key] || null;
+        });
+      }
+
+      function parseFirstYearBirdList(html, lastObserved) {
         var out = {
           valid: false, evidenceComplete: false, declared: 0, rows: [], title: '',
           validation: {
@@ -50089,6 +50407,7 @@
           identity: { status: 'missing', displayName: '', evidence: '' }
         };
         var doc;
+        if (lastObserved) out.countingBasis = 'native-naturalized-provisional';
         try { doc = new DOMParser().parseFromString(String(html || ''), 'text/html'); }
         catch (e) { return out; }
         if (!doc) return out;
@@ -50146,8 +50465,9 @@
           region: selectedYear ? selectedYear.region : '',
           year: selectedYear ? selectedYear.year : 0,
           kind: selectedYear && selectedOrder && selectedYear.region === selectedOrder.region
-            && selectedOrder.order === 'First Observed' && selectedOrder.rank === 'lrec'
-            ? 'annual-first' : '',
+            && selectedOrder.order === (lastObserved ? 'Last Observed' : 'First Observed')
+            && selectedOrder.rank === (lastObserved ? 'mrec' : 'lrec')
+            ? (lastObserved ? 'annual-last' : 'annual-first') : '',
           url: selectedOrder ? selectedOrder.url : '',
           updatedAt: isFinite(updatedTime) ? new Date(updatedTime).toISOString() : '',
           updatedLabel: clean(updated)
@@ -50170,7 +50490,15 @@
               return count && Number(count[1].replace(/,/g, '')) > 0;
             })
             && pageKind(String(html || '')) === 'OPEN';
-          if ((emptySections.length === 1 || explicitEmpty) && out.source.kind === 'annual-first') {
+          var emptyCounted = Array.from(doc.querySelectorAll('section')).filter(function (candidate) {
+            return /^(?:Native and Naturalized|Exotic: Provisional)\s*\([\d,]+\)$/i
+              .test(clean(candidate.querySelector('h2, h3, h4')));
+          });
+          var emptyCountsMatch = !lastObserved || emptyCounted.every(function (candidate) {
+            return /\(0\)$/.test(clean(candidate.querySelector('h2, h3, h4')));
+          });
+          if ((emptySections.length === 1 && emptyCountsMatch || explicitEmpty)
+              && out.source.kind === (lastObserved ? 'annual-last' : 'annual-first')) {
             out.valid = true;
             out.evidenceComplete = true;
             out.validation.countMatches = true;
@@ -50183,8 +50511,30 @@
         var nodes = section
           ? section.querySelectorAll('li.BirdList-list-list-item.countable')
           : [];
+        if (lastObserved) {
+          var countedSections = Array.from(doc.querySelectorAll('section')).filter(function (candidate) {
+            return /^(?:Native and Naturalized|Exotic: Provisional)\s*\([\d,]+\)$/i
+              .test(clean(candidate.querySelector('h2, h3, h4')));
+          });
+          var nativeSections = countedSections.filter(function (candidate) {
+            return /^Native and Naturalized\b/i.test(clean(candidate.querySelector('h2, h3, h4')));
+          });
+          if (nativeSections.length !== 1) return out;
+          var sectionCountsMatch = true;
+          nodes = [];
+          out.declared = 0;
+          countedSections.forEach(function (candidate) {
+            var declared = Number(/\(([\d,]+)\)$/.exec(clean(candidate.querySelector('h2, h3, h4')))[1].replace(/,/g, ''));
+            var members = Array.from(candidate.querySelectorAll('li.BirdList-list-list-item.countable'));
+            if (members.length !== declared) sectionCountsMatch = false;
+            out.declared += declared;
+            nodes = nodes.concat(members);
+          });
+          if (!sectionCountsMatch) return out;
+          out.countingBasis = 'native-naturalized-provisional';
+        }
         if (!nodes.length) return out;
-        var membershipComplete = true;
+        var membershipComplete = true, membershipCodes = Object.create(null);
         var evidenceComplete = true;
 
         for (var n = 0; n < nodes.length; n++) {
@@ -50236,7 +50586,8 @@
 
           var rowEvidenceComplete = sensitive
             || !!(date && observedAt && subId && observer && locName);
-          if (!/^[a-z0-9]+$/.test(code) || !name) membershipComplete = false;
+          if (!/^[a-z0-9]+$/.test(code) || !name || membershipCodes[code]) membershipComplete = false;
+          membershipCodes[code] = true;
           if (!rowEvidenceComplete) evidenceComplete = false;
           out.rows.push({
             code: code, name: name, sci: sci, count: count, countRaw: countRaw,
@@ -50255,9 +50606,9 @@
         return out;
       }
 
-      function firstYearSourceMatches(page, region, year) {
+      function firstYearSourceMatches(page, region, year, lastObserved) {
         var source = page && page.source;
-        return !!(page && page.valid && source && source.kind === 'annual-first'
+        return !!(page && page.valid && source && source.kind === (lastObserved ? 'annual-last' : 'annual-first')
           && Array.isArray(page.rows)
           && source.region === String(region || '').toUpperCase()
           && source.year === Number(year)
@@ -50269,9 +50620,9 @@
       function firstYearKey(region, year) {
         return FIRST_YEAR_NS + String(region || '').toUpperCase() + '|' + String(year || '');
       }
-      function firstYearUrl(region) {
+      function firstYearUrl(region, lastObserved) {
         return 'https://ebird.org/region/' + encodeURIComponent(region)
-          + '/bird-list?yr=cur&rank=lrec';
+          + '/bird-list?yr=cur&rank=' + (lastObserved ? 'mrec' : 'lrec');
       }
       function firstYearContext() {
         var now = new Date();
@@ -50349,8 +50700,9 @@
         });
         return _countySeenEvidenceLoads[key];
       }
-      function firstYearFetch(region, alive, onStatus, allowBrowser) {
-        var url = firstYearUrl(region);
+      function firstYearFetch(region, alive, onStatus, allowBrowser, lastObserved) {
+        var url = firstYearUrl(region, lastObserved);
+        var sourceLabel = lastObserved ? 'Annual-last' : 'Annual-first';
         var year = new Date().getFullYear();
         var startProfile = bcProfile(), startKey = getKey();
         var startIdentityRevision = identityRevision();
@@ -50370,7 +50722,7 @@
         }
         var rejection = null;
         function read(html) {
-          var page = parseFirstYearBirdList(html);
+          var page = parseFirstYearBirdList(html, lastObserved);
           var validation = page.validation, kind = pageKind(html);
           function count(value) {
             return Number.isSafeInteger(value) && value > 0 ? Math.min(100000, value) : 0;
@@ -50393,31 +50745,33 @@
             pageShape: page.pageShape
           };
           if (kind !== 'OPEN') {
-            throw new Error('Annual-first page needs website access (' + kind + ').');
+            throw new Error(sourceLabel + ' page needs website access (' + kind + ').');
           }
           if (!page.valid) {
             throw new Error('eBird bird-list markup did not contain its declared Native/Naturalized rows');
           }
-          if (!firstYearSourceMatches(page, region, year)) {
-            throw new Error('The returned page does not prove ' + region + ' First Observed for ' + year + '.');
+          if (!firstYearSourceMatches(page, region, year, lastObserved)) {
+            throw new Error('The returned page does not prove ' + region + ' '
+              + (lastObserved ? 'Last Observed' : 'First Observed') + ' for ' + year + '.');
           }
           return page;
         }
         return fetchPublicHTML(url).then(read).catch(function (error) {
           if (!current()) throw new Error('The eBird load was superseded by a new report.');
-          dbg('warn', 'Annual-first direct source rejected: '
+          dbg('warn', sourceLabel + ' direct source rejected: '
             + JSON.stringify(rejection || { classification: 'acquisition-failed' }));
           if (allowBrowser === false || !ibAvail()) throw error;
           status('eBird needs its browser session; finishing the same regional page there…');
           return captureEbird({
             kind: 'firstYear', url: url, alive: current,
-            buildInject: function (attempt) { return buildFirstYearInject(region, attempt, year); },
+            buildInject: function (attempt) { return buildFirstYearInject(region, attempt, year, lastObserved); },
             injectAttempts: 240,
             revealAfterDelay: false,
             onStatus: status
           }).then(async function (page) {
-            if (!firstYearSourceMatches(page, region, year)) {
-              throw new Error('Could not verify the exact regional annual-first source.');
+            if (!firstYearSourceMatches(page, region, year, lastObserved)) {
+              throw new Error('Could not verify the exact regional annual-'
+                + (lastObserved ? 'last' : 'first') + ' source.');
             }
             return page;
           });
@@ -58921,6 +59275,7 @@
         },
         wxBtn:      { fn: loadConditions,   needsHome: true, reachability: true, scopeTransition: 'weather' },
         rankBtn:    { fn: loadRankings,     scopeTransition: 'leaderboard' },
+        scorecardBtn: { fn: loadRegionScorecard, scopeTransition: 'year-list' },
         // No needsKey and no needsHome: the table is bundled, so this section
         // is the one that still answers with the phone in airplane mode. Home
         // only decorates it with a distance column when there is one.
@@ -66547,6 +66902,15 @@
       });
       $('wxBtn').addEventListener('click', loadConditions);
       $('rankBtn').addEventListener('click', function () { return loadRankings(true); });
+      $('scorecardBtn').addEventListener('click', function () { return loadRegionScorecard(true); });
+      $('easyScorecard').addEventListener('click', function () { showSection('sec-scorecardBtn'); });
+      $('scorecardLeaderboard').addEventListener('click', function () {
+        var allTime = personalPeriod() === 'all';
+        setRankScope(activeScope().effectiveRegion);
+        showSection('sec-rankBtn', { load: false });
+        if (allTime) setPersonalPeriod('current');
+        else loadRankings();
+      });
       $('patchBtn').addEventListener('click', loadChoicePatches);
       $('lastNewBtn').addEventListener('click', loadLastNew);
       $('abaBtn').addEventListener('click', loadAbaAlert);
@@ -68395,6 +68759,11 @@
         identityPageShape: identityPageShape,
         parseFirstYearBirdList: parseFirstYearBirdList,
         firstYearSourceMatches: firstYearSourceMatches, buildFirstYearInject: buildFirstYearInject,
+        scorecardModel: scorecardModel, scorecardAnnualValid: scorecardAnnualValid,
+        scorecardCommonness: scorecardCommonness, renderScorecard: renderScorecard,
+        loadRegionScorecard: loadRegionScorecard, rankRegionalPercentage: rankRegionalPercentage,
+        renderScopedParticipants: renderScopedParticipants,
+        setScorecardAnnual: function (region, page) { _scorecardAnnual[scorecardKey(region)] = page; },
         firstYearKey: firstYearKey, firstYearUrl: firstYearUrl,
         firstYearContext: firstYearContext, firstYearRead: firstYearRead,
         firstYearWrite: firstYearWrite, firstYearFetch: firstYearFetch,

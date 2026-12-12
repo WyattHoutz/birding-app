@@ -15,6 +15,13 @@ have a **row in the matrix below**, enforced from both repos
 
 ## Current candidate — F805/F812 personal ownership and F811 dual boards
 
+F1699 adds an app-only interactive Region Scorecard using direct eBird annual
+membership and device-owned personal Year Lists. Its published-total leaderboard
+ratio is distinct from verified personal set intersection. F1700 displays exact
+current-year regional participant counts and explicitly unavailable all-time
+counts. These device browse policies do not change shared Python/JavaScript
+algorithms or regenerate the archived report.
+
 F1197 implements the approved Busy Patches activity cards and live
 county/candidate-history acquisition. `busyPatchActivity` and `busyPatchList`
 mirror `report.busy_patch_activity` and `report.busy_patch_list`; their
@@ -187,6 +194,7 @@ evidence stay unchanged, and no locale taxonomy is redistributed in the bundle.
 
 | section | why it cannot be a report section |
 |---|---|
+| 📊 Region Scorecard (`scorecardBtn`) | F1699/F1700. Interactive current-year regional membership, device-owned official personal intersection, All/Unseen and Last reported/sampled-commonness sorts. Direct eBird sources, exact-scope participant counts and published-total leaderboard ratios do not fetch or regenerate the archived report. |
 | Mass Flocks (`massBtn`) | F980. Device-owned event browsing reuses Bird Gen's existing source acquisition, retained evidence, privacy and core Mass qualification, omitting only its additional proximity/new-arrival news gate. The archived report has no live high-count webpage acquisition or interactive event browser. No report output is fetched and no shared threshold changes. |
 | Patagonia effect (`ppteBtn`) | F987 renames the menu label; its full Patagonia Picnic Table Effect destination heading is preserved. F980's separate device event browser reuses the existing PPTE source, retention and corroboration rules independently of Bird Gen's category selection/ranking. The existing `ppteEvents` row below describes the underlying engine, not this dedicated menu. Broader browsing does not broaden notification eligibility. |
 | Bird Gen iPhone notifications (`BirdGenNotifications`) | F979. Permission, device background scheduling, local delivery requests and profile-owned episode state require the installed iPhone app. The archived report cannot own those actions. Current background-category and coverage limits are described in the candidate notes above; no report-side notification parity is claimed. |

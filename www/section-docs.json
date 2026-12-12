@@ -20,6 +20,27 @@
     "can never infer from the output."
   ],
   "docs": {
+    "scorecardBtn": {
+      "introduction": "Compare your verified regional Year List with species reported in the same region this year, then browse the remaining birds.",
+      "summary": "Current-year regional species coverage, an All/Unseen table and exact-scope participating-birder totals.",
+      "inputs": [
+        "eBird's matching current-year regional Last Observed bird-list page",
+        "your verified device-owned current-year personal list for the same region",
+        "the returned 30-day regional observation sample and the current-year regional participating-birder count"
+      ],
+      "how": [
+        "Reconcile every declared Native/Naturalized and Provisional row; exclude Escapees, hybrids and additional taxa. Unknown or unreadable membership is not an empty list.",
+        "Intersect regional species codes with official personal membership, ignoring WATCH targeting overrides. Require complete membership before displaying a definitive percentage.",
+        "Unseen only filters confirmed unseen rows; uncheck it to browse all species with Seen, Unseen or Membership unknown labels. Sort by verified Last reported or sampled distinct public site-days.",
+        "The Top 100 displays each available published species total divided by a verified matching annual regional total. This published-total ratio is not a downloaded per-birder membership intersection.",
+        "Participant counts name their exact region and current year. All-time totals remain explicitly unavailable rather than borrowing a current-year count."
+      ],
+      "limits": [
+        "A recent report does not prove a bird remains present. Sensitive dates and locations stay withheld.",
+        "The regional recent feed is a capped, non-exhaustive sample, not all checklists or annual reporting frequency. Zero sampled site-days does not prove absence.",
+        "Regional or personal read failures, unknown memberships, stale snapshots and missing participant counts remain explicit. No bird-by-bird acquisition fan-out, proxy or runtime GitHub dependency is added."
+      ]
+    },
     "massBtn": {
       "introduction": "A mass flock is an unusually large gathering of one kind of bird. This menu shows reported flocks that meet the app's size and evidence rules, including flocks that do not appear in Bird Gen.",
       "summary": "All qualifying high-count flocks in the active region, including those without a Bird Gen news qualifier.",

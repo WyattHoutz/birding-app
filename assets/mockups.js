@@ -207,6 +207,9 @@ const STUB_SPEC = {
       '#ppteResults [data-event-open]'] },
   wxBtn:          { kind: 'weather',       host: 'wxForecast' },
   rankBtn:        { kind: 'ranking',       host: 'rankResults' },
+  scorecardBtn:   { kind: 'scorecard',     host: 'scorecardResults',
+    expects:['#scorecardResults .scorecard-summary','#scorecardResults [data-scorecard-code]',
+      '#scorecardUnseen'] },
   patchBtn:       { kind: 'patches',       host: 'patchResults',
     expects: ['#patchResults .proshared [data-pro-members]', '#patchResults .propersonal-list .patchwho'] },
   destBtn:        { kind: 'hotspot',       host: 'destResults', map: 'destMap',
@@ -1407,43 +1410,43 @@ const REVIEW_SHOTS = [
            return true;` },
   { id: 'spuhcompact', at: 'spLookupBtn',
     title: 'Stakeout bird — peep sp. condensed',
+    allowDisabled: ['#spLookupRefresh'],
     host: 'spLookupQueryHelp', scrollTo: '#spLookupQueryHelp',
     expects: ['#spLookupQueryHelp .spuhresulthero > .spuhresultcard',
-      '#spLookupQueryHelp .spuhresulthero .thumb[data-bird]',
       '#spLookupQueryHelp .spuhhierarchyhead > h3',
       '#spLookupQueryHelp .spuhhierarchyinfo',
       '#spLookupQueryHelp .spuhresultpath .spuhpathchip[data-spuh]',
       '#spLookupQueryHelp .spuhresultpath .spuhpatharrow',
-      '#spLookupQueryHelp .spuhresultpath .spuhpathalternate[aria-label="or"]',
-      '#spLookupQueryHelp .spuhresultpath .spuhpathmarked[data-spuh]',
-      '#spLookupQueryHelp .spuhcandidatecards > '
-        + '.spuhcandidatecard[role="button"][tabindex="0"]'],
+      '#spLookupQueryHelp .spuhdetailslink',
+      '#spLookupQueryHelp .spuhcandidatestatus'],
     prep: `FIX.before('spLookupBtn', A, document);
            var anchor = document.getElementById('spLookupBtn');
            var sec = anchor.closest('section');
            A.showSection(sec.id);
            await FIX.prepareBirdSp(A, document, sec, 'calidr');
            var host = document.getElementById('spLookupQueryHelp');
-           if (!host.querySelector('.spuhcandidatecards .spuhcandidatecard')) {
-             throw new Error('missing peep sp. candidate species cards');
-           }
-           var list = host.querySelector('.spuhcandidatecards');
-           var bounds = list.getBoundingClientRect();
-           var candidates = [].slice.call(list.querySelectorAll('.spuhcandidatecard'));
-           if (candidates.some(function (card) {
-             var rect = card.getBoundingClientRect();
-             return rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5
-               || card.scrollWidth > card.clientWidth + 0.5;
-           })) {
-             throw new Error('candidate species cards do not fit in the result');
+           if (host.querySelector('.spuhcandidatecard, .spuhpathalternate, .thumb[data-bird]')) {
+             throw new Error('bounded peep label must not invent exact members, equivalents or a representative');
            }
            if (A.fgProgressReset) A.fgProgressReset();
            host.setAttribute('data-mock-data', 'true');
            sec.dataset.mockAt = 'spLookupBtn';
            sec.dataset.mockReady = 'true';
            return true;` },
+  { id: 'oldworldhierarchy', at: 'spLookupBtn',
+    title: 'Stakeout bird — Old World warbler unresolved membership',
+    host: 'spLookupQueryHelp',scrollTo:'#spLookupQueryHelp',
+    allowDisabled: ['#spLookupRefresh'],
+    expects:['#spLookupQueryHelp .spuhdetailslink','#spLookupQueryHelp .spuhcandidatestatus'],
+    prep:`FIX.before('spLookupBtn',A,document);
+      var sec=document.getElementById('spLookupBtn').closest('section');
+      A.showSection(sec.id);
+      await FIX.prepareBirdSp(A,document,sec,'olwwar1');
+      if(A.fgProgressReset) A.fgProgressReset();
+      return true;` },
   { id: 'birdspcompact', at: 'spLookupBtn',
     title: 'Stakeout bird — bird sp. condensed',
+    allowDisabled: ['#spLookupRefresh'],
     host: 'spLookupQueryHelp', scrollTo: '#spLookupQueryHelp',
     expects: ['#spLookupQueryHelp .spuhsummaryname',
       '#spLookupQueryHelp .spuhhierarchyhead > h3',
@@ -1461,10 +1464,9 @@ const REVIEW_SHOTS = [
            return true;` },
   { id: 'birdspdetail', at: 'spLookupBtn',
     title: 'Stakeout bird — bird sp. detailed',
+    allowDisabled: ['#spLookupRefresh'],
     host: 'spLookupQueryHelp', scrollTo: '#spLookupQueryHelp',
-    expects: ['#spLookupQueryHelp .spuhviewpick '
-        + '[data-spuhview="detailed"][aria-pressed="true"]',
-      '#spLookupQueryHelp .spuhresultdetails[open]',
+    expects: ['#spLookupQueryHelp .spuhresultdetails[open]',
     '#spLookupQueryHelp .spuhhierarchy',
     '#spLookupQueryHelp .spuhtaxsteps > .spuhtaxstep[data-rank="class"]'],
     prep: `FIX.before('spLookupBtn', A, document);
@@ -1474,33 +1476,28 @@ const REVIEW_SHOTS = [
            A.showSection(sec.id);
            await FIX.prepareBirdSp(A, document, sec);
            document.querySelector(
-             '#spLookupQueryHelp [data-spuhview="detailed"]').click();
+             '#spLookupQueryHelp .spuhdetailslink').click();
            FIX.assertDetailedHierarchyLayout(document);
            return true;` },
   { id: 'spuhdetail', at: 'spLookupBtn',
     title: 'Stakeout bird — peep sp. detailed',
+    allowDisabled: ['#spLookupRefresh'],
     host: 'spLookupQueryHelp', scrollTo: '#spLookupQueryHelp',
     expects: ['#spLookupQueryHelp .spuhhierarchyhead > h3',
       '#spLookupQueryHelp .spuhhierarchyinfo',
-      '#spLookupQueryHelp .spuhviewpick '
-        + '[data-spuhview="detailed"][aria-pressed="true"]',
       '#spLookupQueryHelp .spuhresultdetails[open]',
       '#spLookupQueryHelp .spuhtaxsteps > .spuhtaxstep[data-rank="class"]',
       '#spLookupQueryHelp .spuhtaxsteps > .spuhtaxstep[data-rank="order"]',
       '#spLookupQueryHelp .spuhtaxsteps > .spuhtaxstep[data-rank="family"]',
       '#spLookupQueryHelp .spuhtaxsteps > .spuhtaxstep[data-rank="genus"]',
-      '#spLookupQueryHelp .spuhtaxmarked[data-spuh="shoreb1"]',
-      '#spLookupQueryHelp .spuhtaxmarked[data-spuh="largesh"]',
-      '#spLookupQueryHelp .spuhtaxmarked[data-spuh="calidr"]',
-      '#spLookupQueryHelp .spuhcandidatecards > '
-        + '.spuhcandidatecard[role="button"][tabindex="0"]'],
+      '#spLookupQueryHelp .spuhcandidatestatus'],
     prep: `FIX.before('spLookupBtn', A, document);
            var anchor = document.getElementById('spLookupBtn');
            var sec = anchor.closest('section');
            A.showSection(sec.id);
            await FIX.prepareBirdSp(A, document, sec, 'calidr');
            document.querySelector(
-             '#spLookupQueryHelp [data-spuhview="detailed"]').click();
+             '#spLookupQueryHelp .spuhdetailslink').click();
            FIX.assertDetailedHierarchyLayout(document);
            if (A.fgProgressReset) A.fgProgressReset();
            document.getElementById('spLookupQueryHelp').setAttribute('data-mock-data', 'true');
@@ -3771,18 +3768,8 @@ const BOOTSTRAP = `
         || parseFloat(selectedStyle.borderTopWidth)<=parseFloat(largeStyle.borderTopWidth)
         || selectedStyle.borderTopLeftRadius!==largeStyle.borderTopLeftRadius)
       throw new Error('F1479 selected hierarchy chip lost its rounded double border');
-    var limitedChip=hierarchy.querySelector('.spuhpathchip[data-spuh="olwwar1"]');
-    if(!limitedChip || !limitedChip.querySelector('.spuhcompactstate[aria-label="Coverage limit"]'))
-      throw new Error('F1479 reference Old World warbler chip or coverage marker missing');
-    var limitedStyle=getComputedStyle(limitedChip);
-    if(limitedStyle.borderTopStyle!=='dashed'
-        || limitedStyle.borderTopLeftRadius!==largeStyle.borderTopLeftRadius
-        || limitedStyle.borderTopColor!==limitedProbeStyle.borderTopColor
-        || limitedStyle.backgroundColor!==limitedProbeStyle.backgroundColor
-        || limitedStyle.color!==limitedProbeStyle.color)
-      throw new Error('F1479 reference limited hierarchy styling differs: '
-        +JSON.stringify({border:limitedStyle.borderTopStyle,
-          radius:limitedStyle.borderTopLeftRadius,color:limitedStyle.borderTopColor}));
+    if(hierarchy.querySelector('.spuhpathchip[data-spuh="olwwar1"]'))
+      throw new Error('F1668 bounded Old World warbler must not be a proven species ancestor');
     if(parseFloat(getComputedStyle(largeChip).fontSize)
         <=parseFloat(getComputedStyle(normalChip).fontSize)
         || largeChip.getBoundingClientRect().height<=normalChip.getBoundingClientRect().height)
@@ -4826,6 +4813,24 @@ const BOOTSTRAP = `
     } else if (spec.kind === 'mega-index') {
       await fillMegaIndex(A, document, label);
       await fillFixturePhotos(host, document);
+    } else if (spec.kind === 'scorecard') {
+      var scoreTaxa=[
+        {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan'},
+        {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis'},
+        {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus'},
+        {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus'}
+      ];
+      await preparePersonalFixture(A,document.defaultView,{yearList:scoreTaxa.slice(0,2)},scoreTaxa);
+      var scorePage={valid:true,declared:4,countingBasis:'native-naturalized-provisional',
+        source:{kind:'annual-last',region:'US-WA',year:2026},
+        readAt:new Date().toISOString(),taxonomyEdition:A.taxonomyEdition(),
+        rows:scoreTaxa.map(function(row,index){return Object.assign({},row,{
+          date:index===3?'':A.todayStr(),observedAt:index===3?'':A.todayStr()+' 09:00',
+          sensitive:index===3});})};
+      A.setScorecardAnnual('US-WA',scorePage);
+      A.renderScorecard(scorePage,{region:'US-WA',day:A.todayStr(),
+        counts:{fragul:3,lewwoo:4,tersan:2}});
+      markHost(host,label);
     } else if (spec.kind === 'stakeout-merged') {
       await prepareStakeoutSpts(A, document, sec, false);
     } else if (spec.kind === 'migration') {
@@ -5647,13 +5652,13 @@ const BOOTSTRAP = `
   async function prepareBirdFinderMerged(A, document, sec) {
     ensureMockStyle(document);
     fixtureStatus(sec, 'Stakeout bird merged proposal');
-    await prepareBirdSp(A, document, sec, 'calidr');
+    await prepareBirdSp(A, document, sec, 'calsp');
     await fillStakeoutSpecies(A, document, 'Stakeout bird selected candidate', 2, {
       code: 'wessan',
       name: 'Western Sandpiper',
       places: ['Smith Island', 'Crockett Lake'],
       finderContext: {
-        query: 'peep sp.',
+        query: 'Calidris sp.',
         code: 'wessan',
         name: 'Western Sandpiper'
       }
@@ -5823,6 +5828,11 @@ const BOOTSTRAP = `
         sciName: 'Calidris sp. (peep sp.)', category: 'spuh',
         order: 'Charadriiformes', familySciName: 'Scolopacidae',
         familyComName: 'Sandpipers and Allies', taxonOrder: 1005
+      },
+      {
+        speciesCode:'olwwar1',comName:'old world warbler sp.',
+        sciName:'Passeriformes sp. (Old World warbler sp.)',category:'spuh',
+        order:'Passeriformes',familySciName:'',taxonOrder:1006
       }
     ]);
     localStorage.setItem('ebird_species_v2:US-WA', JSON.stringify({
@@ -5857,23 +5867,31 @@ const BOOTSTRAP = `
     var host = document.getElementById('spLookupQueryHelp');
     var list = host.querySelector('.spuhcandidatecards');
     var more = host.querySelector('.spuhcandidatemore');
-    var expectedRows = nodeCode === 'calidr' ? 2 : 25;
-    if (!list || list.children.length !== expectedRows) {
+    var bounded = nodeCode === 'calidr' || nodeCode === 'olwwar1';
+    var expectedRows = bounded ? 0 : nodeCode === 'calsp' ? 2 : 25;
+    if (expectedRows ? !list || list.children.length !== expectedRows : !!list) {
       throw new Error((nodeCode === 'calidr' ? 'peep sp.' : 'bird sp.')
         + ' did not paint its regional bird list');
+    }
+    if (list) {
+      var bounds=list.getBoundingClientRect();
+      if ([].some.call(list.querySelectorAll('.spuhcandidatecard'),function(card){
+        var rect=card.getBoundingClientRect();
+        return rect.left<bounds.left-.5 || rect.right>bounds.right+.5
+          || card.scrollWidth>card.clientWidth+.5;
+      })) throw new Error('candidate species cards do not fit in the result');
     }
     if (/\b\d+ recent reports?\b|Most reported/i.test(host.textContent)) {
       throw new Error('Stakeout candidate presence became a false report count');
     }
-    if (nodeCode === 'calidr' ? !!more
+    if (bounded || nodeCode === 'calsp' ? !!more
         : (!more || more.textContent.trim() !== 'Show 5 more of 30 birds')) {
       throw new Error((nodeCode === 'calidr' ? 'peep sp.' : 'bird sp.')
         + ' has the wrong Show-more state');
     }
-    if (nodeCode === 'calidr'
-        && !/11,167 birds in its published set[\\s\\S]*392 birds in its published set[\\s\\S]*98 birds in its published set[\\s\\S]*24 birds in its published set/.test(
-          host.querySelector('.spuhresultdetails').textContent)) {
-      throw new Error('peep sp. does not reproduce its measured taxonomic backbone');
+    if (nodeCode === 'calidr' && (!/Exact membership unpublished/.test(host.textContent)
+        || host.querySelector('.spuhpathalternate, .spuhtaxmarked[data-spuh="shoreb1"], .spuhtaxmarked[data-spuh="largesh"]'))) {
+      throw new Error('bounded peep sp. must retain unresolved membership without false equivalence');
     }
     markHost(host, 'Stakeout bird regional '
       + (nodeCode === 'calidr' ? 'peep sp.' : 'bird sp.') + ' candidates');
@@ -6548,6 +6566,37 @@ async function main() {
         blank.push(shot.id);
         continue;
       }
+    }
+    if (['spuhcompact','oldworldhierarchy','section-spLookupBtn'].includes(shot.id)) {
+      await c.send('Emulation.setFocusEmulationEnabled',{enabled:true},sessionId);
+      const focused = await c.send('Runtime.evaluate', {
+        expression:`(function(){
+          var d=document.getElementById('f').contentDocument;
+          var s=d.querySelector('.spuhresultdetails > summary.spuhdetailslink, .spuhtaxdetails > summary.spuhdetailslink');
+          if(!s || s.getBoundingClientRect().height<44 || s.parentElement.open) return false;
+          s.focus({preventScroll:true});
+          return d.activeElement===s && /Show Hierarchy Details/.test(s.textContent);
+        })()`,returnByValue:true
+      },sessionId);
+      if (!focused.result.value) throw new Error('F1667 native hierarchy disclosure must be visible and keyboard focusable');
+      for (const [key,code,value,open] of [['Enter','Enter',13,true],[' ','Space',32,false]]) {
+        const text=code==='Enter'?'\r':' ';
+        await c.send('Input.dispatchKeyEvent',{type:'keyDown',key,code,windowsVirtualKeyCode:value,
+          nativeVirtualKeyCode:value,text,unmodifiedText:text},sessionId);
+        await c.send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:value},sessionId);
+        const state=await c.send('Runtime.evaluate',{
+          expression:`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            var d=document.getElementById('f').contentDocument;
+            var s=d.querySelector('.spuhresultdetails > summary.spuhdetailslink, .spuhtaxdetails > summary.spuhdetailslink');
+            resolve({open:s.parentElement.open,text:s.textContent.trim(),
+              focused:d.activeElement===s,documentFocused:d.hasFocus()});
+          })))`,awaitPromise:true,returnByValue:true
+        },sessionId);
+        if(state.result.value.open!==open
+            || state.result.value.text!==(open?'Hide':'Show')+' Hierarchy Details')
+          throw new Error('F1667 native '+code+' must '+(open?'open':'close')+' hierarchy details: '+JSON.stringify(state.result.value));
+      }
+      console.log('  F1667 native Enter opens and Space closes visible hierarchy details');
     }
     const png = await c.send('Page.captureScreenshot', {
       format: 'png',

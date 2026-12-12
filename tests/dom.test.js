@@ -18622,25 +18622,29 @@ test('F1246 pending regional totals coalesce rerenders and isolate region/day co
     assert.equal(cache()['US-WA']?.n,16870,'parallel region writes must preserve each other');
     clear('US-WA');paint('US-WA');
     assert.equal(pending.length,3,'settled requests must not poison later cache misses');
+    const unknownCount=A.ebirderCount('US-WA');
     pending[2]({value:null});
-    await waitFor(()=>cache()['US-WA']?.n===null,'existing daily unknown-result policy');
+    assert.equal(await unknownCount,null);
+    assert.equal(cache()['US-WA'],undefined,'F1700 a failed total is not persisted as a poisoned empty count');
     paint('US-WA');paint('US-WA');
-    assert.equal(pending.length,3,'a settled unknown remains memoized for its day');
+    assert.equal(pending.length,4,'a failed count can recover on the same day while pending retries coalesce');
+    const recovered=A.ebirderCount('US-WA');
+    pending[3]({value:16871});await recovered;
     day.setDate(day.getDate()+1);paint('US-WA');
-    assert.equal(pending.length,4,'a new day must not reuse yesterday');
+    assert.equal(pending.length,5,'a new day must not reuse yesterday');
     day.setDate(day.getDate()+1);paint('US-WA');
-    assert.equal(pending.length,5,'a pending earlier day must not block the current day');
-    pending[4]({value:17000});
+    assert.equal(pending.length,6,'a pending earlier day must not block the current day');
+    pending[5]({value:17000});
     await waitFor(()=>app.document.querySelector('.rankbig')?.textContent==='#6/17,000',
       'current-day denominator rendered');
-    pending[3]({value:15000});
+    pending[4]({value:15000});
     await new Promise(resolve=>setTimeout(resolve,0));
     assert.equal(cache()['US-WA'].n,17000,'late prior-day completion must not replace current data');
     assert.equal(cache()['US-WA'].date,A.todayStr());
     assert.equal(app.document.querySelector('.rankbig').textContent,'#6/17,000');
     clear('US-WA');paint('US-WA');
-    assert.equal(pending.length,6,'current-day completion must also release its pending entry');
-    pending[5]({value:17100});
+    assert.equal(pending.length,7,'current-day completion must also release its pending entry');
+    pending[6]({value:17100});
     await waitFor(()=>app.document.querySelector('.rankbig')?.textContent==='#6/17,100',
       'later cache miss completed');
   }finally{app.window.close();}
@@ -21957,6 +21961,186 @@ test('F815 explicit annual zero is verified only with the real empty table and s
     assert.equal(A.parseFirstYearBirdList(empty.replaceAll('aria-current="true"', '')).valid, false);
     assert.equal(A.parseFirstYearBirdList('<html>No observations</html>').valid, false);
   } finally { app.window.close(); }
+});
+
+function scorecardHtml(provisional=false) {
+  const source=new JSDOM(FIRST_YEAR_HTML.replaceAll('rank=lrec','rank=mrec')
+    .replaceAll('First Observed','Last Observed'));
+  if(provisional) {
+    const section=source.window.document.createElement('section');
+    const member=source.window.document.querySelector('li.countable').cloneNode(true);
+    member.id='motpar';member.querySelector('.Species-common').textContent='Monk Parakeet';
+    member.querySelector('.Species-sci').textContent='Myiopsitta monachus';
+    member.querySelector('.Obs-species a').href='https://ebird.org/species/motpar/US-WA';
+    section.innerHTML='<h3>Exotic: Provisional (1)</h3><ol></ol>';
+    section.querySelector('ol').appendChild(member);source.window.document.body.appendChild(section);
+  }
+  const html=source.window.document.documentElement.outerHTML;source.window.close();return html;
+}
+
+test('F1699 actual annual-last parser and native capture reconcile counted categories without reusing first dates',async t=>{
+  let html=scorecardHtml(true);
+  const app=await boot({sample:false,fetch:url=>/\/bird-list\?/.test(url)?html:[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,year=new Date().getFullYear();
+  const page=await A.firstYearFetch('US-WA',()=>true,null,false,true);
+  assert.equal(A.scorecardAnnualValid(page,'US-WA',year),true);
+  assert.equal(page.declared,5);
+  assert.equal(page.countingBasis,'native-naturalized-provisional');
+  assert.deepEqual(arr(page.rows,r=>r.code),['comnig','tersan','brdowl','gyrfal','motpar']);
+  assert.equal(page.rows.find(row=>row.sensitive).date,'');
+  for(const body of [FIRST_YEAR_HTML,html.replaceAll('US-WA','US-OR'),
+    html.replace('Provisional (1)','Provisional (2)'),html.replace('id="motpar"','id="comnig"')]) {
+    html=body;
+    await assert.rejects(A.firstYearFetch('US-WA',()=>true,null,false,true));
+  }
+  const capture=new JSDOM(scorecardHtml(true),{
+    url:'https://ebird.org/region/US-WA/bird-list?yr=cur&rank=mrec',runScripts:'outside-only'
+  });
+  try {
+    const messages=[];capture.window.mobileApp={postMessage:message=>messages.push(message)};
+    capture.window.eval(A.buildFirstYearInject('US-WA',0,year,true));
+    assert.equal(messages.at(-1).detail.ok,true);
+    assert.equal(messages.at(-1).detail.data.source.kind,'annual-last');
+    assert.equal(messages.at(-1).detail.data.declared,5);
+  }finally{capture.window.close();}
+});
+
+test('F1699 actual scorecard honors official membership, All checkbox, source-date/commonness sorts and bird navigation',async t=>{
+  const app=await boot({sample:false,fetch:url=>/\/ebirders\/count\?/.test(url)?{value:3180}:[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,page=A.parseFirstYearBirdList(scorecardHtml(),true);
+  await seedSeen(app,['comnig'],['Common Nighthawk'],arr(page.rows));
+  await A.addWatch('comnig','Common Nighthawk');
+  page.readAt=new app.window.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
+  const common={region:'US-WA',day:A.todayStr(),counts:{comnig:8,brdowl:5,tersan:1,gyrfal:99}};
+  A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page,common);
+  assert.match(app.$('scorecardResults').querySelector('.scorecard-summary').textContent,/25.0%.*1 of 4.*3 unseen/s);
+  const codes=()=>[...app.$('scorecardResults').querySelectorAll('[data-scorecard-code]')].map(row=>row.dataset.scorecardCode);
+  assert.deepEqual(codes(),['tersan','brdowl','gyrfal']);
+  assert.match(app.$('scorecardResults').querySelector('[data-scorecard-code="gyrfal"]').textContent,/Withheld.*Unavailable/s);
+  app.click(app.$('scorecardResults').querySelector('[data-scorecard-sort="common"]'));
+  assert.deepEqual(codes(),['brdowl','tersan','gyrfal']);
+  assert.equal(app.document.activeElement.dataset.scorecardSort,'common');
+  app.$('scorecardUnseen').checked=false;
+  app.$('scorecardUnseen').dispatchEvent(new app.window.Event('change',{bubbles:true}));
+  assert.equal(codes().length,4);
+  assert.match(app.$('scorecardResults').querySelector('[data-scorecard-code="comnig"]').textContent,/Seen/);
+  await waitFor(()=>/3,180 participating eBird birders/.test(app.$('scorecardResults').textContent),'exact scoped participant total');
+  app.click(app.$('scorecardResults').querySelector('[data-scorecard-code="brdowl"] button'));
+  await waitFor(()=>app.$('spLookup').value==='Barred Owl','scorecard bird opens actual Stakeout');
+  const personal={complete:false,species:{},needsProof:{},stale:false};
+  const unknown=A.scorecardModel(page,personal,'US-WA',new Date().getFullYear(),common);
+  assert.equal(unknown.seen,null);assert.equal(unknown.unknown,4);
+  assert.ok(unknown.rows.every(row=>row.seen==null));
+  assert.equal(A.scorecardModel(page,personal,'US-WA-033',new Date().getFullYear(),common),null);
+  const saved=A.scorecardModel(page,{...personal,complete:true,stale:true,species:{comnig:1}},
+    'US-WA',new Date().getFullYear(),common);
+  assert.equal(saved.known,1);
+  assert.equal(saved.seen,null,'a stale complete snapshot cannot assert a definitive current score');
+  assert.equal(saved.percent,null);
+});
+
+test('F1699 F1700 actual acquisition and leaderboard distinguish species percentages from scoped participant totals',async t=>{
+  const app=await boot({sample:false,fetch:url=>/\/bird-list\?/.test(url)?scorecardHtml()
+    :/\/ebirders\/count\?/.test(url)?{value:3180}:/\/recent\?back=30/.test(url)
+      ?[{speciesCode:'tersan',locId:'L1',obsDt:recentObsStamp(0)}]:[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,year=String(new Date().getFullYear());
+  const parsed=A.parseFirstYearBirdList(scorecardHtml(),true);
+  await seedSeen(app,['comnig'],['Common Nighthawk'],arr(parsed.rows));
+  A.showSection('sec-scorecardBtn',{load:false});
+  const page=await A.loadRegionScorecard(false);
+  assert.ok(page && page.source.kind==='annual-last');
+  assert.match(app.$('scorecardResults').textContent,/25.0%/);
+  const rows=[{rank:1,name:'First synthetic birder',species:3,checklists:10},
+    {rank:2,name:'Second synthetic birder',species:2,checklists:8},
+    {rank:3,name:'Unresolved species total',species:null,checklists:7}];
+  const data={region:'US-WA',period:year,metric:'spp',rows};
+  A.renderRankings(data,'US-WA','','');
+  assert.deepEqual([...app.$('rankResults').querySelectorAll('.rankcoverage-share')].map(node=>node.textContent),
+    ['75.0% of 4 regional species (published totals)','50.0% of 4 regional species (published totals)',
+      'Regional percentage unavailable']);
+  await waitFor(()=>/3,180 participating eBird birders/.test(app.$('rankSummary').textContent),'board total without an owned standing');
+  assert.equal(A.rankRegionalPercentage(3,page,'US-WA-033',year),'Regional percentage unavailable');
+  assert.equal(A.rankRegionalPercentage(5,page,'US-WA',year),'Regional percentage unavailable');
+  const stale={...page,readAt:'2000-01-01T00:00:00Z'};
+  assert.equal(A.rankRegionalPercentage(3,stale,'US-WA',year),'Regional percentage unavailable');
+  A.renderRankings({...data,period:'AAAA'},'US-WA','','');
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.match(app.$('rankSummary').textContent,/All time.*Participating-birder total unavailable/s);
+  assert.ok([...app.$('rankResults').querySelectorAll('.rankcoverage-share')]
+    .every(node=>node.textContent==='Regional percentage unavailable'));
+});
+
+test('F1699 commonness counts distinct returned public site-days and excludes withheld, invalid and future rows',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app,base={speciesCode:'comnig',locId:'L1',obsDt:recentObsStamp(0)};
+  const result=A.scorecardCommonness([base,base,{...base,locId:'L2'}, {...base,locId:'L3',locationPrivate:true},
+    {...base,locId:'L4',obsSensitive:true},{...base,locId:'L5',obsReviewed:true,obsValid:false},
+    {...base,locId:'L7',locationSensitive:true},{...base,locId:'L8',isSensitive:true},
+    {...base,locId:'L9',locName:'Private location'},
+    {...base,locId:'L6',obsDt:'2099-01-01 10:00'}],'US-WA');
+  assert.equal(result.counts.comnig,2);
+  assert.equal(result.region,'US-WA');
+});
+
+test('F1699 rejects incomplete empty provisional sections, impossible dates and incompatible taxonomy',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app,source=new JSDOM(scorecardHtml(true));
+  source.window.document.querySelectorAll('li.countable').forEach(row=>row.remove());
+  let html=source.window.document.documentElement.outerHTML.replace('Native and Naturalized (4)','Native and Naturalized (0)');
+  source.window.close();
+  assert.equal(A.parseFirstYearBirdList(html,true).valid,false,'a missing provisional row cannot become a verified zero');
+  html=html.replace('Provisional (1)','Provisional (0)');
+  assert.equal(A.parseFirstYearBirdList(html,true).valid,true,'verified zero counted sections remain valid');
+  const page=A.parseFirstYearBirdList(scorecardHtml(),true),year=new Date().getFullYear();
+  page.rows[0].date=year+'-02-30';
+  assert.equal(A.scorecardAnnualValid(page,'US-WA',year),false);
+  const common=A.scorecardCommonness([{speciesCode:'comnig',locId:'L1',obsDt:year+'-02-30 10:00'}],'US-WA');
+  assert.equal(common.counts.comnig,undefined,'calendar normalization cannot invent a report date');
+  const good=A.parseFirstYearBirdList(scorecardHtml(),true);
+  good.taxonomyEdition='incompatible-edition';
+  assert.equal(A.scorecardAnnualValid(good,'US-WA',year),false);
+});
+
+test('F1699 scorecard opens a current-year board even when the shared period was All time',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app;
+  A.showSection('sec-easyBtn',{load:false});
+  assert.equal(app.$('easyScorecard').closest('[hidden]'),null,
+    'Target Birds must not hide its scorecard shortcut with the replaced load row');
+  app.click(app.$('easyScorecard'));
+  assert.equal(app.$('sec-scorecardBtn').hidden,false);
+  A.showSection('menuPanel',{load:false});A.setPersonalPeriod('all');
+  A.showSection('sec-scorecardBtn',{load:false});
+  app.click(app.$('scorecardLeaderboard'));
+  assert.equal(A.personalBoardPeriod(),String(new Date().getFullYear()));
+  assert.equal(A.getRankScope().region,'US-WA');
+  assert.equal(app.$('sec-rankBtn').hidden,false);
+});
+
+test('F1699 late annual coverage cannot repaint or seed a new navigation with an obsolete board read',async t=>{
+  let finish,reads=0;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const app=await boot({sample:false,fetch:url=>{
+    if(/\/bird-list\?/.test(url)) {reads++;return pending;}
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,page=A.parseFirstYearBirdList(scorecardHtml(),true);
+  await seedSeen(app,['comnig'],['Common Nighthawk'],arr(page.rows));
+  const data={region:'US-WA',period:String(new Date().getFullYear()),metric:'spp',
+    rows:[{rank:1,name:'Synthetic birder',species:2,checklists:10}]};
+  A.renderRankings(data,'US-WA','','');
+  await waitFor(()=>reads===1,'one quiet annual coverage request');
+  const old=app.$('rankResults').querySelector('.rankcoverage-share');
+  A.showSection('menuPanel',{load:false});
+  finish(scorecardHtml());await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(old.textContent,'Regional percentage unavailable');
+  A.renderRankings(data,'US-WA','','');
+  await waitFor(()=>reads===2,'new navigation must acquire rather than reuse the obsolete read');
+  await waitFor(()=>/50.0%/.test(app.$('rankResults').textContent),'fresh owned coverage repaint');
 });
 
 test('F268 parses countable first-year rows and preserves eBird withholding', async () => {
@@ -36298,6 +36482,44 @@ function ppteFixture(day = recentObsStamp(2).slice(0, 10), acquiredAt = Date.now
       dateStr: `${before.toISOString().slice(0, 10)} 08:00` },
   ]);
 }
+
+test('F1697 actual public-site alias growth cannot duplicate a retained Patagonia occurrence in Full or Recent', async t => {
+  const app=await boot({sample:false,fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app, now=chronologyNow();app.window.Date.now=()=>now;
+  const rows=ppteFixture(recentObsStamp(0).slice(0,10),now)
+    .map(row=>({...row,locId:'L1697001',loc:'Sample Marsh'}));
+  const hotspots=[{locId:'L1697001',locName:'Sample Marsh',lat:47,lng:-122}];
+  const alias={...rows[2],obsId:'F1697-alias',subId:'S1697009',locId:'',
+    loc:'Sample Marsh--West',lat:47.0001,dateStr:rows[4].dateStr};
+  const before=A.ppteEvents(rows,{hotspots})[0];
+  const after=A.ppteEvents(rows.concat(alias),{hotspots})[0];
+  assert.ok(before && after);
+  assert.notEqual(before.siteKey,after.siteKey,'control must actually grow the acquired site aliases');
+  assert.equal(before.publicHotspot.locId,after.publicHotspot.locId);
+  const consolidated=A.consolidatePpteEvents([before,after]);
+  assert.equal(consolidated.length,1,'one public occurrence must survive alias-set growth once');
+  assert.ok(consolidated[0].evidenceRows.some(row=>row.obsId==='F1697-alias'));
+  assert.equal(consolidated[0].latest,after.latest);
+  assert.deepEqual(arr(consolidated[0].evidenceRows.map(row=>[row.obsId,row.dateStr]).sort()),
+    arr(after.evidenceRows.map(row=>[row.obsId,row.dateStr]).sort()),'exact raw chronology stays intact');
+  const duplicate=[before,after,before];
+  A.renderEventFeed('ppte',{state:'ok',rows:duplicate});
+  assert.equal(app.$('ppteResults').querySelectorAll('[data-ppte-event]').length,1);
+  for(let i=0;i<2;i++) {
+    A.renderSurge([],[],[],[],[],{ppte:'ok',ppteRows:duplicate,suppressNotifications:true});
+    assert.equal(app.$('surgeFeed').querySelectorAll('[data-ppte-event]').length,1);
+    assert.equal(app.$('recentBirdGenRows').querySelectorAll('[data-recent-kind="ppte"]').length,1);
+  }
+  const other={...after,publicHotspot:{...after.publicHotspot,locId:'L1697002'},id:'other-site'};
+  assert.equal(A.consolidatePpteEvents([before,other]).length,2,'different verified sites remain distinct');
+  const later={...after,day:recentObsStamp(4).slice(0,10),qualifications:undefined};
+  assert.equal(A.consolidatePpteEvents([before,later]).length,2,'separate qualification episodes remain distinct');
+  const taxa={...after,species:after.species.concat({code:'other',name:'Other taxon'}),id:'other-taxa'};
+  assert.equal(A.consolidatePpteEvents([before,taxa]).length,2,'distinct species combinations remain distinct');
+  await A.saveSurgeRetainedPart('ppte',{state:'ok',rows:duplicate,evidenceRows:rows.concat(alias)});
+  assert.equal(A.loadSurgeRetained().ppte.rows.length,1);
+});
 
 test('F1376 production Patagonia consolidation preserves qualifications, unions and distinct episodes on every surface', async () => {
   const app = await boot({sample:false,fetch:()=>[]});
@@ -59338,6 +59560,60 @@ function installSpuhFixture(app, fullCounts = false) {
   return model;
 }
 
+test('F1667 F1668 actual limited lookups expose details without inventing exact candidates or equivalents', async t => {
+  const app = await boot({sample:false,fetch:()=>null});
+  t.after(()=>app.window.close());
+  const rows = [
+    {speciesCode:'amecro',comName:'American Crow',sciName:'Corvus brachyrhynchos',category:'species',
+      order:'Passeriformes',familySciName:'Corvidae',taxonOrder:1},
+    {speciesCode:'warbler',comName:'Representative Warbler',sciName:'Phylloscopus testus',category:'species',
+      order:'Passeriformes',familySciName:'Phylloscopidae',taxonOrder:2}
+  ];
+  for (const [speciesCode,comName,sciName,familySciName] of [
+    ['olwwar1','old world warbler sp.','Passeriformes sp. (Old World warbler sp.)',''],
+    ['passer1','passerine sp.','Passeriformes sp.',''],
+    ['jay1','jay sp.','Corvidae sp. (jay sp.)','Corvidae'],
+    ['corvid2','corvid sp.','Corvidae sp.','Corvidae'],
+    ['crow','crow sp.','Corvus sp. (crow sp.)','Corvidae'],
+    ['raven','raven sp.','Corvus sp. (raven sp.)','Corvidae'],
+    ['y00639','crow/raven sp.','Corvus sp.','Corvidae'],
+    ['corvus-control','Corvus sp.','Corvus sp.','Corvidae']
+  ]) rows.push({speciesCode,comName,sciName,familySciName,category:'spuh',
+    order:'Passeriformes',taxonOrder:100+rows.length});
+  const model=app.window.Spuh.createFromTaxonomy(rows), A=app.window.__app;
+  A.setSpuhModel(model);
+  for(const code of ['olwwar1','jay1','crow','raven']) {
+    await A.renderSpuhNode(code);
+    const hero=app.$('spLookupQueryHelp'), details=hero.querySelector('.spuhresultdetails');
+    const action=details.querySelector('summary');
+    assert.equal(action.hidden,false,code);
+    assert.notEqual(app.window.getComputedStyle(action).display,'none',code);
+    assert.equal(action.textContent,'Show Hierarchy Details');
+    details.open=true;details.dispatchEvent(new app.window.Event('toggle'));
+    assert.equal(action.textContent,'Hide Hierarchy Details');
+    assert.ok(details.querySelector('.spuhtaxsteps').children.length);
+    details.open=false;details.dispatchEvent(new app.window.Event('toggle'));
+    assert.equal(action.textContent,'Show Hierarchy Details');
+    assert.match(hero.textContent,/Exact membership unpublished.*not this label’s verified membership/s);
+    assert.match(hero.textContent,/Candidate membership unresolved/);
+    assert.equal(hero.querySelector('.spuhcandidatecard, .spuhrepresentativename'),null);
+    assert.deepEqual(arr(model.candidates(code)),[]);
+  }
+  await A.lookupSpecies('amecro','American Crow');
+  const nav=app.$('spLookupIdHelp');
+  for(const code of ['olwwar1','jay1','crow','raven']) {
+    assert.equal(nav.querySelector('[data-spuh="'+code+'"]'),null,code);
+  }
+  for(const code of ['passer1','corvid2','y00639']) {
+    assert.ok(nav.querySelector('[data-spuh="'+code+'"]'),code);
+    assert.ok(model.candidates(code).some(row=>row.code==='amecro'));
+  }
+  const exact=nav.querySelector('.spuhtaxequiv');
+  assert.ok(exact && /same published species set/.test(exact.textContent),
+    'genuinely equal exact labels remain equivalent');
+  assert.equal(nav.querySelector('summary').hidden,false);
+});
+
 test('F364 first spuh intent bypasses parent species indexes and normalizes sp punctuation', async (t) => {
   const requests = [];
   const app = await boot({
@@ -59430,11 +59706,11 @@ test('F365 condensed and detailed spuh hierarchy controls navigate in-app', asyn
   details.open = true;
   details.dispatchEvent(new app.window.Event('toggle'));
   const detailedShorebird = app.document.querySelector(
-    '#spLookupQueryHelp .spuhtaxmarked[data-spuh="shore"]');
+    '#spLookupQueryHelp .spuhtaxbackbone[data-spuh="scol"]');
   assert.ok(detailedShorebird, 'the real detailed hierarchy route is missing');
   app.click(detailedShorebird);
   await waitFor(() => app.document.querySelector(
-    '#spLookupQueryHelp .spuhsummaryname')?.textContent === 'shorebird sp.',
+    '#spLookupQueryHelp .spuhsummaryname')?.textContent === 'Scolopacidae sp.',
   'the detailed hierarchy destination');
   app.window.close();
 });
@@ -59466,7 +59742,7 @@ test('F366 spuh representative is chosen from current regional birds with inject
   assert.equal(typeof app.window.__app.setSpuhRandom, 'function',
     'tests cannot inject the representative choice');
   app.window.__app.setSpuhRandom(() => 0.99);
-  await app.window.__app.renderSpuhNode('peep');
+  await app.window.__app.renderSpuhNode('cal');
   const hero = app.document.querySelector('#spLookupQueryHelp .spuhresultcard');
   await waitFor(() => hero.querySelector(':scope > .name > .thumb')
     ?.getAttribute('data-bird') === 'Western Sandpiper',
@@ -59533,10 +59809,10 @@ test('F369 spuh candidates distinguish recent presence without inventing report 
   });
   t.after(() => app.window.close());
   installSpuhFixture(app);
-  await app.window.__app.renderSpuhNode('peep');
+  await app.window.__app.renderSpuhNode('cal');
   const lane = app.document.querySelector('#spLookupQueryHelp .spuhcandidatelane');
   assert.equal(lane.querySelector('.spuhcandidateheading').textContent,
-    'Recently reported birds under peep sp.');
+    'Recently reported birds under Calidris sp.');
   assert.match(lane.textContent,
     /Western Sandpiper.*RECENT.*reported in Washington in the last 30 days/s);
   assert.match(lane.textContent,
@@ -59674,7 +59950,7 @@ test('F367 an HTTP sightings error is not mistaken for a transport retry', async
   app.window.close();
 });
 
-test('F358 Stakeout bird continues from a spuh into bird evidence', async () => {
+test('F358 F1668 Stakeout bird continues from an exact spuh into bird evidence', async () => {
   const app = await boot({
     fetch(url) {
       if (/data\/obs\/.*\/recent\?.*back=30.*maxResults=10000/.test(url)) {
@@ -59726,24 +60002,24 @@ test('F358 Stakeout bird continues from a spuh into bird evidence', async () => 
     'Stakeout bird has more than one primary query field');
 
   app.open(/Stakeout Birds/);
-  app.$('spLookup').value = 'peep sp.';
+  app.$('spLookup').value = 'Calidris sp.';
   app.click(app.$('spLookupBtn'));
   await waitFor(() => app.document.querySelector(
     '#spLookupQueryHelp .spuhsummaryname'),
   'the spuh result in Stakeout bird');
   assert.equal(app.document.querySelector(
-    '#spLookupQueryHelp .spuhsummaryname').textContent, 'peep sp.');
+    '#spLookupQueryHelp .spuhsummaryname').textContent, 'Calidris sp.');
   const compactPanel = app.document.querySelector('#spLookupQueryHelp .spuhpanel');
   const heroCard = compactPanel.querySelector(
     ':scope > .spuhresulthero.obs.big.xl > li.spuhresultcard');
   assert.ok(heroCard, 'the peep result does not use the shared medium species card');
-  assert.equal(heroCard.querySelector('.spuhsummaryname').textContent, 'peep sp.',
+  assert.equal(heroCard.querySelector('.spuhsummaryname').textContent, 'Calidris sp.',
     'the shared medium card does not carry the searched spuh as its title');
   assert.equal(heroCard.querySelector('.thumb').dataset.bird,
     'Semipalmated Sandpiper',
   'the peep card does not use one of its possible birds as the representative image');
-  assert.match(heroCard.querySelector('.spsci > .spcodes-inline').textContent, /\bPEEP\b/,
-    'the peep identifier must follow its published scientific name');
+  assert.match(heroCard.querySelector('.spsci > .spcodes-inline').textContent, /\bCAL\b/i,
+    'the exact-group identifier must follow its published scientific name');
   assert.match(heroCard.querySelector(':scope > .meta').textContent,
     /24 possible birds.*Representative candidate: Semipalmated Sandpiper/s,
   'the peep card does not identify its set and representative image honestly');
@@ -59754,9 +60030,10 @@ test('F358 Stakeout bird continues from a spuh into bird evidence', async () => 
     ':scope > .spuhhierarchyblock details.spuhresultdetails');
   assert.ok(fullView && !fullView.open,
     'the default spuh result is not a collapsed Detailed view');
-  assert.equal(app.window.getComputedStyle(
+  assert.notEqual(app.window.getComputedStyle(
     fullView.querySelector(':scope > summary')).display, 'none',
-  'the removed Detailed view text link still occupies a disclosure row');
+  'the Detailed view must have a visible native disclosure');
+  assert.equal(fullView.querySelector('summary').hidden, false);
   const hierarchyBlock = heroCard.querySelector(':scope > .spuhhierarchyblock');
   assert.ok(hierarchyBlock, 'the peep result omits its taxonomic hierarchy block');
   const hierarchyHeading = hierarchyBlock.querySelector(
@@ -59790,9 +60067,9 @@ test('F358 Stakeout bird continues from a spuh into bird evidence', async () => 
         .map((item) => item.dataset.compactLabel)),
     [
       ['bird sp.'],
-      ['Charadriiformes', 'shorebird sp.*', 'large shorebird sp.*'],
+      ['Charadriiformes'],
       ['Scolopacidae sp.'],
-      ['Calidris sp.', 'peep sp.*'],
+      ['Calidris sp.'],
     ],
     'the condensed hierarchy does not separate the backbone from marked spuh wording');
   assert.equal([...compactSpuhPath.querySelectorAll('.spuhpatharrow')]
@@ -59801,8 +60078,8 @@ test('F358 Stakeout bird continues from a spuh into bird evidence', async () => 
   const alternatives = [...compactSpuhPath.querySelectorAll(
     '.spuhpathalternate')];
   assert.equal(alternatives.map((separator) =>
-    separator.textContent.trim()).join(' '), '\\ \\ \\',
-  'the peep hierarchy does not use the approved backslash alternatives');
+    separator.textContent.trim()).join(' '), '',
+  'bounded labels must not appear as exact alternatives');
   assert.ok(alternatives.every((separator) =>
     separator.getAttribute('aria-label') === 'or'
       && separator.getAttribute('role') === 'img'),
@@ -59817,8 +60094,8 @@ test('F358 Stakeout bird continues from a spuh into bird evidence', async () => 
   assert.deepEqual(
     [...compactSpuhPath.querySelectorAll('.spuhpathmarked[data-spuh]')]
       .map((item) => item.getAttribute('data-spuh')),
-    ['shore', 'large-shore', 'peep'],
-  'the real starred spuh labels are not actionable buttons');
+    [],
+  'unverified labels must not be exact hierarchy alternatives');
   const candidateHeading = heroCard.querySelector('.spuhcandidateheading');
   assert.ok(compactSpuhPath.compareDocumentPosition(fullView)
     & app.window.Node.DOCUMENT_POSITION_FOLLOWING,
@@ -59830,7 +60107,7 @@ test('F358 Stakeout bird continues from a spuh into bird evidence', async () => 
     ':scope > .spuhcandidatelane .spuhcandidatecards'),
   'the spuh candidate cards');
   assert.equal(candidateHeading.textContent.trim(),
-    'Recently reported birds under peep sp.',
+    'Recently reported birds under Calidris sp.',
   'the settled compact spuh card does not label its recent candidate list');
   const compactCandidates = heroCard.querySelector(
     ':scope > .spuhcandidatelane .spuhcandidatecards');
@@ -59899,17 +60176,17 @@ test('F358 Stakeout bird continues from a spuh into bird evidence', async () => 
         .map((item) => item.dataset.compactLabel)),
     [
       ['Western Sandpiper'],
-      ['Calidris sp.', 'peep sp.'],
+      ['Calidris sp.'],
       ['Scolopacidae sp.'],
-      ['Charadriiformes sp.', 'shorebird sp.', 'large shorebird sp.'],
+      ['Charadriiformes sp.'],
       ['bird sp.'],
     ],
     'the selected bird path does not separate rank siblings with one concise level');
   assert.equal(app.document.querySelectorAll(
-    '#spLookupIdHelp .spuhcompactchain .spuhsiblingsep').length, 3,
-  'same-rank siblings are not visibly joined by “or”');
+    '#spLookupIdHelp .spuhcompactchain .spuhsiblingsep').length, 0,
+  'bounded labels must not appear as same-set siblings');
   const peepChip = app.document.querySelector(
-    '#spLookupIdHelp .spuhpathchip[data-spuh="peep"]');
+    '#spLookupIdHelp .spuhpathchip[data-spuh="cal"]');
   assert.ok(peepChip, 'the concise hierarchy has no route back to peep candidates');
   app.click(peepChip);
   await waitFor(() => app.document.querySelector(
@@ -60187,7 +60464,7 @@ test('F358 one generation rejects stale results across species and spuh queries'
   oldSpeciesApp.window.close();
 });
 
-test('Stakeout bird renders the approved marked-spuh taxonomic hierarchy', async () => {
+test('F1668 Stakeout bird renders only exact taxonomic hierarchy alternatives', async () => {
   const app = await boot({
     fetch(url) {
       if (/data\/obs\/.*\/recent\?.*back=30.*maxResults=10000/.test(url)) {
@@ -60212,7 +60489,7 @@ test('Stakeout bird renders the approved marked-spuh taxonomic hierarchy', async
   });
   installSpuhFixture(app, true);
   app.open(/Stakeout Birds/);
-  app.$('spLookup').value = 'peep sp.';
+  app.$('spLookup').value = 'Calidris sp.';
   await app.window.__app.runSpuhSearch();
 
   const detail = app.$('spLookupQueryHelp');
@@ -60264,11 +60541,8 @@ test('Stakeout bird renders the approved marked-spuh taxonomic hierarchy', async
     '24 birds in its published set.',
   ], 'Detailed counts do not match the current eBird taxonomy');
   assert.deepEqual([...hierarchy.querySelectorAll('.spuhtaxmarked')]
-    .map((marked) => marked.textContent.trim()), [
-    'shorebird sp.*',
-    'large shorebird sp.*',
-    'peep sp.*',
-  ], 'Detailed does not place marked spuh wording at its matching backbone level');
+    .map((marked) => marked.textContent.trim()), [],
+  'Detailed must not imply exact membership for bounded labels');
   assert.ok([...hierarchy.querySelectorAll('.spuhtaxmarked')].every((marked) => {
     const style = app.window.getComputedStyle(marked);
     const backboneStyle = app.window.getComputedStyle(
@@ -60298,10 +60572,10 @@ test('Stakeout bird renders the approved marked-spuh taxonomic hierarchy', async
   app.click(explain);
   const sheet = app.document.getElementById('appSheet');
   assert.ok(sheet && !sheet.hidden, 'the information sheet opens');
-  assert.equal(sheet.querySelector('.sheettitle').textContent, 'peep sp.');
+  assert.equal(sheet.querySelector('.sheettitle').textContent, 'Calidris sp.');
   assert.equal(sheet.querySelector('.sheetsub').textContent, 'What this spuh means');
   assert.match(sheet.querySelector('.sheetbody').textContent,
-    /An unresolved peep identification/,
+    /An unresolved Calidris identification/,
     'the generated definition remains available in the sheet');
   assert.match(sheet.querySelector('.sheetbody').textContent,
     /italic name followed by \*.*does not publish its own set of birds/i,
@@ -60441,15 +60715,14 @@ test('F352/F1468/F1471/F1482/F1488/F1489/F1490/F1504 Stakeout has a selected-fir
         .map((item) => item.dataset.compactLabel)),
     [
       ['Semipalmated Sandpiper'],
-      ['Calidris sp.', 'peep sp.'],
+      ['Calidris sp.'],
       ['Scolopacidae sp.'],
-      ['Charadriiformes sp.', 'shorebird sp.', 'large shorebird sp.'],
+      ['Charadriiformes sp.'],
       ['bird sp.'],
     ],
     'an ordinary bird lookup does not group same-rank siblings in the concise path');
-  assert.match(compact.textContent,
-    /Charadriiformes sp\.\s*or\s*shorebird sp\.\s*⚠\s*or\s*large shorebird sp\.\s*⚠/,
-    'same-rank alternatives retain their explicit or and coverage labels');
+  assert.doesNotMatch(compact.textContent, /shorebird sp\.|peep sp\./,
+    'bounded labels must not imply species membership');
   assert.ok([...compact.querySelectorAll('.spuhsiblingsep')].every((separator) =>
     separator.textContent.trim() === 'or'
       && separator.parentElement.classList.contains('spuhsiblingpair')
@@ -60467,25 +60740,24 @@ test('F352/F1468/F1471/F1482/F1488/F1489/F1490/F1504 Stakeout has a selected-fir
     'Detailed view preserves every broad-to-specific rank');
   assert.match(path.querySelector('[data-rank="class"]').textContent, /Aves.*bird sp\./s);
   assert.match(path.querySelector('[data-rank="order"]').textContent,
-    /Charadriiformes.*shorebird sp\..*large shorebird sp\./s);
+    /Charadriiformes.*Charadriiformes sp\./s);
   assert.match(path.querySelector('[data-rank="family"]').textContent,
     /Sandpipers and Allies.*Scolopacidae.*Scolopacidae sp\./s);
   assert.match(path.querySelector('[data-rank="genus"]').textContent,
-    /Calidris.*Calidris sp\..*peep sp\./s);
+    /Calidris.*Calidris sp\./s);
   assert.match(path.querySelector('[data-rank="species"]').textContent,
     /Semipalmated Sandpiper.*Calidris pusilla/s);
 
   const orderGroup = [...path.querySelectorAll('[data-rank="order"] .spuhtaxchoices')]
-    .find((group) => /shorebird sp\./.test(group.textContent));
+    .find((group) => /Charadriiformes sp\./.test(group.textContent));
   assert.ok(orderGroup, 'the order-level equivalent group exists');
-  assert.equal(orderGroup.querySelectorAll('.spuhtaxlink').length, 3,
-    'equivalent order labels are side by side in one coverage group');
+  assert.equal(orderGroup.querySelectorAll('.spuhtaxlink').length, 1,
+    'the exact order label must not inherit bounded synonyms');
   const genusGroup = [...path.querySelectorAll('[data-rank="genus"] .spuhtaxchoices')]
-    .find((group) => /peep sp\./.test(group.textContent));
-  assert.equal(genusGroup.querySelectorAll('.spuhtaxlink').length, 2,
-    'Calidris sp. and peep sp. share one equivalent-label group');
-  assert.match(genusGroup.textContent, /COVERAGE LIMIT/,
-    'the limited equivalent remains explicitly labelled');
+    .find((group) => /Calidris sp\./.test(group.textContent));
+  assert.equal(genusGroup.querySelectorAll('.spuhtaxlink').length, 1,
+    'Calidris sp. and peep sp. are not equivalent-label peers');
+  assert.doesNotMatch(genusGroup.textContent, /COVERAGE LIMIT/);
   assert.ok([...compact.querySelectorAll('.spuhtaxlink[data-spuh]')]
     .every((button) => button.tagName === 'BUTTON'
       && !button.hasAttribute('href')
@@ -60517,13 +60789,13 @@ test('F352/F1468/F1471/F1482/F1488/F1489/F1490/F1504 Stakeout has a selected-fir
 
   path.open = true;
   const peep = [...nav.querySelectorAll('.spuhtaxlink[data-spuh]')]
-    .find((button) => /peep sp\./.test(button.textContent));
+    .find((button) => /Calidris sp\./.test(button.textContent));
   app.click(peep);
   await waitFor(() => app.document.querySelector('#spLookupQueryHelp .spuhsummaryname'),
     'the linked spuh result');
   assert.equal(app.document.querySelector(
     '#spLookupQueryHelp .spuhsummaryname').textContent,
-  'peep sp.', 'the path link opens the selected label in Stakeout bird');
+  'Calidris sp.', 'the path link opens the selected label in Stakeout bird');
   app.window.close();
 });
 
@@ -88742,8 +89014,13 @@ test('F1687 F1689 actual two-row Birder Patches preserves Rank Distance and exac
       assert.match(rows[0].querySelector('.pro-checklists').getAttribute('aria-label'),/^\d+ checklists$/);
       assert.ok(rows[0].querySelector(':scope > .pro-rank'));
       assert.ok(rows[0].querySelector(':scope > .pro-patch > .hslink'));
-      const style=app.window.getComputedStyle(rows[0].querySelector('.patchwho'));
+      const style=app.window.getComputedStyle(rows[0].querySelector('.pro-birder-name'));
       assert.match(style.fontWeight,/^(400|normal)$/);assert.equal(style.textDecoration,'none');
+      assert.equal(rows[0].querySelector('.pro-birder-name').tagName,'SPAN');
+      const notes=rows[0].querySelector('.pro-notes[data-birder]');
+      assert.ok(notes,'the dedicated Notes action is present');
+      assert.match(notes.getAttribute('aria-label'),/^Notes for /);
+      assert.equal(notes.dataset.birder,rows[0].dataset.proBirder);
       assert.ok(rows[0].querySelector('.hslink[data-loc]'),'existing hotspot action remains canonical');
     }
     app.window.localStorage.setItem('ebird_patch_sort_v2','name');

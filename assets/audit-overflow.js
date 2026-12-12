@@ -1417,6 +1417,12 @@ const AUDIT = `<script>
       finish(out);
       return;
     }
+    if (${process.env.AUDIT_FOCUS === 'current-release'}) {
+      try { out.push(...await currentReleaseLayout(scan,preparePersonalFixture,readCurrentCard)); }
+      catch(error) { out.push({label:'Current release consumers',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'rank-birds'}) {
       try { out.push(...await rankBirdLayout(scan, prepareRankBirdReview,
         ${JSON.stringify(process.env.AUDIT_RANK_BIRDS_MUTATION || '')}, auditStage, preparePersonalFixture)); }
@@ -2003,8 +2009,10 @@ const AUDIT = `<script>
           belowName:rect.top>=titleRect.bottom-.5,
           besideMeta:Math.abs(rect.top-meta.top)<=.5 && rect.left>=meta.right-.5,
           rightAligned:Math.abs(rect.right-cardRect.right)<=.5,
-          imageSpans:getComputedStyle(photo).gridRow==='1 / 3',
-          nameSpans:getComputedStyle(name).gridColumn==='2 / 4',
+          imageSpans:getComputedStyle(photo).gridRow==='1 / 3'
+            || getComputedStyle(photo).gridRow==='1',
+          nameSpans:getComputedStyle(name).gridColumn==='2 / 4'
+            || getComputedStyle(name).gridColumn==='1 / -1',
           identifiersBelow:!!card.querySelector('.meta > .spidline')
             && !card.querySelector('.ntext > .spsci, .ntext > .spidline'),
           science:card.querySelector('.meta > .spsci') && card.querySelector('.meta > .spsci').textContent,
@@ -5711,6 +5719,8 @@ const AUDIT = `<script>
   const patchBoundaryLayout = ${require('./patch-boundary-layout').toString()};
   const coldPatchLayout = ${require('./cold-patch-layout').toString()};
   const patchesForwardLayout = ${require('./patches-forward-layout').toString()};
+  const currentReleaseLayout = ${require('./current-release-layout').toString()};
+  const readCurrentCard = ${require('./card-readability').toString()};
   const todayLoadingLayout = ${require('./today-loading-layout').toString()};
   const retainedWriterLayout = ${require('./retained-writer-layout').toString()};
   const savedLocationLayout = ${require('./saved-location-layout').toString()};
@@ -5728,7 +5738,7 @@ const AUDIT = `<script>
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['pro-history','debug-capture','batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','patches-forward','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['pro-history','debug-capture','batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','patches-forward','current-release','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
     try { out.push(...await proHistoryLayout(scan)); }
     catch(error) { out.push({label:'F1653 Pro history',fixtureError:String(error.stack || error)}); }
     if (!out.some(function (result) { return result.fixtureError; })) {
@@ -5736,6 +5746,8 @@ const AUDIT = `<script>
       catch(error) { out.push({label:'F1532 cold patches',fixtureError:String(error.stack || error)}); }
       try { out.push(...await patchesForwardLayout(scan)); }
       catch(error) { out.push({label:'Forward patches',fixtureError:String(error.stack || error)}); }
+      try { out.push(...await currentReleaseLayout(scan,preparePersonalFixture,readCurrentCard)); }
+      catch(error) { out.push({label:'Current release consumers',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await savedLocationLayout(scan, '', ${JSON.stringify(BOUNDARY_PROBE)}, auditStage)); }
@@ -6258,6 +6270,13 @@ server.listen(0, '127.0.0.1', () => {
         && report.every(r=>(r.forwardPatchGeometry || r.birdImageLifecycle || r.personalAction)
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'current-release') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===2 && report.some(r=>r.yearReadability)
+        && report.some(r=>r.regionScorecard) && report.every(r=>!r.fixtureError
+          && r.over<=.5 && r.docScrollW<=WIDTH+.5
+          && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }
     if (process.env.AUDIT_FOCUS === 'cold-patches') {
       console.log(JSON.stringify(report,null,2));

@@ -507,12 +507,13 @@
       var text = 'An unresolved ' + plain + ' identification. Use this when '
         + 'you can place the bird in ' + node.rank + ' ' + node.group
         + ' but do not have enough field marks, views, sound, or media to '
-        + 'support a narrower identification. The published scope contains '
-        + c.species.length + ' possible species.';
+        + 'support a narrower identification.';
       if (node.limit) {
         text += ' eBird does not publish distinct membership for this narrower '
-          + 'wording, so automatic recommendations stop at a proven group.';
-      }
+          + 'wording. Its enclosing group contains ' + c.species.length
+          + ' species, not a verified candidate count for this label; '
+          + 'automatic recommendations stop at a proven group.';
+      } else text += ' The published scope contains ' + c.species.length + ' possible species.';
       return text;
     }
 
@@ -540,8 +541,16 @@
         return n ? classes[n.coverageId] : null;
       },
       candidates: function (nodeOrCode) {
+        var node = typeof nodeOrCode === 'string' ? this.node(nodeOrCode) : nodeOrCode;
         var c = this.coverage(nodeOrCode);
-        return c ? c.species.map(function (id) { return species[id]; }) : [];
+        return c && node && !node.limit ? c.species.map(function (id) { return species[id]; }) : [];
+      },
+      membership: function (nodeOrCode) {
+        var node = typeof nodeOrCode === 'string' ? this.node(nodeOrCode) : nodeOrCode;
+        var c = this.coverage(nodeOrCode);
+        return { kind: !node ? 'unknown' : node.limit ? 'bounded' : 'exact',
+          species: this.candidates(nodeOrCode),
+          upperBound: c ? c.species.map(function (id) { return species[id]; }) : [] };
       },
       broader: function (nodeOrCode) {
         var c = this.coverage(nodeOrCode);
@@ -551,7 +560,13 @@
         var c = this.coverage(nodeOrCode);
         return c ? classChildren(c.id) : [];
       },
-      relatedForSpecies: classesContainingSpecies,
+      relatedForSpecies: function (code) {
+        return classesContainingSpecies(code).filter(function (c) {
+          return c.provenNodes.length;
+        }).map(function (c) {
+          return Object.assign({}, c, { nodes: c.provenNodes });
+        });
+      },
       narrowestShared: function (codes) {
         return minimalSharedClasses(codes, true).map(function (c) {
           return { coverage: c, node: coverageLabel(c) };

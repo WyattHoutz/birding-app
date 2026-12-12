@@ -195,7 +195,9 @@ test('published genus, family and order coverage stays exact', () => {
   assert.deepEqual(model.candidates('cal').map((s) => s.code), ['sem', 'wes']);
   assert.deepEqual(model.candidates('scol').map((s) => s.code),
     ['sem', 'wes', 'sol', 'les']);
-  assert.equal(model.candidates('shore').length, 9);
+  assert.equal(model.candidates('shore').length, 0);
+  assert.equal(model.membership('shore').kind, 'bounded');
+  assert.equal(model.membership('shore').upperBound.length, 9);
 });
 
 test('equal-coverage glosses and unpublished group names are coverage-limited', () => {
@@ -204,6 +206,18 @@ test('equal-coverage glosses and unpublished group names are coverage-limited', 
   assert.equal(model.node('gul').limit, 'subfamily');
   assert.equal(model.node('mix').limit, 'unpublished-group');
   assert.match(model.definition('peep'), /automatic recommendations stop/);
+});
+
+test('F1668 qualified labels never inherit exact membership from their enclosing class', () => {
+  const model = build();
+  for (const code of ['peep', 'gul', 'mix']) {
+    assert.equal(model.membership(code).kind, 'bounded');
+    assert.deepEqual(model.candidates(code), []);
+    assert.ok(model.membership(code).upperBound.length);
+    assert.match(model.definition(code), /not a verified candidate count/);
+  }
+  assert.ok(model.relatedForSpecies('sem').every(c => c.nodes.every(n => !n.limit)));
+  assert.deepEqual(model.candidates('cal').map(row => row.code), ['sem', 'wes']);
 });
 
 test('narrowest shared spuhs use proven coverage and may return a DAG result', () => {

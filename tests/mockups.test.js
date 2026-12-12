@@ -1051,7 +1051,7 @@ test('release mockups include exactly one section shot per visible menu entry', 
     'stakeoutspts-notes-off', 'stakeoutspts-notes-on', 'stakeoutnotes-popup',
       'onboardingregion', 'onboardinghome',
       'birdgenloading', 'hawaiiemptybirdgen', 'hawaiiemptyticks',
-      'abayearrefresh', 'favoritesregion', 'spuhcompact', 'birdspcompact',
+      'abayearrefresh', 'favoritesregion', 'spuhcompact', 'oldworldhierarchy', 'birdspcompact',
       'birdspdetail', 'spuhdetail', 'spuhinfo',
       'stakeoutreports', 'meganearest',
       'f629-nightly', 'f629-birdgen', 'f630-birdgen-top', 'f1110-sensitive', 'f951-birdgen-all', 'f1102-foy-many',
@@ -1181,7 +1181,7 @@ test('every menu section declares representative fixture data or an intentional 
 
   const allowed = new Set([
     'birdgen', 'weather', 'bird', 'ranking', 'hotspot', 'favorites', 'species-search',
-    'hotspot-search', 'stakeout-merged', 'mega-index', 'patches',
+    'hotspot-search', 'stakeout-merged', 'mega-index', 'patches', 'scorecard',
     'checklists', 'birdcast', 'help', 'migration', 'foy', 'events', 'static',
   ]);
   for (const shot of mockups.SECTION_SHOTS) {
@@ -1917,10 +1917,10 @@ test('Pro patches and Stakeout bird exercise their production component shapes',
   assert.match(source, /prepareBirdFinderMerged[\s\S]*fillStakeoutSpecies/,
     'the release shot does not continue a spuh candidate into species evidence');
   assert.match(source, /candidate species cards do not fit in the result/,
-    'the peep mock does not reject clipped shared species cards');
+    'the exact-candidate mock does not reject clipped shared species cards');
   assert.match(source,
     /spuhresulthero[\s\S]*spuhcandidatecards[\s\S]*spuhcandidatecard\[role="button"\]\[tabindex="0"\]/,
-  'the peep mock does not require the medium hero and keyboard-clickable small cards');
+  'the exact-candidate mock does not require the medium hero and keyboard-clickable small cards');
   assert.match(indexSource,
     /\.spuhresultcard\.spuhdetailopen \.spuhresultpath\s*\{[^}]*display:\s*none/,
     'expanded Detailed view still duplicates the condensed hierarchy sentence');
@@ -1940,9 +1940,13 @@ test('Pro patches and Stakeout bird exercise their production component shapes',
   assert.match(source,
     /assertDetailedHierarchyLayout[\s\S]*marker overlaps a label/,
     'the detailed hierarchy mock does not reject a jumbled marker/label layout');
-  assert.match(source,
-    /spuhhierarchyhead > h3[\s\S]*spuhhierarchyinfo[\s\S]*spuhpathalternate/,
-    'the peep review does not require the heading, info control, and alternatives');
+  const boundedPreview=mockups.REVIEW_SHOTS.find(shot=>shot.id==='spuhcompact');
+  for(const selector of ['#spLookupQueryHelp .spuhhierarchyhead > h3',
+    '#spLookupQueryHelp .spuhhierarchyinfo','#spLookupQueryHelp .spuhdetailslink',
+    '#spLookupQueryHelp .spuhcandidatestatus'])
+    assert.ok(boundedPreview.expects.includes(selector),'bounded preview requires its real hierarchy and uncertainty controls');
+  assert.ok(!boundedPreview.expects.some(selector=>/spuhcandidatecard|thumb\[data-bird\]/.test(selector)),
+    'bounded peep must not require invented candidates or a representative');
   assert.match(source,
     /spuhtaxsteps > \.spuhtaxstep\[data-rank="class"\][\s\S]*data-rank="genus"/,
     'the detailed peep review does not require every numbered backbone level');
@@ -1954,8 +1958,6 @@ test('Pro patches and Stakeout bird exercise their production component shapes',
   const birdSpFixture = source.slice(birdSpFixtureStart, birdSpFixtureEnd);
   assert.doesNotMatch(birdSpFixture, /fixtureStatus\(/,
     'the bird-sp review mock still prints the redundant representative-stub sentence');
-  assert.match(birdSpFixture, /24 birds in its published set/,
-    'the peep review does not verify the measured Calidris backbone count');
   assert.doesNotMatch(birdSpFixture,
     /comName:\s*'Charadriiformes sp\.'/,
     'the mock taxonomy invents a Charadriiformes sp. node absent from the live export');
@@ -1993,10 +1995,10 @@ test('Pro patches and Stakeout bird exercise their production component shapes',
   assert.ok(mergedStart > 0 && mergedEnd > mergedStart,
     'the merged Stakeout fixture is bracketed by named functions');
   const mergedFixture = source.slice(mergedStart, mergedEnd);
-  assert.match(mergedFixture, /await prepareBirdSp\(A, document, sec, 'calidr'\)/,
+  assert.match(mergedFixture, /await prepareBirdSp\(A, document, sec, 'calsp'\)/,
     'the release Stakeout state bypasses the fixture that owns regional '
     + 'species/commonness data and can wait forever on the offline fetch stub');
-  assert.doesNotMatch(mergedFixture, /await A\.renderSpuhNode\('calidr'\)/,
+  assert.doesNotMatch(mergedFixture, /await A\.renderSpuhNode\('calsp'\)/,
     'the release state calls the network-dependent spuh render directly');
   assert.match(source, /function withTimeout\(promise, ms, label\)/,
     'mockup preparation has no outer deadline when an in-page promise never settles');

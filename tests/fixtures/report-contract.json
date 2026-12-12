@@ -245,6 +245,14 @@
       "sub": "Your seen bird list this year"
     },
     {
+      "at": "scorecardBtn",
+      "label": "📊 Region Scorecard",
+      "report": null,
+      "map": null,
+      "why": "F1699 app-only interactive current-year scorecard, reading eBird directly and verified device-owned personal membership; the archived report is not a runtime source.",
+      "sub": "Your share of this year's regional birds"
+    },
+    {
       "at": "settingsPanel",
       "label": "⚙️ Settings",
       "report": null,

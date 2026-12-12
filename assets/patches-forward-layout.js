@@ -48,7 +48,7 @@ module.exports = async function patchesForwardLayout(scan) {
     },birders:[
       {id:'geometry-one',n:'Representative Observer One',r:1,t:2,p:[['LFAR',2,2,2]]},
       {id:'geometry-two',n:'Li',r:1,t:2,p:[['LFAR',2,2,2]]},
-      {id:'geometry-three',n:'Representative Observer Three',r:3,t:2,p:[['LNEAR',2,2,2]]},
+      {id:'geometry-three',n:'RepresentativeUnbrokenObserverName Three',r:3,t:2,p:[['LNEAR',2,2,2]]},
       {id:'geometry-four',n:'Representative Observer Four',r:4,t:2,p:[['LNEAR',2,2,2]]}
     ]};
   data.destinations={places:data.places,birders:Array.from({length:33},(_,i)=>({
@@ -130,10 +130,10 @@ module.exports = async function patchesForwardLayout(scan) {
     'the map has the same number of numbered public destinations as the visible table');
   window.scrollTo(0,0);
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  for (const button of document.querySelectorAll('.propersonal-list .patchwho')) {
+  for (const button of document.querySelectorAll('.propersonal-list .pro-notes')) {
     const box=button.getBoundingClientRect();
     check(box.width>=44 && box.height>=44,
-      'F1681 birder names keep real 44px touch targets, including short names');
+      'F1696 exact-birder Notes keep real 44px touch targets');
   }
   const pro=scan('F1633 F1634 F1635 shared and individual Pro Patches');
   check(pro.over<=.5 && pro.docScrollW<=innerWidth+.5
@@ -149,20 +149,51 @@ module.exports = async function patchesForwardLayout(scan) {
     'F1681 Birder Patches uses an accessible compact list instead of the wrapping table');
   for (const row of personal()) {
     const rank=row.querySelector('.pro-rank').getBoundingClientRect();
-    const name=row.querySelector('.patchwho').getBoundingClientRect();
+    const name=row.querySelector('.pro-birder-name').getBoundingClientRect();
     const text=row.querySelector('.pro-patch').getBoundingClientRect();
+    const notes=row.querySelector('.pro-notes').getBoundingClientRect();
     const distance=row.querySelector('.pro-distance').getBoundingClientRect();
-    const nameStyle=getComputedStyle(row.querySelector('.patchwho'));
-    check(rank.right<=name.left+.5 && name.right<=distance.left+.5
-      && text.right<=distance.left+.5 && distance.right<=innerWidth+.5
+    const nameStyle=getComputedStyle(row.querySelector('.pro-birder-name'));
+    check(rank.right<=name.left+.5 && name.right<=notes.left+.5
+      && text.right<=notes.left+.5 && notes.right<=distance.left+.5
       && Math.abs(rank.top-name.top)<=1 && Math.abs(name.top-distance.top)<=1
       && Math.abs(name.left-text.left)<=1 && text.top>=name.bottom-.5,
-      'F1689 two-row, three-column content is top aligned without overlap');
+      'F1696 four-column content is top aligned without overlap: '+JSON.stringify({rank,name,text,notes,distance}));
     check(nameStyle.fontWeight==='400' && nameStyle.textDecorationLine==='none'
+      && row.querySelector('.pro-birder-name').tagName==='SPAN'
+      && !row.querySelector('.pro-birder-name').hasAttribute('data-birder')
       && !row.querySelector('br') && /2cl/.test(row.textContent)
       && row.querySelector('.pro-checklists').getAttribute('aria-label')==='2 checklists',
-      'F1689 natural flow, accessible abbreviated checklist count and non-underlined birder names');
+      'F1696 natural flow, plain names and accessible abbreviated checklist counts');
+    const size=parseFloat(nameStyle.fontSize);
+    const canvas=document.createElement('canvas'), context=canvas.getContext('2d');
+    context.font=nameStyle.font;
+    check(row.querySelector('.pro-birder-name').textContent.split(/\s+/).every(word=>
+      context.measureText(word).width<=name.width+.5),'F1696 names wrap between whole words at readable size');
+    check(Math.abs(size-18*parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s'))) < .1
+      && ['.pro-rank','.pro-checklists','.pro-distance'].every(selector=>{
+        const style=getComputedStyle(row.querySelector(selector));
+        return Math.abs(parseFloat(style.fontSize)-size)<.1 && style.fontWeight==='400';
+      }),'F1696 rank, name, checklist and distance numbers share regular 18px scaled typography');
+    const link=row.querySelector('.hslink');
+    check(link.getBoundingClientRect().height>=24 && parseFloat(getComputedStyle(link).fontSize)<size,
+      'F1696 compact hotspot retains at least a 24px target and subordinate type');
   }
+  const personalViewport=document.querySelector('.pro-personalwrap');
+  check(personalViewport.tabIndex===0 && personalViewport.getAttribute('aria-label'),
+    'F1696 extreme-width overflow has a named keyboard-focusable scrolling region');
+  personalViewport.scrollLeft=personalViewport.scrollWidth;
+  const reachable=personal()[0].querySelector('.pro-distance').getBoundingClientRect();
+  check(reachable.right<=personalViewport.getBoundingClientRect().right+.5
+    && reachable.left>=personalViewport.getBoundingClientRect().left-.5,
+    'F1696 rightmost distance is reachable rather than clipped');
+  personalViewport.scrollLeft=0;
+  const firstNotes=personal()[0].querySelector('.pro-notes'), firstBirder=personal()[0].dataset.proBirder;
+  firstNotes.click();
+  check(!document.getElementById('patchDetail').hidden
+    && document.getElementById('patchDetailBody').textContent.includes(
+      data.birders.find(row=>row.id===firstBirder).n),'F1696 Notes opens the exact birder');
+  A.patchCloseBirder();
   document.querySelector('[data-pro-members="LFAR"]').click();
   check(document.querySelectorAll('#appSheet .pro-member').length===33,'all 33 ranked birders remain available');
   const member=document.querySelector('#appSheet .pro-member'), name=member.textContent;
