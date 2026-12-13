@@ -15061,13 +15061,15 @@
         // stands, newest first) and is covered by the cross-repo golden.
         var force = takeForce() || fetchLatest;
         var startingFilters = focusedPpte ? { year: 'all', distance: 'region' } : rarityFilters();
-        var stateSnapshot={rows:[],complete:false};
-        var regionalSnapshot={cv:{merged:[]},t:Date.now()};
+        var stateSnapshot={rows:list.stateSnapshot ? list.stateSnapshot.rows : [],complete:false};
+        var regionalSnapshot=list.regionalSnapshot || {cv:{merged:[]},t:Date.now()};
         var stateRba = (!focusedPpte && startingFilters.distance === 'region'
           ? stateRbaRecords(force, function (message) { if (current() && !list.shown) st.textContent = message; },
             twitchCountyCode() || null, fetchLatest ? false : undefined, current)
           : Promise.resolve({ rows: [], complete: true })).then(async function (value) {
+            if(!current())return value;
             stateSnapshot=value;
+            list.stateSnapshot=value;
             if(!focusedPpte && value.rows && value.rows.length)await presentTwitch([regionalSnapshot,value]);
             return value;
           });
@@ -15535,7 +15537,9 @@
         return Promise.all([
           focusedPpte ? Promise.resolve({cv:{merged:[]},t:Date.now()})
             : getTwitchRarity(force ? 'notable' : false,function (partial) {
+              if(!current())return false;
               regionalSnapshot=partial;
+              list.regionalSnapshot=partial;
               return presentTwitch([partial,stateSnapshot]);
             }),
           stateRba

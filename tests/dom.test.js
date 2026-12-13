@@ -620,6 +620,10 @@ test('F1561 independently held Today persistence personal and provider controls 
       assert.equal(app.$('navBack').disabled,false);
       const status=app.$('destStatus').textContent;
       const busy=app.$('destStatus').getAttribute('aria-busy');
+      const retainedCards=[...app.$('destResults').querySelectorAll('.hscard')];
+      if(prerequisite==='provider')assert.ok(retainedCards.length>0,
+        'completed counties publish useful cards before the independently held provider');
+      else assert.equal(retainedCards.length,0,'held prerequisites cannot yet publish useful cards');
       const started=W.performance.now();
       app.$('navBack').click();
       const backMs=W.performance.now()-started;
@@ -632,8 +636,8 @@ test('F1561 independently held Today persistence personal and provider controls 
         ? ownedPersonalListFixture({region:'US-WA-033',codes:[]}) : []);
       if(loader) await loader;
       assert.equal(app.$('sec-destBtn').hidden,true,'late completion must not navigate back');
-      assert.equal(app.$('destResults').querySelectorAll('.hscard').length,0,
-        'retired loading must not publish cards');
+      assert.deepEqual([...app.$('destResults').querySelectorAll('.hscard')],retainedCards,
+        'retired loading must neither add nor replace already published cards');
       assert.deepEqual(app.state.errors,[]);
     } finally {
       armed=false;if(release)release([]);
@@ -10742,6 +10746,48 @@ test('F1704 actual regional-first TWITCH publishes and recovers capped primary d
     }finally{
       if(releaseCounty)releaseCounty();if(releaseRba)releaseRba();A.cancelStalledWork();app.window.close();
     }
+  }
+});
+
+test('F1704 warm independent refresh retains the other source until its own replacement arrives',async()=>{
+  for(const held of ['api','html']){
+    let app,latest=false,release,settled=false;
+    const api=()=>[{speciesCode:'rocwre',comName:'Rock Wren',locId:'L1704PA',
+      locName:'Synthetic public marsh',subId:latest?'S1704712':'S1704711',
+      obsDt:recentObsStamp(),lat:47.75,lng:-122.16,
+      subnational1Code:'US-WA',subnational2Code:'US-WA-033',locationPrivate:false}];
+    const html=()=>megaAlertHtml([{code:'verfly',name:'Vermilion Flycatcher',
+      subId:latest?'S1704722':'S1704721',when:recentObsStamp(),
+      lat:47.76,lng:-122.17,place:'Another synthetic public marsh',count:1}]);
+    app=await boot({sample:false,storage:{
+      ebird_rarity_filters_v1:JSON.stringify({year:'all',distance:'region'})
+    },fetch(url){
+      if(app?.window.__app)app.window.__app.fgSchedReset(Date.now());
+      const source=/data\/obs\/US-WA\/recent\/notable/.test(url)?'api'
+        :/\/alert\/rba\/US-WA\?/.test(url)?'html':'';
+      if(!source)return [];
+      const value=source==='api'?api():html();
+      return latest && held===source ? new Promise(resolve=>{release=()=>resolve(value);}) : value;
+    }});
+    const A=app.window.__app,out=app.$('results');
+    try{
+      A.showSection('sec-refreshBtn',{load:false});
+      await A.refresh();
+      assert.match(out.innerHTML,/S1704711/);assert.match(out.innerHTML,/S1704721/);
+      latest=true;
+      const pending=A.refresh({fetchLatest:true}).finally(()=>{settled=true;});
+      const retained=held==='api'?'S1704711':'S1704721';
+      const replacement=held==='api'?'S1704722':'S1704712';
+      await waitFor(()=>release && out.innerHTML.includes(replacement),
+        held+' held while the independent new evidence paints');
+      assert.equal(settled,false);
+      assert.ok(out.innerHTML.includes(retained),'the pending source retains its last-good cards');
+      release();await pending;
+      assert.match(out.innerHTML,/S1704712/);assert.match(out.innerHTML,/S1704722/);
+      assert.doesNotMatch(out.innerHTML,/S1704711|S1704721/,
+        'successful source replacements retire only their own old evidence');
+      assert.deepEqual(app.state.errors,[]);
+    }finally{if(release)release();A.cancelStalledWork();app.window.close();}
   }
 });
 
@@ -27841,6 +27887,9 @@ async function setupOwnedSeenApp(codes = [], options = {}) {
   ]);
   // Replace the bootstrap acknowledgement with the installed fixture's exact owner.
   const A = app.window.__app;
+  app.window.localStorage.setItem('ebird_ebirders_count_v1',JSON.stringify({
+    'US-WA':{date:A.todayStr(),n:2000}
+  }));
   for (const metric of ['spp', 'cl']) {
     const owner = A.rankingHistoryOwner(A.activeScope().effectiveRegion,
       A.personalBoardPeriod(), metric, A.getDisplayName());
@@ -31143,7 +31192,7 @@ test('F805/F812 selected period owns header metrics, personal screen and navigat
   await A.preparePersonalList(A.activeScope(),true);
   await A.fetchRankPair({region:'US-WA'},year,'Sample Observer',true);
   A.headerIdentityRefresh();
-  assert.equal(app.$('hdrRankJump').textContent,'#145');
+  assert.equal(app.$('hdrRankJump').textContent,'#145/—');
   assert.equal(app.$('hdrSpeciesJump').textContent,'1sp.','official personal total is not the board total');
   assert.equal(app.$('hdrChecklistJump').textContent,'484cl.');
   const reads = app.state.fetches.length;
@@ -31159,7 +31208,7 @@ test('F805/F812 selected period owns header metrics, personal screen and navigat
   await A.preparePersonalList(A.activeScope(),true);
   await A.fetchRankPair({region:'US-WA'},'AAAA','Sample Observer',true);
   A.headerIdentityRefresh();
-  assert.equal(app.$('hdrRankJump').textContent,'#99');
+  assert.equal(app.$('hdrRankJump').textContent,'#99/—');
   assert.equal(app.$('hdrSpeciesJump').textContent,'2sp.');
   assert.equal(app.$('hdrChecklistJump').textContent,'1,200cl.');
   assert.equal(A.isSpeciesSeen('rename','New name'),true);
