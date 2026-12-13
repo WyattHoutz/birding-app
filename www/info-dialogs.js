@@ -710,6 +710,35 @@
         };
       }
     },
+    'region-scorecard': {
+      name: 'How scoring works',
+      group: 'Category and calculation sheets',
+      contextLabel: 'Regional annual and recently reported coverage, not birding skill.',
+      render: function () {
+        return {
+          title: 'How scoring works',
+          subtitle: 'Regional species coverage',
+          bodyHtml: '<p class="docintro">See how much of the regional bird list you have recorded this year, '
+            + 'with a separate view of species reported recently. These scores describe list coverage, '
+            + 'not birding skill or a promise that a bird is still present.</p>'
+            + '<p>Annual coverage intersects your verified regional Year List with the official '
+            + 'Native, Naturalized and Provisional annual species list. Recent coverage intersects that '
+            + 'same personal Year List with regional species last reported on the 14 calendar dates '
+            + 'ending today. It is not your personal last-14-days sightings or proof birds remain present.</p>'
+            + '<p>Withheld and unknown dates are excluded from the known-dated recent pool and counted '
+            + 'separately. When the window crosses January 1, the current-year source alone cannot prove '
+            + 'the complete window; the recent score is unavailable. Unknown personal membership is '
+            + 'neither seen nor unseen, and prevents a definitive coverage score.</p>'
+            + '<p>Families use exact species codes in the checked official taxonomy, never name guesses. '
+            + 'Unclassified species stay separate. Family breadth counts classified families with a seen '
+            + 'species; incomplete classification is labelled. Other families is an aggregate, not a family.</p>'
+            + '<p>Each bar prints its fraction and percentage. Blue through neutral gray to orange follows '
+            + 'coverage continuously; Near means at least 90%, Complete means 100%. These are display '
+            + 'cues, not ecological thresholds or grades. The checklist browses the full annual pool. '
+            + 'Its read-only indicators cannot create sightings. Names open Stakeout Bird.</p>'
+        };
+      }
+    },
     'bird-gen-feed': {
       name: 'Bird Gen alert categories',
       group: 'Category and calculation sheets',
@@ -835,7 +864,7 @@
 
   function renderSample(id, deps) {
     var esc = deps && deps.escapeHtml;
-    if (id === 'settings-help') return render(id, {}, deps);
+    if (id === 'settings-help' || id === 'region-scorecard') return render(id, {}, deps);
     if (id === 'temp-home-region-clear') return render(id, {region:'Washington US-WA'}, deps);
     if (id === 'setup-help') return render(id, { step: 'all' }, deps);
     if (['setup-account-connected', 'setup-key-verified', 'setup-home-confirmed'].indexOf(id) >= 0)

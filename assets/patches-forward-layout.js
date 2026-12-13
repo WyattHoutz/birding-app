@@ -159,7 +159,7 @@ module.exports = async function patchesForwardLayout(scan) {
       && Math.abs(rank.top-name.top)<=1 && Math.abs(name.top-distance.top)<=1
       && Math.abs(name.left-text.left)<=1 && text.top>=name.bottom-.5,
       'F1696 four-column content is top aligned without overlap: '+JSON.stringify({rank,name,text,notes,distance}));
-    check(nameStyle.fontWeight==='400' && nameStyle.textDecorationLine==='none'
+    check(+nameStyle.fontWeight>=700 && nameStyle.textDecorationLine==='none'
       && row.querySelector('.pro-birder-name').tagName==='SPAN'
       && !row.querySelector('.pro-birder-name').hasAttribute('data-birder')
       && !row.querySelector('br') && /2cl/.test(row.textContent)
@@ -173,8 +173,9 @@ module.exports = async function patchesForwardLayout(scan) {
     check(Math.abs(size-18*parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s'))) < .1
       && ['.pro-rank','.pro-checklists','.pro-distance'].every(selector=>{
         const style=getComputedStyle(row.querySelector(selector));
-        return Math.abs(parseFloat(style.fontSize)-size)<.1 && style.fontWeight==='400';
-      }),'F1696 rank, name, checklist and distance numbers share regular 18px scaled typography');
+        return Math.abs(parseFloat(style.fontSize)-size)<.1
+          && (selector==='.pro-rank'?+style.fontWeight>=700:style.fontWeight==='400');
+      }),'F1706 rank/name emphasis preserves readable size and secondary regular counts/distance');
     const link=row.querySelector('.hslink');
     check(link.getBoundingClientRect().height>=24 && parseFloat(getComputedStyle(link).fontSize)<size,
       'F1696 compact hotspot retains at least a 24px target and subordinate type');

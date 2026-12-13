@@ -100,6 +100,7 @@ async function preparePersonalFixture(A, window, seen, taxa = [], includeLife = 
   }]));
   for (const row of taxa) rows.set(row.code, {
     speciesCode: row.code, comName: row.name, sciName: row.sci || '', category: row.category || 'species',
+    ...(row.familySci ? {familySciName:row.familySci,familyComName:row.familyCom || row.familySci} : {}),
     ...(row.reportAs ? {reportAs:row.reportAs} : {}),
     bandingCodes: row.alpha ? [row.alpha] : []
   });
@@ -114,12 +115,20 @@ async function preparePersonalFixture(A, window, seen, taxa = [], includeLife = 
     rows.set(code, { speciesCode: code, comName: 'Representative taxon ' + index,
       sciName: '', category: 'species' });
   }
-  const model = window.BirdTaxonomy.create([...rows.values()], '2025.0');
+  const rawTaxa=[...rows.values()], familyReference=taxa.some(row=>row.familySci);
+  const model = window.BirdTaxonomy.create(rawTaxa, '2025.0');
+  if(familyReference){
+    const bytes=await window.crypto.subtle.digest('SHA-256',new window.TextEncoder().encode(JSON.stringify(rawTaxa)));
+    model.referenceDigest=Array.from(new Uint8Array(bytes),value=>value.toString(16).padStart(2,'0')).join('');
+  }
   await A.taxonomyStore('put', 'identity:2025.0', model);
   window.localStorage.setItem('bc_taxonomy_v1', JSON.stringify({
-    edition: model.edition, checkedAt: window.Date.now(), previousEdition: ''
+    edition: model.edition, checkedAt: window.Date.now(), previousEdition: '',
+    ...(familyReference ? {referenceAt:window.Date.now(),referenceDigest:model.referenceDigest,
+      referenceSchema:'identity-1/spuh-'+window.Spuh.SCHEMA} : {})
   }));
   if (!await A.restoreTaxonomyNames()) throw new Error('Representative taxonomy did not restore');
+  if(familyReference)A.setSpuhModel(window.Spuh.create(window.Spuh.packTaxonomy(rawTaxa)));
   const owner = A.personalListOwner();
   if (owner.region !== 'US-WA' || owner.period !== 'year:2026') {
     throw new Error('Representative personal fixture has the wrong region or period');
@@ -4815,10 +4824,10 @@ const BOOTSTRAP = `
       await fillFixturePhotos(host, document);
     } else if (spec.kind === 'scorecard') {
       var scoreTaxa=[
-        {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan'},
-        {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis'},
-        {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus'},
-        {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus'}
+        {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan',familySci:'Laridae'},
+        {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis',familySci:'Picidae'},
+        {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus',familySci:'Scolopacidae'},
+        {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus',familySci:'Falconidae'}
       ];
       await preparePersonalFixture(A,document.defaultView,{yearList:scoreTaxa.slice(0,2)},scoreTaxa);
       var scorePage={valid:true,declared:4,countingBasis:'native-naturalized-provisional',

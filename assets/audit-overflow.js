@@ -4033,6 +4033,31 @@ const AUDIT = `<script>
     check(copied.includes(suffix),'Copy lost the message ending');
     check(copied.includes('workflow '),'Copy lacks the retained workflow');
     check(initial>0 && !!first,'Startup capture missing');
+    var beforeConfig=debug.config(),entry=document.getElementById('dbgEntryLimit');
+    document.getElementById('dbgMore').click();
+    document.getElementById('dbgAdvanced').open=true;
+    entry.value=beforeConfig.entries===800?'12000':'800';
+    entry.dispatchEvent(new Event('change',{bubbles:true}));
+    await new Promise(function(resolve){setTimeout(resolve,30);});
+    check(debug.config().entries===Number(entry.value)
+      && debug.config().timing===beforeConfig.timing && debug.config().durable===beforeConfig.durable
+      && /^Saved\./.test(document.getElementById('dbgConfigStatus').textContent),
+      'F1703 actual Advanced selection must autosave without enabling independent capture');
+    check(!document.getElementById('dbgSaveConfig'),'F1703 redundant Save must stay removed');
+    var advancedGeometry=[];
+    for(var id of ['dbgEntryLimit','dbgSampleLimit','dbgDurable','dbgDefaults','dbgConfigStatus']){
+      var control=document.getElementById(id);
+      control.scrollIntoView({block:'nearest'});
+      var box=control.getBoundingClientRect();
+      advancedGeometry.push({id:id,left:box.left,right:box.right,top:box.top,bottom:box.bottom});
+      check(box.width>0 && box.left>=0 && box.right<=innerWidth+.5
+        && box.top>=0 && box.bottom<=innerHeight+.5,
+        'F1703 Advanced control/status must remain reachable: '+JSON.stringify(advancedGeometry.at(-1)));
+    }
+    entry.value=String(beforeConfig.entries);
+    entry.dispatchEvent(new Event('change',{bubbles:true}));
+    await new Promise(function(resolve){setTimeout(resolve,30);});
+    document.getElementById('dbgMore').click();
     var writeStart=performance.now();
     await debug.flush();
     var writeMs=performance.now()-writeStart, metrics=debug.metrics();
@@ -4045,7 +4070,7 @@ const AUDIT = `<script>
       entries:debug.buf.length,bytes:metrics.bytes,copyChars:copied.length,
       menuAndCopyMs:performance.now()-started,openIncluding120msWait:openMs,
       copyIncludingTaskTurnMs:copyMs,explicitFlushMs:writeMs,timings:debug.phaseSnapshot().samples.length,
-      writes:metrics.persistWrites};
+      writes:metrics.persistWrites,advancedAutosave:advancedGeometry};
     var stressStart=performance.now();
     for(var i=0;i<13000;i++) debug.push('info',['bounded source detail '+i+' '+suffix]);
     report.measurement.capture13000Ms=performance.now()-stressStart;
@@ -6273,8 +6298,9 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'current-release') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===2 && report.some(r=>r.yearReadability)
-        && report.some(r=>r.regionScorecard) && report.every(r=>!r.fixtureError
+      process.exit(report.length===4 && report.some(r=>r.yearReadability)
+        && report.some(r=>r.regionScorecard) && report.some(r=>r.scorecardFamilyGeometry)
+        && report.some(r=>r.scopedParticipantTotals) && report.every(r=>!r.fixtureError
           && r.over<=.5 && r.docScrollW<=WIDTH+.5
           && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
     }

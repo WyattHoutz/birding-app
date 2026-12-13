@@ -2414,7 +2414,7 @@ test('F1650 actual debug controls keep timing and durability independent and res
     assert.equal(await debug.flush(), false);
     app.$('dbgEntryLimit').value = '12000';
     app.$('dbgSampleLimit').value = '6144';
-    app.click(app.$('dbgSaveConfig'));
+    app.$('dbgEntryLimit').dispatchEvent(new app.window.Event('change',{bubbles:true}));
     await waitFor(() => debug.config().entries === 12000, 'extended capacity');
     assert.equal(debug.config().timing, false);
     assert.equal(debug.config().durable, false);
@@ -2424,7 +2424,7 @@ test('F1650 actual debug controls keep timing and durability independent and res
     await waitFor(() => debug.config().timing, 'remembered timing');
     assert.equal(debug.config().durable, false);
     app.$('dbgDurable').checked = true;
-    app.click(app.$('dbgSaveConfig'));
+    app.$('dbgDurable').dispatchEvent(new app.window.Event('change',{bubbles:true}));
     await waitFor(() => debug.config().durable, 'durable capture');
     assert.equal(await debug.flush(), true);
     const saved = await app.window.BirdPersistence.unpackJson(app.window.localStorage.getItem(debug.storageKey()));
@@ -2442,6 +2442,40 @@ test('F1650 actual debug controls keep timing and durability independent and res
     assert.ok(debug.metrics().droppedChars > 0);
     assert.ok(debug.metrics().bytes <= debug.metrics().byteLimit);
   } finally {app.window.close();}
+});
+
+test('F1703 Advanced controls autosave and ignore an obsolete completion after a newer choice',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const debug=app.window.__dbg,configure=debug.configure,held=[];
+  assert.equal(app.$('dbgSaveConfig'),null);
+  debug.configure=value=>{
+    const result=configure(value);
+    return new Promise((resolve,reject)=>held.push({resolve:()=>Promise.resolve(result).then(resolve),reject}));
+  };
+  app.$('dbgEntryLimit').value='12000';
+  app.$('dbgEntryLimit').dispatchEvent(new app.window.Event('change',{bubbles:true}));
+  app.$('dbgSampleLimit').value='6144';
+  app.$('dbgSampleLimit').dispatchEvent(new app.window.Event('change',{bubbles:true}));
+  assert.equal(debug.config().entries,12000);
+  assert.equal(debug.config().samples,6144);
+  assert.equal(debug.config().timing,false);
+  assert.equal(debug.config().durable,false);
+  held[1].resolve();
+  await waitFor(()=>/^Saved\./.test(app.$('dbgConfigStatus').textContent),'latest autosave acknowledgement');
+  const status=app.$('dbgConfigStatus').textContent;
+  held[0].reject(new Error('obsolete storage failure'));
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(app.$('dbgConfigStatus').textContent,status,'old failures cannot replace the latest saved state');
+  assert.equal(app.$('dbgEntryLimit').value,'12000');
+  assert.equal(app.$('dbgSampleLimit').value,'6144');
+  const reopened=await boot({sample:false,storage:{
+    ebird_debug_config_v1:app.window.localStorage.getItem('ebird_debug_config_v1')
+  }});
+  t.after(()=>reopened.window.close());
+  assert.equal(reopened.window.__dbg.config().entries,12000);
+  assert.equal(reopened.window.__dbg.config().samples,6144);
+  assert.equal(reopened.window.__dbg.config().timing,false);
+  assert.equal(reopened.window.__dbg.config().durable,false);
 });
 
 test('F1650 opted-in startup captures timing and retains full redacted history across restart', async () => {
@@ -2485,9 +2519,10 @@ test('F1650 actual save failures stay visible and profile defaults cannot borrow
       return original.call(this,key,value);
     };
     app.$('dbgEntryLimit').value='12000';
-    app.click(app.$('dbgSaveConfig'));
+    app.$('dbgEntryLimit').dispatchEvent(new app.window.Event('change',{bubbles:true}));
     await waitFor(()=>/quota denial|failed/i.test(app.$('dbgConfigStatus').textContent),'visible configuration failure');
     assert.equal(debug.config().entries,800,'failed preference cannot become an effective success');
+    assert.equal(app.$('dbgEntryLimit').value,'800','failed selection returns to its effective value');
   } finally {app.window.close();}
 });
 test('F1649 extended phase retention keeps earlier actual consumers and discloses bounded rollover', async () => {
@@ -10636,6 +10671,119 @@ test('F1693 generic runtime defaults off and compatibility reverses without rewr
   } finally {app.window.close();}
 });
 
+test('F1704 actual regional-first TWITCH publishes and recovers capped primary data before held sources',async()=>{
+  for(const capped of [false,true]){
+    let app,releaseCounty,releaseRba,settled=false,countyStarts=[],visibleBeforeCounty=false;
+    const row=(n,county='US-WA-033')=>({
+      speciesCode:n===2?'gyrfal':'verfly',comName:n===2?'Gyrfalcon':'Vermilion Flycatcher',
+      locId:'LF1704'+n,locName:'Synthetic public marsh '+n,subId:'SF1704'+n,
+      obsDt:recentObsStamp(),lat:47.75,lng:-122.16,
+      subnational1Code:'US-WA',subnational2Code:county,locationPrivate:false
+    });
+    app=await boot({sample:false,storage:{
+      ebird_rarity_filters_v1:JSON.stringify({year:'all',distance:'region'})
+    },fetch(url){
+      if(app?.window.__app)app.window.__app.fgSchedReset(Date.now());
+      if(/\/alert\/rba\/US-WA/.test(url))return new Promise(resolve=>{releaseRba=()=>resolve('');});
+      if(/data\/obs\/US-WA\/recent\/notable/.test(url))return capped?Array(10000).fill(row(1)):[row(1)];
+      const county=/data\/obs\/(US-WA-\d+)\/recent\/notable/.exec(url);
+      if(county){
+        countyStarts.push(county[1]);
+        visibleBeforeCounty=!!app.$('results').querySelector('[data-twitch-key]');
+        if(county[1]==='US-WA-033')return new Promise(resolve=>{releaseCounty=()=>resolve([row(1)]);});
+        return [row(2,'US-WA-061'),row(2,'US-WA-061'),
+          {...row(3,'US-WA-061'),locationPrivate:true},
+          row(4,'US-OR-001'),{...row(5,'US-WA-061'),obsReviewed:true,obsValid:false}];
+      }
+      return [];
+    }});
+    const A=app.window.__app;
+    try{
+      A.rememberRegionCounty({countyCode:'US-WA-061',countyParentSlug:'wa'},'here');
+      A.showSection('sec-refreshBtn',{load:false});countyStarts=[];
+      const loading=A.refresh().finally(()=>{settled=true;});
+      await waitFor(()=>releaseCounty && releaseRba,'held optional county and independent HTML RBA sources');
+      assert.equal(visibleBeforeCounty,true,'the actual regional cards paint before any optional county starts');
+      assert.equal(countyStarts[0],'US-WA-061','verified current county actually starts first');
+      assert.equal(app.$('results').querySelectorAll('[data-twitch-key]').length,capped?2:1,
+        'owned progressive county result before held dependencies settle');
+      assert.equal(settled,false,'neither held source is a prerequisite for useful regional cards');
+      if(capped)assert.match(app.$('status').textContent,/10,000-report request cap.*incomplete/);
+      assert.doesNotMatch(app.$('results').textContent,/Synthetic public marsh [345]/);
+      const retained=app.$('results').querySelector('[data-twitch-key]');
+      const action=retained.querySelector('button,a[href],a[tabindex]');
+      assert.ok(action,'the mounted card has an independent action');
+      if(!capped){
+        action.focus();
+        assert.equal(app.document.activeElement,action,'the positive focus control targets an interactive action');
+      }
+      if(capped){
+        A.showSection('settingsPanel',{load:false});A.showSection('sec-refreshBtn',{load:false});
+        app.$('results').textContent='New Twitches owner';app.$('status').textContent='New owner status';
+      }
+      releaseCounty();releaseRba();await loading;
+      if(capped){
+        assert.equal(app.$('results').textContent,'New Twitches owner','retired progressive sources cannot repaint a new reader');
+        assert.equal(app.$('status').textContent,'New owner status','retired source failure cannot replace the new status');
+      }else{
+        assert.equal(app.$('results').querySelectorAll('[data-twitch-key]').length,1,
+          'uncapped primary keeps independently qualified county-only occurrences out');
+        const latest=app.$('results').querySelector('[data-twitch-key]');
+        const before=JSON.parse(retained._twitchSignature)[0],after=JSON.parse(latest._twitchSignature)[0];
+        const changed=Object.keys({...before,...after}).filter(key=>JSON.stringify(before[key])!==JSON.stringify(after[key]));
+        assert.ok(app.$('results').contains(retained),
+          'progressive enrichment retains the mounted card; changed fields: '+changed.join(', '));
+        assert.ok(retained.contains(action),'progressive enrichment retains its independent action');
+        assert.equal(app.document.activeElement,action,'the focused independent action survives enrichment');
+        assert.match(retained.querySelector('a.rbalink').href,/rba\/US-WA-033\?/,
+          'retaining the reader must still apply the qualified county provenance change');
+      }
+      assert.deepEqual(app.state.errors,[]);
+    }finally{
+      if(releaseCounty)releaseCounty();if(releaseRba)releaseRba();A.cancelStalledWork();app.window.close();
+    }
+  }
+});
+
+test('F1704 actual HTML-first and county-primary readers paint without their independent held source',async()=>{
+  for(const mode of ['html-first','county-primary']){
+    let app,release,settled=false;
+    const region=mode==='county-primary'?'US-WA-033':'US-WA';
+    const row={speciesCode:'rocwre',comName:'Rock Wren',locId:'L170499',locName:'Synthetic public marsh',
+      subId:'S170499',obsDt:recentObsStamp(),lat:47.75,lng:-122.16,
+      subnational1Code:'US-WA',subnational2Code:'US-WA-033',locationPrivate:false};
+    const html=megaAlertHtml([row]);
+    app=await boot({sample:false,storage:{
+      ebird_rarity_filters_v1:JSON.stringify({year:'all',distance:'region'})
+    },fetch(url){
+      if(app?.window.__app)app.window.__app.fgSchedReset(Date.now());
+      if(/\/alert\/rba\//.test(url))return mode==='html-first'?html:new Promise(resolve=>{release=()=>resolve('');});
+      if(new RegExp('data/obs/'+region+'/recent/notable').test(url))
+        return mode==='county-primary'?[row]:new Promise(resolve=>{release=()=>resolve([]);});
+      return [];
+    }});
+    const A=app.window.__app;
+    try{
+      if(mode==='county-primary')A.setCountyView(region);
+      A.showSection('sec-refreshBtn',{load:false});
+      const loading=A.refresh().finally(()=>{settled=true;});
+      if(mode==='html-first')await A.stateRbaRecords(false,null,region);
+      else await A.getTwitchRarity(false);
+      assert.ok(app.$('results').querySelector('[data-twitch-key]'),mode+' paints actual cards at its own source barrier');
+      await waitFor(()=>release,'independent held '+mode+' source');
+      assert.equal(settled,false);
+      release();await loading;
+      assert.equal(app.$('results').querySelectorAll('[data-twitch-key]').length,1);
+      if(mode==='county-primary'){
+        const starts=app.state.fetches.filter(url=>/data\/obs\/US-WA.*\/recent\/notable/.test(url));
+        assert.equal(starts.length,1,'the primary county is not reacquired as optional detail');
+        assert.ok(starts[0].includes('/US-WA-033/'));
+      }
+      assert.deepEqual(app.state.errors,[]);
+    }finally{if(release)release();A.cancelStalledWork();app.window.close();}
+  }
+});
+
 test('F1694 F1691 actual generic TWITCH paints state first then exact discovered Island County source',async()=>{
   let release,held=false,app;
   const row={speciesCode:'verfly',comName:'Vermilion Flycatcher',locId:'L169401',
@@ -11619,6 +11767,58 @@ test('F1233 F1255 F1462 scoped provisional Busy revisions converge with Bird Gen
     if (releaseDetail) releaseDetail();
     if (releaseHistory) releaseHistory();
     app.window.close();
+  }
+});
+
+test('F1701 actual Busy distinguishes held provider, failure and superseded navigation ownership',async()=>{
+  for(const mode of ['held','failed','superseded']){
+    let app,release,hold=true,starts=0;
+    app=await boot({sample:false,fetch(url){
+      if(app?.window.__app)app.window.__app.fgSchedReset(Date.now());
+      if(/product\/lists\/US-WA-033/.test(url)){
+        starts++;
+        if(hold)return new Promise(resolve=>{release=()=>resolve(mode==='failed'?{invalid:true}:[]);});
+        return [];
+      }
+      return [];
+    }});
+    const A=app.window.__app;
+    try{
+      A.showSection('hotPanel',{load:false});
+      const patchScope=A.activeScope();await A.ensurePatchScope(patchScope);
+      const input={codes:['US-WA-033'],context:A.hotspotContextKey(null,null,null,patchScope),
+        patchScope,home:A.getHome(),reportSlug:A.getReportSlug(),cacheKey:A.hotCacheKey(patchScope),
+        meta:[],ownerWork:A.navWork('Busy control','hotPanel')};
+      const pending=A.startBusyPatches(input);
+      await waitFor(()=>release,'actual held Busy county network phase');
+      A.fgProgressSync();
+      assert.equal(starts,1);
+      assert.match(app.$('hotStatus').textContent,/loading current county checklists/);
+      assert.equal(app.$('loadBar').hidden,false,'the measured pending reader owns visible progress');
+      if(mode==='superseded'){
+        A.showSection('sec-refreshBtn',{load:false});
+        app.$('results').textContent='New Twitches owner';
+        A.fgProgressSync();
+        assert.ok(app.$('loadBar').hidden || !/Busy Patches.*loading current county/.test(app.$('loadBarText').textContent),
+          'retired navigation must not retain the old Busy hold');
+        hold=false;release();assert.equal(await pending,null);
+        assert.equal(app.$('results').textContent,'New Twitches owner');
+        A.showSection('hotPanel',{load:false});
+        const fresh=await A.startBusyPatches({...input,force:true,ownerWork:A.navWork('Fresh Busy','hotPanel')});
+        assert.equal(fresh.busyState.pending,false);
+        assert.equal(fresh.busyState.partial,false);
+      }else{
+        hold=false;release();
+        const result=await pending;
+        assert.equal(result.busyState.pending,false);
+        assert.equal(result.busyState.partial,mode==='failed','failed coverage is not a successful empty scan');
+        if(mode==='failed')assert.equal(result.busyState.failed,true);
+      }
+      A.fgProgressSync();
+      assert.ok(app.$('loadBar').hidden || !/Busy Patches:/.test(app.$('loadBarText').textContent),
+        'settled or cancelled Busy source cannot keep its hold; unrelated rarity work may still run');
+      assert.deepEqual(app.state.errors,[]);
+    }finally{if(release)release();A.cancelStalledWork();app.window.close();}
   }
 });
 
@@ -22019,7 +22219,105 @@ test('F1699 actual annual-last parser and native capture reconcile counted categ
   }finally{capture.window.close();}
 });
 
-test('F1699 actual scorecard honors official membership, All checkbox, source-date/commonness sorts and bird navigation',async t=>{
+test('F1705 owned annual-last bridge accepts the selected default link, survives repaint and closes once',async t=>{
+  const app=await boot({sample:false,fetch:url=>/\/bird-list\?/.test(url)?'<html>anubis_challenge</html>':[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,year=new Date().getFullYear(),handlers={},pages=[];
+  const source=new JSDOM(scorecardHtml(true));
+  source.window.document.querySelectorAll('.BirdList-controls a').forEach(anchor=>{
+    anchor.setAttribute('href','https://ebird.org/region/US-WA/bird-list?yr=cur');
+  });
+  source.window.document.querySelectorAll('.Species-sci').forEach(node=>node.remove());
+  const html=source.window.document.documentElement.outerHTML;
+  source.window.close();
+  const page=A.parseFirstYearBirdList(html,true);
+  await seedSeen(app,['comnig'],['Common Nighthawk'],arr(page.rows));
+  let opened=0,closed=0,removed=0,code='',id='';
+  app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+    addListener(name,fn){handlers[name]=fn;return {remove(){removed++;}};},
+    openWebView(options){
+      opened++;id='scorecard-native-'+opened;
+      const browser=new JSDOM(html,{url:options.url,runScripts:'outside-only'});
+      pages.push(browser);
+      browser.window.mobileApp={postMessage(message){handlers.messageFromWebview({id,detail:message.detail});}};
+      setTimeout(()=>handlers.browserPageLoaded({id}),0);
+      return Promise.resolve({id});
+    },
+    hide(){},show(){},close(options){assert.equal(options.id,id);closed++;return Promise.resolve();},
+    executeScript(options){code=options.code;return Promise.resolve();}
+  }}};
+  t.after(()=>pages.forEach(browser=>browser.window.close()));
+  A.showSection('sec-scorecardBtn',{load:false});
+  const pending=A.loadRegionScorecard(false);
+  await waitFor(()=>code,'actual native annual-last injection');
+  assert.equal(A.loadRegionScorecard(false),pending,'ordinary repaint joins the owned acquisition');
+  assert.equal(opened,1);
+  const browser=pages[0],messages=[];
+  browser.window.mobileApp.postMessage=message=>{
+    messages.push(message.detail);handlers.messageFromWebview({id,detail:message.detail});
+  };
+  for(const body of [
+    html.replaceAll('Last Observed','First Observed'),
+    html.replaceAll('yr=cur','yr=cur&rank=lrec'),
+    html.replaceAll('US-WA','US-OR'),
+    html.replaceAll('This Year '+year,'This Year '+(year-1)),
+    html.replaceAll('aria-current="true"','')
+  ]){
+    const invalid=new JSDOM(body);
+    browser.window.document.documentElement.innerHTML=invalid.window.document.documentElement.innerHTML;
+    invalid.window.close();
+    browser.window.eval(code);
+    assert.equal(messages.at(-1).ok,false,'conflicting or missing selected evidence stays rejected');
+    assert.equal(closed,0);
+  }
+  assert.match(app.$('scorecardStatus').textContent,/Last Observed/);
+  assert.ok(app.window.__dbg.buf.some(row=>/annual-last parser/.test(row.msg)));
+  browser.window.document.documentElement.innerHTML=html;
+  browser.window.eval(code);
+  const receipt=messages.at(-1);
+  assert.equal(receipt.ok,true,'the provider default Last Observed link qualifies in the injected reader');
+  handlers.messageFromWebview({id,detail:receipt});
+  const result=await pending;
+  assert.equal(result.source.kind,'annual-last');
+  assert.equal(result.validation.missingScientificNameRows,5);
+  assert.equal(result.declared,5);
+  assert.equal(closed,1,'qualified consumption closes the correct window exactly once');
+  assert.ok(removed>0);
+  assert.match(app.$('scorecardResults').textContent,/20.0%/);
+  assert.equal(opened,1,'personal settlement cannot replace the reader');
+  assert.equal(A.firstYearSourceMatches(A.parseFirstYearBirdList(html),'US-WA',year),false);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1705 retired annual source cannot repaint or seed a replacement scorecard reader',async()=>{
+  const releases=[];
+  const app=await boot({sample:false,fetch:url=>/\/bird-list\?/.test(url)
+    ?new Promise(resolve=>releases.push(resolve)):[]});
+  const A=app.window.__app,html=scorecardHtml(true),page=A.parseFirstYearBirdList(html,true);
+  try{
+    await seedSeen(app,['comnig'],['Common Nighthawk'],arr(page.rows));
+    A.showSection('sec-scorecardBtn',{load:false});
+    const pending=A.loadRegionScorecard(false);
+    await waitFor(()=>releases.length===1,'held actual annual source');
+    A.showSection('settingsPanel',{load:false});
+    A.showSection('sec-scorecardBtn',{load:false});
+    app.$('scorecardResults').textContent='New Scorecard owner';
+    app.$('scorecardStatus').textContent='New Scorecard status';
+    releases[0](html);await pending;
+    assert.equal(app.$('scorecardResults').textContent,'New Scorecard owner',
+      'retired annual source cannot repaint the replacement reader');
+    assert.equal(app.$('scorecardStatus').textContent,'New Scorecard status');
+    const fresh=A.loadRegionScorecard(false);
+    assert.notEqual(fresh,pending,'a replaced navigation cannot join its predecessor');
+    await waitFor(()=>releases.length===2,'a fresh owner reads rather than borrowing obsolete source completion');
+    releases[1](html);
+    assert.equal((await fresh).declared,5);
+    assert.match(app.$('scorecardResults').textContent,/20.0%/);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{for(const resolve of releases)resolve(html);A.cancelStalledWork();app.window.close();}
+});
+
+test('F1699 F1711 actual scorecard honors official membership, annual checklist controls and bird navigation',async t=>{
   const app=await boot({sample:false,fetch:url=>/\/ebirders\/count\?/.test(url)?{value:3180}:[]});
   t.after(()=>app.window.close());
   const A=app.window.__app,page=A.parseFirstYearBirdList(scorecardHtml(),true);
@@ -22028,17 +22326,18 @@ test('F1699 actual scorecard honors official membership, All checkbox, source-da
   page.readAt=new app.window.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
   const common={region:'US-WA',day:A.todayStr(),counts:{comnig:8,brdowl:5,tersan:1,gyrfal:99}};
   A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page,common);
-  assert.match(app.$('scorecardResults').querySelector('.scorecard-summary').textContent,/25.0%.*1 of 4.*3 unseen/s);
+  assert.match(app.$('scorecardResults').querySelector('.scorecard-summary').textContent,/25.0%.*1\/4/s);
   const codes=()=>[...app.$('scorecardResults').querySelectorAll('[data-scorecard-code]')].map(row=>row.dataset.scorecardCode);
+  assert.deepEqual(codes(),['tersan','comnig','brdowl','gyrfal']);
+  assert.match(app.$('scorecardResults').querySelector('[data-scorecard-code="gyrfal"]').textContent,/Withheld/);
+  app.click(app.$('scorecardUnseen'));
   assert.deepEqual(codes(),['tersan','brdowl','gyrfal']);
-  assert.match(app.$('scorecardResults').querySelector('[data-scorecard-code="gyrfal"]').textContent,/Withheld.*Unavailable/s);
-  app.click(app.$('scorecardResults').querySelector('[data-scorecard-sort="common"]'));
-  assert.deepEqual(codes(),['brdowl','tersan','gyrfal']);
-  assert.equal(app.document.activeElement.dataset.scorecardSort,'common');
-  app.$('scorecardUnseen').checked=false;
-  app.$('scorecardUnseen').dispatchEvent(new app.window.Event('change',{bubbles:true}));
+  app.click(app.$('scorecardResults').querySelector('[data-scorecard-sort="name"]'));
+  assert.deepEqual(codes(),['brdowl','gyrfal','tersan']);
+  assert.equal(app.document.activeElement.dataset.scorecardSort,'name');
+  app.click(app.$('scorecardUnseen'));
   assert.equal(codes().length,4);
-  assert.match(app.$('scorecardResults').querySelector('[data-scorecard-code="comnig"]').textContent,/Seen/);
+  assert.equal(app.$('scorecardResults').querySelector('[data-scorecard-code="comnig"] input').checked,true);
   await waitFor(()=>/3,180 participating eBird birders/.test(app.$('scorecardResults').textContent),'exact scoped participant total');
   app.click(app.$('scorecardResults').querySelector('[data-scorecard-code="brdowl"] button'));
   await waitFor(()=>app.$('spLookup').value==='Barred Owl','scorecard bird opens actual Stakeout');
@@ -22052,6 +22351,130 @@ test('F1699 actual scorecard honors official membership, All checkbox, source-da
   assert.equal(saved.known,1);
   assert.equal(saved.seen,null,'a stale complete snapshot cannot assert a definitive current score');
   assert.equal(saved.percent,null);
+});
+
+test('F1711 actual scorecard keeps uncertain families and personal membership distinct and owns Info focus',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app,W=app.window,page=A.parseFirstYearBirdList(scorecardHtml(),true);
+  page.rows=arr(page.rows,(row,i)=>({...row,code:'familybird'+i,
+    name:'Synthetic family bird '+i,sci:'Synthetic species '+i}));
+  const taxa=page.rows,families=['Caprimulgidae','Scolopacidae','Strigidae','Falconidae'];
+  await seedSeen(app,['familybird0'],null,taxa);
+  page.readAt=new W.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
+  function reference(mismatch){
+    A.setSpuhModel(W.Spuh.create(W.Spuh.packTaxonomy(taxa.map((row,i)=>({
+      speciesCode:row.code,comName:row.name,sciName:mismatch && i===1?'Different identity':row.sci,
+      category:'species',familySciName:families[i],familyComName:families[i]
+    })))));
+  }
+  A.showSection('sec-scorecardBtn',{load:false});reference(false);A.renderScorecard(page);
+  const metric=()=>app.$('scorecardResults').querySelector('[data-scorecard-metric="Scolopacidae"]').textContent;
+  assert.match(metric(),/0\/1/,'fresh exact source family is measurable');
+  reference(true);A.renderScorecard(page);
+  assert.match(metric(),/Unavailable/,'scientific identity mismatch cannot create family membership');
+  assert.match(app.$('scorecardResults').textContent,/1 unclassified species/);
+  reference(false);
+  const meta=JSON.parse(W.localStorage.getItem('bc_taxonomy_v1'));
+  W.localStorage.setItem('bc_taxonomy_v1',JSON.stringify({...meta,referenceAt:W.Date.now()-31*86400000}));
+  await A.restoreTaxonomyNames();A.renderScorecard(page);
+  assert.match(metric(),/Unavailable/,'stale taxonomy reference cannot label a current family');
+  assert.match(app.$('scorecardResults').textContent,/4 unclassified species/);
+  W.localStorage.setItem('bc_taxonomy_v1',JSON.stringify(meta));
+  await A.restoreTaxonomyNames();
+  A.applyCapturedIdentity({status:'ok',displayName:'Second Synthetic Owner',profileId:'second-score-owner'});
+  A.renderScorecard(page);
+  const rows=[...app.$('scorecardResults').querySelectorAll('[data-scorecard-code]')];
+  assert.equal(rows.length,4,'unknown personal evidence does not remove annual birds');
+  assert.ok(rows.every(row=>!row.querySelector('input') && row.querySelector('[aria-label="Membership unknown"]')),
+    'unknown membership is not an unchecked unseen checkbox');
+  assert.match(app.$('scorecardResults').querySelector('.scorecard-summary').textContent,/Score unavailable/);
+  const info=app.$('scorecardInfo');info.focus();info.click();
+  const sheet=app.$('appSheet'),close=sheet.querySelector('.sheetclose');
+  assert.equal(sheet.hidden,false);assert.equal(app.document.activeElement,close);
+  assert.equal(sheet.querySelector('[role="dialog"]').getAttribute('aria-labelledby'),'sheetTitle');
+  const tab=new W.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true});
+  close.dispatchEvent(tab);
+  assert.equal(tab.defaultPrevented,true,'modal keyboard focus cannot escape behind the Info sheet');
+  assert.equal(app.document.activeElement,close);
+  close.click();assert.equal(sheet.hidden,true);assert.equal(app.document.activeElement,info);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1708 date-qualified recent pools keep exact calendar boundaries, unknowns and cross-year limitations',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app;
+  const rows=[
+    {code:'cutoff',date:'2028-02-17'}, {code:'today',date:'2028-03-01'},
+    {code:'old',date:'2028-02-16'}, {code:'future',date:'2028-03-02'},
+    {code:'leap',date:'2028-02-29'}, {code:'invalid',date:'2028-02-30'},
+    {code:'unknown',date:''}, {code:'private',date:'2028-03-01',sensitive:true}
+  ];
+  const recent=A.scorecardRecent(rows,'2028-03-01');
+  assert.equal(recent.start,'2028-02-17');
+  assert.deepEqual(arr(recent.rows,row=>row.code),['cutoff','today','leap']);
+  assert.equal(recent.unknown,3);
+  assert.equal(recent.completeWindow,true);
+  const january=A.scorecardRecent([{code:'jan',date:'2027-01-01'}],'2027-01-05');
+  assert.equal(january.start,'2026-12-23');
+  assert.equal(january.completeWindow,false,'annual-only evidence cannot establish prior December');
+  assert.equal(A.scorecardRecent([],'2027-01-14').completeWindow,true);
+});
+
+test('F1711 production annual checklist searches 800 identities, bounds family paging and retains Stakeout return state',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app,year=new Date().getFullYear();
+  const page=A.parseFirstYearBirdList(scorecardHtml(),true);
+  page.rows=Array.from({length:800},(_,i)=>({
+    code:'scorebird'+i,name:'Synthetic Annual Bird '+String(i).padStart(3,'0'),
+    sci:'Synthetic species '+i,date:i===799?'':i<10?A.todayStr():year+'-01-01',
+    sensitive:false
+  }));
+  page.declared=800;
+  await seedSeen(app,page.rows.slice(0,400).map(row=>row.code),null,page.rows);
+  const taxa=page.rows.slice(0,799).map((row,i)=>({
+    speciesCode:row.code,comName:row.name,sciName:row.sci,category:'species',
+    familySciName:i<40?'Anatidae':i<400?'Passerellidae':'Picidae',familyComName:'Synthetic family'
+  }));
+  A.setSpuhModel(app.window.Spuh.create(app.window.Spuh.packTaxonomy(taxa)));
+  page.readAt=new app.window.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
+  A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page);
+  const host=app.$('scorecardResults'),codes=()=>[...host.querySelectorAll('[data-scorecard-code]')].map(row=>row.dataset.scorecardCode);
+  const search=value=>{
+    app.$('scorecardSearch').value=value;
+    app.$('scorecardSearch').dispatchEvent(new app.window.Event('input',{bubbles:true}));
+  };
+  assert.match(host.querySelector('[data-scorecard-metric="annual"]').textContent,/400\/800.*50.0%/);
+  assert.match(host.querySelector('[data-scorecard-metric="Anatidae"]').textContent,/40\/40.*Complete/);
+  assert.match(host.textContent,/1 unclassified species/);
+  assert.equal(codes().length,20);
+  assert.ok(app.$('scorecardMore'),'full-pool matching retains the annual pagination action');
+  app.click(app.$('scorecardMore'));assert.equal(codes().length,40);
+  search('ANNUAL, bird 799');
+  assert.deepEqual(codes(),['scorebird799'],'full annual pool, not the current page or recent pool');
+  assert.match(host.querySelector('[data-scorecard-code]').textContent,/Unknown/);
+  assert.equal(host.querySelector('[data-scorecard-code] input').checked,false);
+  app.click(app.$('scorecardGroup'));
+  await waitFor(()=>host.querySelector('details[open] [data-scorecard-code]'),'search opens matching groups');
+  assert.equal(host.querySelector('details').dataset.scorecardFamily,'unclassified');
+  search('');
+  assert.equal(codes().length,0,'clearing search collapses all groups without mounting 800 rows');
+  const ducks=host.querySelector('[data-scorecard-family="Anatidae"]');
+  ducks.open=true;
+  await waitFor(()=>ducks.querySelectorAll('[data-scorecard-code]').length===20,'lazy family page');
+  app.click(ducks.querySelector('[data-scorecard-more]'));
+  assert.equal(ducks.querySelectorAll('[data-scorecard-code]').length,40);
+  app.click(ducks.querySelector('.scorecard-bird'));
+  await waitFor(()=>app.$('spLookup').value==='Synthetic Annual Bird 000','exact Stakeout identity');
+  A.showSection('sec-scorecardBtn',{load:false});
+  assert.equal(ducks.open,true);assert.equal(codes().length,40,'Stakeout return retains group page');
+  search('no match exists');assert.equal(codes().length,0);assert.match(host.textContent,/No birds match/);
+  assert.match(host.querySelector('[data-scorecard-metric="annual"]').textContent,/400\/800/);
+  app.click(app.$('scorecardInfo'));assert.match(app.$('appSheet').textContent,/How scoring works.*January 1/s);
+  assert.equal(A.scorecardHeat(0),'rgb(0,114,178)');
+  assert.equal(A.scorecardHeat(0.5),'rgb(119,119,119)');
+  assert.equal(A.scorecardHeat(1),'rgb(230,159,0)');
+  assert.notEqual(A.scorecardHeat(0.25),A.scorecardHeat(0.3));
+  assert.equal(host.querySelectorAll('[data-scorecard-sort][aria-pressed="true"]').length,1);
 });
 
 test('F1699 F1700 actual acquisition and leaderboard distinguish species percentages from scoped participant totals',async t=>{
@@ -22075,13 +22498,17 @@ test('F1699 F1700 actual acquisition and leaderboard distinguish species percent
     ['75.0% of 4 regional species (published totals)','50.0% of 4 regional species (published totals)',
       'Regional percentage unavailable']);
   await waitFor(()=>/3,180 participating eBird birders/.test(app.$('rankSummary').textContent),'board total without an owned standing');
+  const heading=app.$('rankSummary').querySelector('.rankparticipants');
+  assert.equal(heading.tagName,'H2');
+  assert.ok(Number(app.window.getComputedStyle(heading.querySelector('.participant-value')).fontWeight)>=700,
+    'the scoped participant total is a prominent leaderboard heading even without a personal rank');
   assert.equal(A.rankRegionalPercentage(3,page,'US-WA-033',year),'Regional percentage unavailable');
   assert.equal(A.rankRegionalPercentage(5,page,'US-WA',year),'Regional percentage unavailable');
   const stale={...page,readAt:'2000-01-01T00:00:00Z'};
   assert.equal(A.rankRegionalPercentage(3,stale,'US-WA',year),'Regional percentage unavailable');
   A.renderRankings({...data,period:'AAAA'},'US-WA','','');
   await new Promise(resolve=>setTimeout(resolve,30));
-  assert.match(app.$('rankSummary').textContent,/All time.*Participating-birder total unavailable/s);
+  assert.match(app.$('rankSummary').textContent,/Participating-birder total unavailable.*All time/s);
   assert.ok([...app.$('rankResults').querySelectorAll('.rankcoverage-share')]
     .every(node=>node.textContent==='Regional percentage unavailable'));
 });
@@ -64044,6 +64471,152 @@ test('F1686 actual Recent unseen acquisition is bounded, complete and cancelled 
   }
 });
 
+test('F1702 county priority uses verified Here not Home, exact existing bounds and stable unknown fallbacks',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app,W=app.window,anchor=A.anchorPoint(),now=W.Date.now;
+  const box=offset=>({name:'Synthetic county',bounds:{
+    minX:anchor.lng-.01,maxX:anchor.lng+.01,minY:anchor.lat+offset-.01,maxY:anchor.lat+offset+.01
+  }});
+  A.setCountySeed({'US-WA':{'US-WA-001':box(1),'US-WA-033':box(0),'US-WA-061':box(.1)}});
+  const eligible=['US-WA-001','US-WA-099','US-WA-061','US-WA-033'].map(code=>({code,label:code}));
+  const order=async rows=>arr(await A.prioritizeCountyAcquisition(rows || eligible),row=>row.code);
+  const closest=['US-WA-033','US-WA-061','US-WA-001','US-WA-099'];
+  assert.deepEqual(await order(),closest,'bounds edge distance, not numeric code or result order');
+  A.rememberRegionCounty({countyCode:'US-WA-001',countyParentSlug:'wa'},'home');
+  assert.deepEqual(await order(),closest,'saved Home county is not verified current location');
+  A.rememberRegionCounty({countyCode:'US-WA-001',countyParentSlug:'wa'},'here');
+  assert.deepEqual(await order(),['US-WA-001','US-WA-033','US-WA-061','US-WA-099']);
+  W.Date.now=()=>now()+6*60000;
+  try{assert.deepEqual(await order(),closest,'stale Here evidence cannot take current-county priority');}
+  finally{W.Date.now=now;}
+  assert.deepEqual(await order([{code:'US-WA-061'}]),['US-WA-061'],'priority cannot widen the eligible plan');
+  A.setCountySeed({});
+  assert.deepEqual(await order([{code:'US-WA-099'},{code:'US-WA-088'}]),['US-WA-099','US-WA-088'],
+    'missing bounds retain existing order rather than inventing proximity');
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1702 F1709 cold Today dispatches verified current county first and paints before wider counties settle',async t=>{
+  for(const joined of [false,true]){
+  let observed=[],releases=[],rows=[],settled=false;
+  const {app,W,A}=await todayLoadingFixture(24,'cold',{fetch(url){
+    const match=/data\/obs\/(US-WA-\d+)\/recent(\?|\/notable)/.exec(url);
+    if(!match)return [];
+    observed.push(match[1]+(match[2]==='?'?':recent':':notable'));
+    if(match[1]==='US-WA-033')return new Promise(resolve=>{releases.push(()=>resolve([]));});
+    return match[2]==='?'?rows:[];
+  }});
+  t.after(()=>{releases.forEach(release=>release());A.cancelStalledWork();W.close();});
+  rows=Array.from({length:4},(_,i)=>({
+    speciesCode:'measurebird'+i,comName:'Synthetic Today bird '+i,
+    locId:'LF1561'+i,locName:'Synthetic current county patch '+i,
+    lat:47.75,lng:-122.16+i*.01,subnational1Code:'US-WA',
+    subnational2Code:'US-WA-061',locationPrivate:false,obsDt:recentObsStamp(),subId:'S1709'+i
+  }));
+  A.rememberRegionCounty({countyCode:'US-WA-061',countyParentSlug:'wa'},'here');
+  A.showSection('sec-destBtn',{load:false});A.fgSchedReset(W.Date.now());
+  observed=[];
+  let shared,subscribed=false;
+  if(joined){
+    shared=A.getChaseAll(false,null,{deferEnrichment:true,
+      countyPriorityCodes:['US-WA-061','US-WA-033']});
+    await waitFor(()=>releases.length,'already active shared acquisition before Today joins');
+    const subscribe=shared._subscribePartial;
+    shared._subscribePartial=function(...args){
+      const value=subscribe(...args);subscribed=true;return value;
+    };
+  }
+  const loading=A.loadDestinations().then(value=>{settled=true;return value;});
+  await waitFor(()=>observed.length,'first actual county request');
+  assert.equal(observed[0],'US-WA-061:recent','network starts, not just displayed result sorting');
+  await waitFor(()=>joined?subscribed:releases.length,'current source complete while wider source is held');
+  assert.ok(app.$('destResults').querySelector('.hscard'),'actual useful county-only first paint');
+  assert.equal(settled,false);
+  assert.match(app.$('destStatus').textContent,/partial county coverage/);
+  assert.equal(app.$('destStatus').getAttribute('aria-busy'),'true');
+  if(joined){
+    A.showSection('settingsPanel',{load:false});A.showSection('sec-destBtn',{load:false});
+    app.$('destResults').textContent='New Today owner';app.$('destStatus').textContent='New owner status';
+  }
+  await waitFor(()=>releases.length,'held wider county reader');
+  await waitFor(()=>{releases.forEach(release=>release());return settled;},'remaining county completion');
+  await loading;
+  if(shared)await shared;
+  assert.equal(new Set(observed).size,observed.length,'coalescing does not duplicate provider reads');
+  if(joined){
+    assert.equal(app.$('destResults').textContent,'New Today owner','late shared feeds cannot repaint a retired subscriber');
+    assert.equal(app.$('destStatus').textContent,'New owner status');
+  }else assert.ok(app.$('destResults').querySelectorAll('.hscard').length>0);
+  assert.deepEqual(app.state.errors,[]);
+  }
+});
+
+test('F1709 partial Today survives empty or failed current county and preserves final projection',async()=>{
+  for(const mode of ['empty','failed','unknown','base']){
+    let rows=[],release,settled=false,active;
+    const observed=[];
+    const {app,W,A}=await todayLoadingFixture(24,'cold',{fetch(url){
+      if(active)active.fgSchedReset(Date.now());
+      const match=/data\/obs\/(US-WA-\d+)\/recent(\?|\/notable)/.exec(url);
+      if(!match)return [];
+      observed.push(match[1]+match[2]);
+      if(match[1]==='US-WA-061')return mode==='failed' && match[2]==='?'?{invalid:true}:[];
+      if(match[2]==='/notable')return new Promise(resolve=>{release=()=>resolve([]);});
+      return rows;
+    }});
+    active=A;
+    try{
+      rows=Array.from({length:4},(_,i)=>({speciesCode:'measurebird'+i,
+        comName:'Synthetic Today bird '+i,locId:'LF1561'+i,locName:'Synthetic wider patch '+i,
+        lat:47.75,lng:-122.16+i*.01,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
+        locationPrivate:false,obsDt:recentObsStamp(),subId:'S1709-edge-'+i}));
+      if(mode==='unknown'){
+        await A.setPersonalPeriod('all');
+        assert.equal(A.personalListEvidence().complete,false,'the negative membership control is genuinely unknown');
+      }
+      A.rememberRegionCounty({countyCode:'US-WA-061',countyParentSlug:'wa'},'here');
+      A.showSection('sec-destBtn',{load:false});A.fgSchedReset(W.Date.now());
+      observed.length=0;
+      const loading=A.loadDestinations().finally(()=>{settled=true;});
+      if(mode==='unknown'){
+        await waitFor(()=>release || settled,'unknown-membership prerequisite or source settles');
+        if(release)release();
+        await loading;
+        assert.equal(app.$('destResults').querySelector('.hscard'),null,
+          'unknown personal evidence cannot be treated as an unseen target');
+        assert.deepEqual(app.state.errors,[]);
+        continue;
+      }
+      await waitFor(()=>release && observed.includes('US-WA-061?'),
+        mode+': held wider notable source after empty/failed current county');
+      assert.equal(observed[0],'US-WA-061?');
+      assert.equal(settled,false);
+      await waitFor(()=>app.$('destResults').querySelector('.hscard'),'useful wider-county partial');
+      assert.ok(app.$('destResults').querySelector('.hscard'),'wider useful data paints despite the first county');
+      assert.match(app.$('destStatus').textContent,/partial county coverage/);
+      if(mode==='base'){
+        const previous=A.anchorPoint();
+        W.localStorage.setItem('ebird_home_lat:shared-v1','48');
+        assert.notEqual(A.anchorPoint().lat,previous.lat,'the ownership control actually changes the active base');
+        app.$('destResults').textContent='New base results';app.$('destStatus').textContent='New base status';
+      }
+      release();await loading;
+      if(mode==='base'){
+        assert.equal(app.$('destResults').textContent,'New base results');
+        assert.equal(app.$('destStatus').textContent,'New base status');
+      }else{
+        const actual=[...app.$('destResults').querySelectorAll('[data-hsloc]')].map(node=>node.dataset.hsloc);
+        const source=await A.getChaseAll(false,null,{deferEnrichment:true});
+        const expected=A.computeChaseRows(source.profile,A.getReportSlug(),source.rows,source.speciesCodes);
+        assert.deepEqual([...new Set(actual)].sort(),arr(expected.destinations,row=>A.toDest(row).locId).sort(),
+          'progressive publication must preserve the complete normal final projection');
+        if(mode==='failed')assert.match(app.$('destStatus').textContent,/could not reach all eBird feeds/);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    }finally{if(release)release();A.cancelStalledWork();W.close();}
+  }
+});
+
 test('F1686 actual Recent to Today transition serves the directory and grows four initial patches to ten', async () => {
   let release, directoryReads=0;
   const order=[];
@@ -89017,7 +89590,7 @@ test('F1657 F1660 F1662 F1663 actual compact tables paginate after controls, dis
   } finally {app.window.close();}
 });
 
-test('F1687 F1689 actual two-row Birder Patches preserves Rank Distance and exact checklist counts',async()=>{
+test('F1687 F1689 F1706 actual two-row Birder Patches emphasizes names and ranks with independent actions',async()=>{
   const app=await boot({sample:false});
   try {
     const A=app.window.__app,d=compactProData(A,4);
@@ -89040,7 +89613,8 @@ test('F1687 F1689 actual two-row Birder Patches preserves Rank Distance and exac
       assert.ok(rows[0].querySelector(':scope > .pro-rank'));
       assert.ok(rows[0].querySelector(':scope > .pro-patch > .hslink'));
       const style=app.window.getComputedStyle(rows[0].querySelector('.pro-birder-name'));
-      assert.match(style.fontWeight,/^(400|normal)$/);assert.equal(style.textDecoration,'none');
+      assert.ok(Number(style.fontWeight)>=700,'primary name weight: '+style.fontWeight);assert.equal(style.textDecoration,'none');
+      assert.ok(Number(app.window.getComputedStyle(rows[0].querySelector('.pro-rank')).fontWeight)>=700);
       assert.equal(rows[0].querySelector('.pro-birder-name').tagName,'SPAN');
       const notes=rows[0].querySelector('.pro-notes[data-birder]');
       assert.ok(notes,'the dedicated Notes action is present');
@@ -92473,6 +93047,188 @@ test('F722 a county switch immediately replaces the parent standing with labelle
   assert.match(app.$('hdrId').getAttribute('aria-label') || '', /King.*Species rank Loading/i,
     'the compact pending text does not name its scope accessibly');
   app.window.close();
+});
+
+test('F1707 F1710 actual public-config provider distinguishes same-page annual and All-time cohorts',async()=>{
+  const html='<html><title>Region</title><script>window.__NUXT__={};window.__NUXT__.config='
+    +'{public:{baseUrl:"https://ebird.org",ebirdApiKey:"synthetic-runtime-key"},app:{baseURL:"/region/"}};</script></html>';
+  const reads=[];
+  const app=await boot({sample:false,fetch(url,init){
+    if(url==='https://ebird.org/region/US-WA')return html;
+    if(/\/ebirders\/count/.test(url)){
+      const website=init?.headers?.['X-eBirdApiToken']==='synthetic-runtime-key';
+      reads.push({url,website});
+      return website?{value:url.endsWith('?yr=cur')?17603:63896}:{__status:403};
+    }
+    return [];
+  }});
+  const A=app.window.__app;
+  try{
+    const annual=A.ebirderCount('US-WA'),all=A.ebirderCount('US-WA','AAAA');
+    assert.equal(A.ebirderCount('US-WA','AAAA'),all,'same cohort shares its pending acquisition');
+    assert.deepEqual(await Promise.all([annual,all]),[17603,63896]);
+    assert.deepEqual(reads.filter(read=>read.website).map(read=>read.url).sort(),[
+      'https://api.ebird.org/v2/product/region/US-WA/ebirders/count',
+      'https://api.ebird.org/v2/product/region/US-WA/ebirders/count?yr=cur'
+    ]);
+    assert.equal(app.state.fetches.filter(url=>url==='https://ebird.org/region/US-WA').length,1,
+      'both cohorts reuse the website config acquisition');
+    assert.equal(A.cachedEbirderCount('US-WA'),17603);
+    assert.equal(A.cachedEbirderCount('US-WA','AAAA'),63896);
+    const before=reads.length;
+    assert.equal(await A.ebirderCount('US-WA',String(new Date().getFullYear()-1)),null);
+    assert.equal(reads.length,before,'unqualified historical-year parameters are never invented');
+    assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
+});
+
+test('F1707 F1710 actual consumers coalesce cohorts and reject retired period and region replies',async()=>{
+  const pending=new Map(),year=String(new Date().getFullYear());
+  const app=await boot({sample:false,storage:{ebird_display_name:'Synthetic Owner'},
+    fetch:url=>/\/ebirders\/count/.test(url)?new Promise(resolve=>pending.set(url,resolve)):[]});
+  const A=app.window.__app,W=app.window;
+  const url=(region,all)=>'https://api.ebird.org/v2/product/region/'+region+'/ebirders/count'+(all?'':'?yr=cur');
+  try{
+    const owner=A.personalListOwner();
+    const board=(region,period)=>({region,period,metric:'spp',profile:owner.profile,
+      ownerRevision:owner.identityRevision,rows:[{rank:20,name:'Synthetic Owner',species:222}],
+      me:{rank:20,name:'Synthetic Owner',species:222}});
+    await A.rankCachePut('f1710-annual',board('US-WA',year));
+    A.renderRankings(board('US-WA',year),'US-WA','','Synthetic Owner');
+    assert.ok(pending.has(url('US-WA',false)));
+    await A.setPersonalPeriod('all');
+    await A.rankCachePut('f1710-all',board('US-WA','AAAA'));
+    A.renderRankings(board('US-WA','AAAA'),'US-WA','','Synthetic Owner');
+    A.headerIdentityRefresh();
+    const retired=app.$('rankSummary').querySelector('.rankparticipants');
+    assert.equal(app.$('hdrRankJump').textContent,'#20/—');
+    assert.match(retired.textContent,/Checking.*All time/s);
+    const all=A.ebirderCount('US-WA','AAAA');
+    assert.equal(app.state.fetches.filter(value=>value===url('US-WA',true)).length,1);
+    pending.get(url('US-WA',false))({value:17603});
+    await waitFor(()=>A.cachedEbirderCount('US-WA')===17603,'annual cache completion');
+    assert.equal(app.$('hdrRankJump').textContent,'#20/—','late annual total cannot label All time');
+    A.setCountyView('US-WA-033');
+    await A.rankCachePut('f1710-county',board('US-WA-033','AAAA'));
+    A.renderRankings(board('US-WA-033','AAAA'),'US-WA-033','','Synthetic Owner');
+    A.headerIdentityRefresh();
+    const county=A.ebirderCount('US-WA-033','AAAA');
+    pending.get(url('US-WA',true))({value:63896});await all;
+    assert.equal(app.$('hdrRankJump').textContent,'#20/—','parent total cannot label the county');
+    assert.match(retired.textContent,/Checking/,'a detached heading cannot be enriched by its old completion');
+    pending.get(url('US-WA-033',true))({value:4200});await county;
+    assert.equal(app.$('hdrRankJump').textContent,'#20/4.2K');
+    const heading=app.$('rankSummary').querySelector('.rankparticipants');
+    assert.match(heading.textContent,/4,200 participating eBird birders.*King.*All time/s);
+    assert.match(app.$('hdrRankJump').getAttribute('aria-label'),/4,200.*King.*All time/s);
+    const reads=app.state.fetches.length;
+    A.headerIdentityRefresh();A.headerIdentityRefresh();
+    assert.equal(app.state.fetches.length,reads);
+    assert.equal(A.cachedEbirderCount('US-WA'),17603);
+    assert.equal(A.cachedEbirderCount('US-WA','AAAA'),63896);
+    assert.equal(A.cachedEbirderCount('US-WA-033'),null);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{for(const resolve of pending.values())resolve({value:null});A.cancelStalledWork();W.close();}
+});
+
+test('F1707 All-time pending counts reject obsolete profile and day ownership',async()=>{
+  for(const action of ['profile','day']){
+    let release;
+    const app=await boot({sample:false,fetch:url=>/\/ebirders\/count$/.test(url)
+      ?new Promise(resolve=>{release=resolve;}):[]});
+    const A=app.window.__app,W=app.window;
+    try{
+      const pending=A.ebirderCount('US-WA','AAAA');
+      await waitFor(()=>release,'held All-time source');
+      if(action==='profile')W.localStorage.setItem(A.BC_PROFILE_PTR,'synthetic-next-owner');
+      else{
+        const NativeDate=W.Date,tomorrow=new NativeDate();tomorrow.setDate(tomorrow.getDate()+1);
+        W.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[tomorrow.getTime()]));}};
+      }
+      release({value:63896});
+      assert.equal(await pending,null);
+      assert.equal(A.cachedEbirderCount('US-WA','AAAA'),null);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{if(release)release({value:null});W.close();}
+  }
+});
+
+test('F1707 public configuration failures heal and obsolete owners cannot erase a newer reader',async()=>{
+  const html='<html><title>Region</title><script>window.__NUXT__.config='
+    +'{public:{ebirdApiKey:"synthetic-recovered-key"}};</script></html>';
+  for(const mode of ['blocked','profile']){
+    const releases=[];
+    const app=await boot({sample:false,fetch:url=>url==='https://ebird.org/region/US-WA'
+      ?new Promise(resolve=>releases.push(resolve)):[]});
+    const A=app.window.__app,W=app.window;
+    try{
+      const first=A.ebirdWebKey();
+      assert.equal(A.ebirdWebKey(),first,'same-owner configuration readers coalesce');
+      await waitFor(()=>releases.length===1,'first public config source');
+      if(mode==='blocked'){
+        releases[0]('<html>anubis_challenge</html>');
+        assert.equal(await first,null);
+        const retry=A.ebirdWebKey();
+        assert.notEqual(retry,first,'a failed public read must not remain cached');
+        await waitFor(()=>releases.length===2,'retry after a failed public read');
+        releases[1](html);
+        assert.equal(await retry,'synthetic-recovered-key');
+        assert.equal(await A.ebirdWebKey(),'synthetic-recovered-key','a successful public config is reused');
+      }else{
+        W.localStorage.setItem(A.BC_PROFILE_PTR,'synthetic-config-owner');
+        const newer=A.ebirdWebKey();
+        assert.notEqual(newer,first,'a new owner must not join an obsolete reader');
+        await waitFor(()=>releases.length===2,'new owner independently acquires config');
+        releases[0](html);assert.equal(await first,null);
+        assert.equal(A.ebirdWebKey(),newer,'an obsolete completion cannot retire the newer in-flight read');
+        releases[1](html);assert.equal(await newer,'synthetic-recovered-key');
+      }
+      assert.deepEqual(app.state.errors,[]);
+    }finally{for(const resolve of releases)resolve(html);W.close();}
+  }
+});
+
+test('F1707 actual cache-only header formats scoped totals without borrowing another period or region',async()=>{
+  const now=new Date(),day=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+  const app=await boot({sample:false,storage:{ebird_display_name:'Synthetic Owner',
+    ebird_ebirders_count_v1:JSON.stringify({'US-WA':{date:day,n:2000}})},
+    fetch:url=>/\/ebirders\/count\?yr=cur/.test(url)?{value:2000}:[]});
+  const A=app.window.__app,W=app.window,year=String(new Date().getFullYear());
+  try{
+    const owner=A.personalListOwner();
+    const board=(region,period,rank)=>({region,period,metric:'spp',profile:owner.profile,
+      ownerRevision:owner.identityRevision,me:{name:'Synthetic Owner',rank,species:222}});
+    await A.rankCachePut('f1707-year',board('US-WA',year,197));
+    for(const [total,display] of [[2000,'2K'],[250400,'250.4K'],[17594,'17.6K'],[999950,'1M'],[999,'999']]){
+      W.localStorage.setItem('ebird_ebirders_count_v1',JSON.stringify({'US-WA':{date:A.todayStr(),n:total}}));
+      const before=app.state.fetches.length;
+      A.headerIdentityRefresh();A.headerIdentityRefresh();
+      const jump=app.$('hdrRankJump');
+      assert.equal(jump.textContent,'#197/'+display);
+      assert.ok(jump.getAttribute('aria-label').includes(total.toLocaleString()));
+      assert.ok(jump.getAttribute('aria-label').includes(year));
+      assert.equal(app.state.fetches.length,before,'ordinary header repaint is cache-only');
+    }
+    W.localStorage.setItem('ebird_ebirders_count_v1',JSON.stringify({'US-WA':{date:'2000-01-01',n:250400}}));
+    const reads=app.state.fetches.length;
+    A.headerIdentityRefresh();
+    assert.equal(app.state.fetches.length,reads,'a cache miss does not turn a header repaint into acquisition');
+    assert.equal(app.$('hdrRankJump').textContent,'#197/—','stale denominators stay unknown');
+    await A.ebirderCount('US-WA');
+    assert.ok(app.state.fetches.length>reads,'the actual provider can acquire when explicitly owned, so the no-fetch check is live');
+    await A.setPersonalPeriod('all');
+    await A.rankCachePut('f1707-all',board('US-WA','AAAA',197));
+    W.localStorage.setItem('ebird_ebirders_count_v1',JSON.stringify({'US-WA':{date:A.todayStr(),n:250400}}));
+    A.headerIdentityRefresh();
+    assert.equal(app.$('hdrRankJump').textContent,'#197/—','annual count cannot label All time');
+    assert.match(app.$('hdrRankJump').getAttribute('aria-label'),/unavailable.*All time/);
+    await A.setPersonalPeriod('current');
+    A.setCountyView('US-WA-033');
+    await A.rankCachePut('f1707-county',board('US-WA-033',year,20));
+    A.headerIdentityRefresh();
+    assert.equal(app.$('hdrRankJump').textContent,'#20/—','parent count cannot label a county');
+    assert.deepEqual(app.state.errors,[]);
+  }finally{A.cancelStalledWork();W.close();}
 });
 
 test('F1393 delayed map fitting never touches a removed or detached Leaflet canvas', async()=>{
