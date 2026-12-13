@@ -70814,6 +70814,14 @@ test('F794 Huge-text Twitches List uses large cards without changing its data or
   assert.ok(!app.$('results').classList.contains('card-lg'),
     'Large text, unlike Huge, remains on medium List cards');
   assert.deepEqual(reportNames(), standardOrder);
+  A.showSection('settingsPanel', {load:false});
+  A.setDisplayProfile('high-visibility');
+  assert.ok(app.$('results').classList.contains('card-lg'),
+    'retained evidence adopts Huge display after its acquisition navigation retires');
+  A.setDisplayProfile('standard');
+  assert.ok(!app.$('results').classList.contains('card-lg'),
+    'retained evidence adopts Standard display without reviving the old source reader');
+  assert.deepEqual(reportNames(), standardOrder);
   app.window.close();
 });
 

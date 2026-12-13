@@ -15039,12 +15039,15 @@
         var reportSlug = getReportSlug(), fetchKey = twitchSourceIdentity();
         var context = twitchContext(twitchView()), list = twitchList(out, context);
         if (list.stopNotes) list.stopNotes();
-        function current() {
+        function retainedCurrent() {
           return !!window.document && !_appUnloading
             && refreshId === _twitchRefreshGeneration && chaseGeneration === _chaseGeneration
-            && refreshNavigation === _navGeneration && refreshCancellation === _workCancelGeneration
             && reportSlug === getReportSlug() && fetchKey === twitchSourceIdentity()
             && context === twitchContext(twitchView()) && out._twitchList === list;
+        }
+        function current() {
+          return retainedCurrent()
+            && refreshNavigation === _navGeneration && refreshCancellation === _workCancelGeneration;
         }
         var visit = rarityVisitContext(current);
         rarityRefreshState(btn, true);
@@ -15469,8 +15472,8 @@
               pumpTodayNoteQueue(seq);
             }
           }
-          function paintTodayBatch(next, reading) {
-            if (!current()) return;
+          function paintTodayBatch(next, reading, retained) {
+            if (!(retained ? retainedCurrent() : current())) return;
             reading = reading || list.capture();
             shown = Math.min(rows.length, shown + next);
             var more = shown < rows.length
@@ -15512,7 +15515,7 @@
           paintTodayBatch(shown ? 0 : batch, reading);
           var displayControls = $('todayControls');
           _birdReportDisplayRefresh.today = function () {
-            if ($('todayControls') === displayControls && out.children.length) paintTodayBatch(0);
+            if ($('todayControls') === displayControls && out.children.length) paintTodayBatch(0, null, true);
           };
           // F219(a). The notes, only when asked for.
           //

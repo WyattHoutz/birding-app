@@ -37,6 +37,27 @@ test('the checked-in public tree satisfies the release bundle contract', () => {
   assert.doesNotThrow(() => verifyBundle(PUBLIC_ROOT, version, contract));
 });
 
+test('F1703 the packaged bundle requires autosave and rejects the retired Save action', () => {
+  const { verifyBundle } = require(bundleVerifierPath);
+  const production = JSON.parse(fs.readFileSync(releaseContractPath, 'utf8'));
+  const contract = {
+    requiredText: { 'index.html': production.requiredText['index.html'] },
+    forbiddenText: { 'index.html': production.forbiddenText['index.html'] },
+  };
+  const version = require(path.join(ROOT, 'package.json')).version;
+  const source = fs.readFileSync(path.join(PUBLIC_ROOT, 'index.html'), 'utf8');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bird-debug-autosave-'));
+  const file = path.join(root, 'index.html');
+  try {
+    fs.writeFileSync(file, source);
+    assert.doesNotThrow(() => verifyBundle(root, version, contract));
+    fs.writeFileSync(file, source.replace('function saveDebugConfig(value)', 'function retiredConfig(value)'));
+    assert.throws(() => verifyBundle(root, version, contract), /Missing required text.*saveDebugConfig/);
+    fs.writeFileSync(file, source + '<button id="dbgSaveConfig">Save</button>');
+    assert.throws(() => verifyBundle(root, version, contract), /Found forbidden text.*dbgSaveConfig/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('F1672/F1673 the packaged bundle rejects restored Pro Patches names', () => {
   const { verifyBundle } = require(bundleVerifierPath);
   const production = JSON.parse(fs.readFileSync(releaseContractPath, 'utf8'));

@@ -47,7 +47,10 @@
     "index.html": [
       "APP_VERSION = '${version}'",
       "<script src=\"pro-history.js\"></script>",
-      "id=\"dbgSaveConfig\"",
+      "id=\"dbgEntryLimit\"",
+      "id=\"dbgSampleLimit\"",
+      "id=\"dbgConfigStatus\"",
+      "function saveDebugConfig(value)",
       "id=\"dbgDefaults\"",
       "id=\"dbgDurable\"",
       "Popular Patches",
@@ -180,6 +183,7 @@
   },
   "forbiddenText": {
     "index.html": [
+      "id=\"dbgSaveConfig\"",
       "Shared Pro Destinations",
       "Personal Pro Patches",
       "id=\"patchUnplaced\"",

@@ -5,7 +5,7 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   function check(ok,message) { if(!ok) throw new Error('F1666 F1699 '+message); }
   A.cancelStalledWork(); A.setActiveReport('wa'); A.setCountyView('');
   A.applyCapturedIdentity({status:'ok',displayName:'Sample Birder',profileId:'representative-owner'});
-  A.setPersonalPeriod('current');
+  await A.setPersonalPeriod('current');
   const taxa=[
     {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan',familySci:'Laridae'},
     {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis',familySci:'Picidae'},
@@ -146,5 +146,8 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   out.push({...totalReadings[1],scopedParticipantTotals:{
     compact:true,exactAccessible:true,prominent:true,periods:[year,'AAAA'],readings:totalReadings
   }});
+  await A.setPersonalPeriod('current');
+  check(A.personalListOwner().period==='year:'+year,
+    'the scoped-total fixture returns the annual context required by dependent consumers');
   return out;
 };
