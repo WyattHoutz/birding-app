@@ -249,8 +249,8 @@
       "label": "📊 Region Scorecard",
       "report": null,
       "map": null,
-      "why": "F1699 app-only interactive current-year scorecard, reading eBird directly and verified device-owned personal membership; the archived report is not a runtime source.",
-      "sub": "Your share of this year's regional birds"
+      "why": "F1699/F1717 app-only interactive regional scorecard with Year, All time, rolling 365-day and Recent modes, reading eBird directly and verified device-owned personal membership; the archived report is not a runtime source.",
+      "sub": "Your share of the region's recorded birds"
     },
     {
       "at": "settingsPanel",
