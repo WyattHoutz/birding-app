@@ -6340,7 +6340,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.33.0';
+      var APP_VERSION = '2.34.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -50347,6 +50347,7 @@
       var _scorecardActive = null;
       var _scorecardUnseen = false, _scorecardSort = 'latest', _scorecardLimit = 20;
       var _scorecardSearch = '', _scorecardGrouped = false, _scorecardGroups = {}, _scorecardGroupLimits = {};
+      var _scorecardPaint = 0, _scorecardScrollObservers = [];
       var SCORECARD_FAMILIES = [
         ['Ducks & geese', 'Anatidae'], ['Sparrows', 'Passerellidae'],
         ['Woodpeckers', 'Picidae'], ['Hawks & eagles', 'Accipitridae'],
@@ -50494,6 +50495,23 @@
       }
       function renderScorecard(page, common) {
         var scope = activeScope(), year = new Date().getFullYear(), host = $('scorecardResults');
+        var paint = ++_scorecardPaint, owner = gbifOwner();
+        function current() {
+          return paint === _scorecardPaint && scopeCurrent(scope) && owner === gbifOwner()
+            && !_appUnloading && host.isConnected;
+        }
+        function stopScrolling(parent) {
+          var observer = parent._scorecardObserver;
+          if (!observer) return;
+          observer.disconnect();
+          _scorecardScrollObservers = _scorecardScrollObservers.filter(function (item) { return item !== observer; });
+          delete parent._scorecardObserver;
+        }
+        function clearScrolling() {
+          _scorecardScrollObservers.forEach(function (observer) { observer.disconnect(); });
+          _scorecardScrollObservers = [];
+        }
+        clearScrolling();
         var personalScope = Object.assign({}, scope, { targetPeriod: 'year:' + year });
         var personal = scorecardPersonalEvidence(personalScope);
         var model = scorecardModel(page, personal, scope.effectiveRegion, year, common);
@@ -50516,6 +50534,20 @@
           (families[row.family] || (families[row.family] = [])).push(row);
         });
         var familyKeys = Object.keys(families);
+        var familyCatalog = familyKeys.map(function (key) {
+          var preferred = SCORECARD_FAMILIES.find(function (family) { return family[1] === key; });
+          var names = Array.from(new Set(families[key].map(function (row) {
+            return String(_spuhModel.speciesRow(row.code).familyCom || '').trim();
+          }).filter(Boolean)));
+          return [preferred ? preferred[0] : names.length === 1 ? names[0] : key, key];
+        });
+        var familyNames = familyCatalog.map(function (family) { return family[0]; });
+        familyCatalog.forEach(function (family) {
+          if (familyNames.filter(function (name) { return name === family[0]; }).length > 1) {
+            family[0] += ' (' + family[1] + ')';
+          }
+        });
+        familyCatalog.sort(function (a, b) { return a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]); });
         var breadth = { total: familyKeys.length, seen: complete ? familyKeys.filter(function (family) {
           return families[family].some(function (row) { return row.seen === true; });
         }).length : null };
@@ -50526,7 +50558,7 @@
           + scorecardMetric('Year', annualCoverage, 'annual')
           + scorecardMetric('Recent 14 days · known dates', recentCoverage, 'recent')
           + scorecardMetric('Family breadth · classified families', breadth, 'breadth')
-          + '<div class="scorecard-families">' + SCORECARD_FAMILIES.map(function (family) {
+          + '<div class="scorecard-families">' + familyCatalog.map(function (family) {
             return scorecardMetric(family[0], scorecardCoverage(families[family[1]] || [], complete), family[1]);
           }).join('') + '</div></div>'
           + '<p class="hint">Recent regional reports: ' + esc(recent.start) + ' to ' + esc(recent.end)
@@ -50555,10 +50587,10 @@
           return String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
             .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
         }
-        function table(rows, limit) {
+        function table(rows, limit, start) {
           return '<table class="scorecard-table"><caption class="vh">Annual regional checklist</caption>'
             + '<colgroup><col style="width:26px"><col><col style="width:6.5em"></colgroup><tbody>'
-            + rows.slice(0, limit).map(function (row) {
+            + rows.slice(start || 0, limit).map(function (row) {
               var membership = row.seen === true ? 'Seen this year' : row.seen === false ? 'Unseen this year' : 'Membership unknown';
               return '<tr data-scorecard-code="' + esc(row.code) + '"><td>'
                 + (row.seen == null ? '<span role="img" aria-label="Membership unknown">?</span>'
@@ -50572,6 +50604,8 @@
             }).join('') + '</tbody></table>';
         }
         function paintChecklist() {
+          if (!current()) return;
+          clearScrolling();
           var tokens = normalize(_scorecardSearch).split(' ').filter(Boolean);
           var rows = model.rows.filter(function (row) {
             return (!_scorecardUnseen || row.seen === false)
@@ -50586,30 +50620,50 @@
           var target = $('scorecardBirds');
           target.innerHTML = '';
           if (!rows.length) { target.textContent = 'No birds match.'; return; }
-          function moreButton(parent, group, list) {
+          function moreButton(parent, group, list, append) {
+            stopScrolling(parent);
             var limit = group ? _scorecardGroupLimits[group] || 20 : _scorecardLimit;
-            parent.innerHTML = table(list, limit);
+            var body = parent.querySelector('tbody');
+            if (append && body) {
+              var template = document.createElement('template');
+              template.innerHTML = table(list, limit, body.children.length);
+              var added = template.content.querySelector('tbody');
+              while (added.firstChild) body.appendChild(added.firstChild);
+              var oldButton = parent.querySelector('[data-scorecard-more]');
+              if (oldButton) oldButton.remove();
+            } else parent.innerHTML = table(list, limit);
             if (list.length <= limit) return;
             var button = document.createElement('button');
             button.type = 'button'; button.textContent = 'Show 20 more';
             button.dataset.scorecardMore = group || 'all';
             if (!group) button.id = 'scorecardMore';
-            button.onclick = function () {
+            function loadMore(automatic) {
+              if (!current() || !button.isConnected
+                  || automatic && (visibleSectionId() !== 'sec-scorecardBtn'
+                    || document.activeElement === button)) return;
+              stopScrolling(parent);
               if (group) _scorecardGroupLimits[group] = limit + 20;
               else _scorecardLimit = limit + 20;
-              moreButton(parent, group, list);
+              moreButton(parent, group, list, true);
               var next = parent.querySelectorAll('.scorecard-bird')[limit];
-              if (next) next.focus({ preventScroll: true });
-            };
+              if (next && !automatic) next.focus({ preventScroll: true });
+            }
+            button.onclick = function () { loadMore(false); };
             parent.appendChild(button);
+            if (typeof IntersectionObserver === 'function') {
+              var observer = new IntersectionObserver(function (entries) {
+                if (entries.some(function (entry) { return entry.isIntersecting; })) loadMore(true);
+              }, { rootMargin: '350px 0px' });
+              parent._scorecardObserver = observer;
+              _scorecardScrollObservers.push(observer);
+              observer.observe(button);
+            }
           }
           if (!_scorecardGrouped) { moreButton(target, '', rows); return; }
-          SCORECARD_FAMILIES.concat([['Other families', 'other'], ['Unclassified', 'unclassified']])
+          familyCatalog.concat([['Unclassified', 'unclassified']])
             .forEach(function (family) {
               var list = rows.filter(function (row) {
-                var group = !row.family ? 'unclassified'
-                  : SCORECARD_FAMILIES.some(function (item) { return item[1] === row.family; }) ? row.family : 'other';
-                return group === family[1];
+                return (row.family || 'unclassified') === family[1];
               });
               if (!list.length) return;
               var details = document.createElement('details'), summary = document.createElement('summary');
@@ -50620,9 +50674,10 @@
               details.open = !!_scorecardGroups[family[1]];
               if (details.open) moreButton(content, family[1], list);
               details.ontoggle = function () {
+                if (!current() || !details.isConnected) return;
                 _scorecardGroups[family[1]] = details.open;
                 if (details.open) moreButton(content, family[1], list);
-                else content.innerHTML = '';
+                else { stopScrolling(content); content.innerHTML = ''; }
               };
             });
         }
@@ -50635,7 +50690,7 @@
           _scorecardSearch = this.value;
           _scorecardGroups = {};
           if (normalize(_scorecardSearch)) {
-            SCORECARD_FAMILIES.concat([['', 'other'], ['', 'unclassified']]).forEach(function (family) {
+            familyCatalog.concat([['Unclassified', 'unclassified']]).forEach(function (family) {
               _scorecardGroups[family[1]] = true;
             });
           }
@@ -62335,10 +62390,6 @@
           // both its authored id and its MENU `at`. `sec._at` is set three
           // lines above from the MENU row and is the only reliable key.
           var subTxt = menuSubText(sec._at || String(sec.id).replace(/^sec-/, ''));
-          if (sec._needs === 'county' && !hasCounties()
-              && !getReport().isRarityTracker) {
-            subTxt += ' · County scope loads when needed';
-          }
           if (subTxt) {
             var sb = document.createElement('span');
             sb.className = 'tilesub';

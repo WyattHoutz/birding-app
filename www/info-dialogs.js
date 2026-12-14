@@ -731,10 +731,12 @@
             + 'neither seen nor unseen, and prevents a definitive coverage score.</p>'
             + '<p>Families use exact species codes in the checked official taxonomy, never name guesses. '
             + 'Unclassified species stay separate. Family breadth counts classified families with a seen '
-            + 'species; incomplete classification is labelled. Other families is an aggregate, not a family.</p>'
+            + 'species; incomplete classification is labelled. Every verified family present has its own '
+            + 'coverage bar and collapsible checklist group. Unknown families remain Unclassified.</p>'
             + '<p>Each bar prints its fraction and percentage. Blue through neutral gray to orange follows '
             + 'coverage continuously; Near means at least 90%, Complete means 100%. These are display '
             + 'cues, not ecological thresholds or grades. The checklist browses the full annual pool. '
+            + 'Open groups load more rows as you scroll; Show 20 more remains available as a fallback. '
             + 'Its read-only indicators cannot create sightings. Names open Stakeout Bird.</p>'
         };
       }

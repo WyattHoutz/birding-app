@@ -16,7 +16,15 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
     code:'geometrybird'+i,name:'Representative Long Named Woodpecker '+i,
     sci:'Representative species '+i,familySci:'Picidae'
   }));
-  await preparePersonalFixture(A,window,{yearList:taxa.slice(0,2)},taxa.concat(largeFamily));
+  const expandedFamilies=[
+    {code:'geometryfly',name:'Representative Flycatcher',sci:'Representative tyrant',
+      familySci:'Tyrannidae',familyCom:'Tyrant Flycatchers'},
+    {code:'geometryowl',name:'Representative Owl',sci:'Representative owl',
+      familySci:'Strigidae',familyCom:'Owls'},
+    {code:'geometrychat',name:'Representative Chat',sci:'Representative chat',
+      familySci:'Muscicapidae',familyCom:'Old World Flycatchers and Chats'}
+  ];
+  await preparePersonalFixture(A,window,{yearList:taxa.slice(0,2)},taxa.concat(largeFamily,expandedFamilies));
   A.setWatchlist([{code:'fragul',name:"Franklin's Gull"}]);
   A.showSection('sec-myYearBody',{load:false}); A.updateMyYear();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -75,10 +83,15 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         label:button.textContent,left:rect.left,right:rect.right,height:rect.height,width:innerWidth}));
   }
   out.push({...measured,regionScorecard:{allRows:4,intersectionPercent:50,checkbox:true,sort:true}});
-  const largePage={...page,declared:44,rows:page.rows.concat(largeFamily.map(row=>({
+  const largePage={...page,declared:page.rows.length+largeFamily.length+expandedFamilies.length,
+    rows:page.rows.concat(largeFamily.concat(expandedFamilies).map(row=>({
     ...row,date:A.todayStr(),observedAt:A.todayStr()+' 09:00',sensitive:false
   })))};
   A.setScorecardAnnual('US-WA',largePage);A.renderScorecard(largePage);
+  for(const family of expandedFamilies){
+    check(document.querySelector('[data-scorecard-metric="'+family.familySci+'"] strong').textContent===family.familyCom,
+      'F1716 previously aggregated families have explicit matching coverage bars');
+  }
   check(document.querySelector('[data-scorecard-metric="Picidae"]').textContent.includes('1/41'),
     'representative family bar uses the same exact identities as its checklist group');
   document.getElementById('scorecardGroup').click();
@@ -86,10 +99,22 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   const group=[...document.querySelectorAll('#scorecardBirds details')]
     .find(details=>details.querySelector('summary').textContent.includes('Woodpeckers'));
   check(group,'the classified family is represented');
-  group.open=true;group.dispatchEvent(new Event('toggle'));
+  group.open=true;
+  for(let turn=0;turn<90 && group.querySelectorAll('[data-scorecard-code]').length<20;turn++){
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
   check(group.querySelectorAll('[data-scorecard-code]').length===20,'open family mounts a bounded first page');
   group.querySelector('[data-scorecard-more]').click();
   check(group.querySelectorAll('[data-scorecard-code]').length===40,'family page grows by twenty, not all rows');
+  const retained=group.querySelector('[data-scorecard-code]'),focused=retained.querySelector('button');
+  focused.focus({preventScroll:true});
+  group.querySelector('[data-scorecard-more]').scrollIntoView({block:'end'});
+  for(let turn=0;turn<90 && group.querySelectorAll('[data-scorecard-code]').length<41;turn++){
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  check(group.querySelectorAll('[data-scorecard-code]').length===41
+    && group.querySelector('[data-scorecard-code]')===retained && document.activeElement===focused,
+    'F1716 real viewport intersection appends the remaining known row without replacing focused content');
   for(const name of group.querySelectorAll('.scorecard-bird')){
     const box=name.getBoundingClientRect(),date=name.closest('tr').lastElementChild.getBoundingClientRect();
     check(name.title===name.textContent && box.right<=date.left+.5
@@ -106,7 +131,7 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   check(grouped.over<=.5 && grouped.docScrollW<=innerWidth+.5
     && !['items','small','clipped','midword','crushed','sharedControls'].some(key=>(grouped[key]||[]).length),
     'expanded family pages fit narrow/enlarged layouts: '+JSON.stringify(grouped));
-  out.push({...grouped,scorecardFamilyGeometry:{boundedRows:40,matchingFamily:true,info:true}});
+  out.push({...grouped,scorecardFamilyGeometry:{boundedRows:41,matchingFamily:true,infiniteScroll:true,info:true}});
   const owner=A.personalListOwner(),year=String(new Date().getFullYear());
   const totalReadings=[];
   for(const [period,total,compact] of [[year,250400,'250.4K'],['AAAA',63896,'63.9K']]){

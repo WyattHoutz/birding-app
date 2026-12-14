@@ -22414,16 +22414,16 @@ test('F1711 actual scorecard keeps uncertain families and personal membership di
     })))));
   }
   A.showSection('sec-scorecardBtn',{load:false});reference(false);A.renderScorecard(page);
-  const metric=()=>app.$('scorecardResults').querySelector('[data-scorecard-metric="Scolopacidae"]').textContent;
-  assert.match(metric(),/0\/1/,'fresh exact source family is measurable');
+  const metric=()=>app.$('scorecardResults').querySelector('[data-scorecard-metric="Scolopacidae"]');
+  assert.match(metric().textContent,/0\/1/,'fresh exact source family is measurable');
   reference(true);A.renderScorecard(page);
-  assert.match(metric(),/Unavailable/,'scientific identity mismatch cannot create family membership');
+  assert.equal(metric(),null,'scientific identity mismatch cannot create a family bar');
   assert.match(app.$('scorecardResults').textContent,/1 unclassified species/);
   reference(false);
   const meta=JSON.parse(W.localStorage.getItem('bc_taxonomy_v1'));
   W.localStorage.setItem('bc_taxonomy_v1',JSON.stringify({...meta,referenceAt:W.Date.now()-31*86400000}));
   await A.restoreTaxonomyNames();A.renderScorecard(page);
-  assert.match(metric(),/Unavailable/,'stale taxonomy reference cannot label a current family');
+  assert.equal(metric(),null,'stale taxonomy reference cannot label a current family');
   assert.match(app.$('scorecardResults').textContent,/4 unclassified species/);
   W.localStorage.setItem('bc_taxonomy_v1',JSON.stringify(meta));
   await A.restoreTaxonomyNames();
@@ -22443,6 +22443,115 @@ test('F1711 actual scorecard keeps uncertain families and personal membership di
   assert.equal(tab.defaultPrevented,true,'modal keyboard focus cannot escape behind the Info sheet');
   assert.equal(app.document.activeElement,close);
   close.click();assert.equal(sheet.hidden,true);assert.equal(app.document.activeElement,info);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1716 actual Scorecard pairs every qualified family bar with a lazy searchable group',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app,W=app.window,page=A.parseFirstYearBirdList(scorecardHtml(),true);
+  const families=[
+    ['Tyrannidae','Tyrant Flycatchers'],['Strigidae','Owls'],['Tytonidae','Barn-Owls'],
+    ['Parulidae','New World Warblers'],['Fringillidae','Finches'],['Troglodytidae','Wrens'],
+    ['Icteridae','Blackbirds and Orioles']
+  ];
+  page.rows=families.flatMap((family,index)=>Array.from({length:index===0?45:index===1?31:1},(_,bird)=>({
+    code:'expanded'+index+'bird'+bird,name:family[1]+' Bird '+String(bird).padStart(2,'0'),
+    sci:'Synthetic family '+index+' species '+bird,date:A.todayStr(),sensitive:false,
+    familyKey:family[0],familyLabel:family[1]
+  }))).concat([{code:'expandedunknown',name:'Unresolved Bird',sci:'Unknown identity',
+    date:A.todayStr(),sensitive:false}]);
+  page.declared=page.rows.length;
+  await seedSeen(app,page.rows.slice(0,20).map(row=>row.code),null,page.rows);
+  A.setSpuhModel(W.Spuh.create(W.Spuh.packTaxonomy(page.rows.filter(row=>row.familyKey).map(row=>({
+    speciesCode:row.code,comName:row.name,sciName:row.sci,category:'species',
+    familySciName:row.familyKey,familyComName:row.familyLabel
+  })))));
+  page.readAt=new W.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
+  A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page);
+  const host=app.$('scorecardResults');
+  assert.equal(host.querySelectorAll('.scorecard-families [data-scorecard-metric]').length,families.length);
+  app.click(app.$('scorecardGroup'));
+  assert.equal(host.querySelectorAll('[data-scorecard-code]').length,0,'closed families stay lazy');
+  for(const [key,label] of families){
+    const metric=host.querySelector('[data-scorecard-metric="'+key+'"]');
+    const group=host.querySelector('[data-scorecard-family="'+key+'"]');
+    assert.ok(metric && group,'every classified family gets both views: '+key);
+    assert.equal(metric.querySelector('strong').textContent,label);
+    assert.match(group.querySelector('summary').textContent,new RegExp(label));
+  }
+  assert.equal(host.querySelector('[data-scorecard-family="other"]'),null);
+  assert.ok(host.querySelector('[data-scorecard-family="unclassified"]'));
+  const flycatchers=host.querySelector('[data-scorecard-family="Tyrannidae"]');
+  flycatchers.open=true;
+  await waitFor(()=>flycatchers.querySelectorAll('[data-scorecard-code]').length===20,'new family mounts a bounded batch');
+  app.click(flycatchers.querySelector('[data-scorecard-more]'));
+  const owls=host.querySelector('[data-scorecard-family="Strigidae"]');owls.open=true;
+  await waitFor(()=>owls.querySelectorAll('[data-scorecard-code]').length===20,'another family starts its own batch');
+  app.click(owls.querySelector('[data-scorecard-more]'));
+  assert.equal(owls.querySelectorAll('[data-scorecard-code]').length,31);
+  assert.equal(flycatchers.querySelectorAll('[data-scorecard-code]').length,40,'family limits remain independent');
+  app.click(app.$('scorecardUnseen'));
+  assert.match(host.querySelector('[data-scorecard-family="Tyrannidae"] summary').textContent,/25$/);
+  assert.match(host.querySelector('[data-scorecard-metric="Tyrannidae"]').textContent,/20\/45/,
+    'filtering the checklist does not redefine the regional family coverage denominator');
+  app.$('scorecardSearch').value='Owls';
+  app.$('scorecardSearch').dispatchEvent(new W.Event('input',{bubbles:true}));
+  await waitFor(()=>host.querySelectorAll('details[open] [data-scorecard-code]').length===21,'search opens bounded batches in both matching owl families');
+  assert.deepEqual([...host.querySelectorAll('details')].map(node=>node.dataset.scorecardFamily).sort(),
+    ['Strigidae','Tytonidae']);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1716 infinite checklist preserves mounted focus, collapsed progress and retired observer ownership',async t=>{
+  const app=await boot({sample:false});t.after(()=>app.window.close());
+  const A=app.window.__app,W=app.window,page=A.parseFirstYearBirdList(scorecardHtml(),true),observers=[];
+  W.IntersectionObserver=class {
+    constructor(callback){this.callback=callback;observers.push(this);}
+    observe(target){this.target=target;}
+    disconnect(){this.disconnected=true;}
+  };
+  page.rows=Array.from({length:61},(_,i)=>({
+    code:'scrollbird'+i,name:'Lazy Bird '+String(i).padStart(3,'0'),sci:'Synthetic scroll '+i,
+    date:A.todayStr(),sensitive:false
+  }));
+  page.declared=page.rows.length;
+  await seedSeen(app,[],null,page.rows);
+  A.setSpuhModel(W.Spuh.create(W.Spuh.packTaxonomy(page.rows.map(row=>({
+    speciesCode:row.code,comName:row.name,sciName:row.sci,category:'species',
+    familySciName:'Tyrannidae',familyComName:'Tyrant Flycatchers'
+  })))));
+  page.readAt=new W.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
+  A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page);
+  const host=app.$('scorecardResults'),count=()=>host.querySelectorAll('[data-scorecard-code]').length;
+  const latest=()=>{
+    const observer=[...observers].reverse().find(item=>item.target && item.target.isConnected && !item.disconnected);
+    assert.ok(observer,'a live remaining-results action is observed');return observer;
+  };
+  const enter=observer=>observer.callback([{isIntersecting:true}]);
+  assert.equal(count(),20);
+  const original=host.querySelector('[data-scorecard-code]'),focused=original.querySelector('button');
+  focused.focus();const first=latest();enter(first);
+  assert.equal(count(),40);assert.equal(host.querySelector('[data-scorecard-code]'),original);
+  assert.equal(app.document.activeElement,focused,'automatic appends preserve the focused mounted bird');
+  assert.equal(first.disconnected,true);enter(first);assert.equal(count(),40,'a queued old intersection cannot append twice');
+  const more=host.querySelector('[data-scorecard-more]');more.focus();enter(latest());
+  assert.equal(count(),40,'automatic loading does not remove a keyboard-focused fallback action');
+  more.click();assert.equal(count(),60);
+  const held=latest();
+  A.showSection('settingsPanel',{load:false});enter(held);assert.equal(count(),60,'hidden retained readers do not auto-mount');
+  A.showSection('sec-scorecardBtn',{load:false});enter(held);assert.equal(count(),61);
+  assert.equal(host.querySelector('[data-scorecard-more]'),null,'a complete finite source stops scrolling');
+  app.click(app.$('scorecardGroup'));
+  assert.equal(count(),0);
+  const group=host.querySelector('[data-scorecard-family="Tyrannidae"]');group.open=true;
+  await waitFor(()=>count()===20,'group starts with its own limit');
+  const grouped=latest();enter(grouped);assert.equal(count(),40);
+  group.open=false;await waitFor(()=>count()===0,'collapse releases mounted group rows');
+  assert.equal(grouped.disconnected,true);enter(grouped);assert.equal(count(),0);
+  group.open=true;await waitFor(()=>count()===40,'reopening retains that group progress');
+  const retired=latest();
+  A.applyCapturedIdentity({status:'ok',displayName:'Another Synthetic Owner',profileId:'retired-scroll-owner'});
+  enter(retired);assert.equal(count(),40,'a previous personal owner cannot append into the retained page');
   assert.deepEqual(app.state.errors,[]);
 });
 
@@ -22490,7 +22599,9 @@ test('F1711 production annual checklist searches 800 identities, bounds family p
     app.$('scorecardSearch').dispatchEvent(new app.window.Event('input',{bubbles:true}));
   };
   assert.match(host.querySelector('[data-scorecard-metric="annual"]').textContent,/400\/800.*50.0%/);
-  assert.match(host.querySelector('[data-scorecard-metric="Anatidae"]').textContent,/40\/40.*Complete/);
+  const duckMetric=host.querySelector('[data-scorecard-metric="Anatidae"]');
+  assert.ok(duckMetric,'qualified family membership creates its coverage bar');
+  assert.match(duckMetric.textContent,/40\/40.*Complete/);
   assert.match(host.textContent,/1 unclassified species/);
   assert.equal(codes().length,20);
   assert.ok(app.$('scorecardMore'),'full-pool matching retains the annual pagination action');
@@ -29688,7 +29799,7 @@ test('F318: runtime county discovery loads references only and persists All/coun
   app.window.close();
 });
 
-test('F676 F1382 aggregate menus retain destinations with honest per-tool capabilities', async () => {
+test('F676 F1382 F1715 aggregate menus retain destinations with honest per-tool capabilities', async () => {
   function ids(app) {
     return [...app.document.querySelectorAll('#menuList .toclink')]
       .map((node) => node.getAttribute('data-at'));
@@ -29735,8 +29846,9 @@ test('F676 F1382 aggregate menus retain destinations with honest per-tool capabi
     'an unknown jurisdiction and empty county array retain the full menu');
   const countyCard = unknown.document.querySelector(
     '#menuList .toclink[data-at="easyBtn"] .tilesub');
-  assert.match(countyCard.textContent, /County scope loads when needed/i,
-    'the visible card explains its pending scope instead of disappearing');
+  assert.ok(countyCard.textContent.trim(),'the visible card retains its descriptive subtitle');
+  assert.doesNotMatch(countyCard.textContent, /County scope loads when needed/i,
+    'F1715 pending county acquisition does not append implementation status to menu subtitles');
   unknown.window.close();
 });
 
