@@ -7,24 +7,36 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   A.applyCapturedIdentity({status:'ok',displayName:'Sample Birder',profileId:'representative-owner'});
   await A.setPersonalPeriod('current');
   const taxa=[
-    {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan',familySci:'Laridae'},
-    {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis',familySci:'Picidae'},
-    {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus',familySci:'Scolopacidae'},
-    {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus',familySci:'Falconidae'}
+    {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan',familySci:'Laridae',scoreGroup:'Gulls, Terns, and Skimmers'},
+    {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis',familySci:'Picidae',scoreGroup:'Woodpeckers'},
+    {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus',familySci:'Scolopacidae',scoreGroup:'Shorebirds'},
+    {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus',familySci:'Falconidae',scoreGroup:'Falcons and Caracaras'}
   ];
   const largeFamily=Array.from({length:40},(_,i)=>({
     code:'geometrybird'+i,name:'Representative Long Named Woodpecker '+i,
-    sci:'Representative species '+i,familySci:'Picidae'
+    sci:'Representative species '+i,familySci:'Picidae',scoreGroup:'Woodpeckers'
   }));
   const expandedFamilies=[
     {code:'geometryfly',name:'Representative Flycatcher',sci:'Representative tyrant',
-      familySci:'Tyrannidae',familyCom:'Tyrant Flycatchers'},
+      familySci:'Tyrannidae',familyCom:'Tyrant Flycatchers',scoreGroup:'Tyrant Flycatchers: Pewees, Kingbirds, and Allies',displayGroup:'Flycatchers'},
     {code:'geometryowl',name:'Representative Owl',sci:'Representative owl',
-      familySci:'Strigidae',familyCom:'Owls'},
+      familySci:'Strigidae',familyCom:'Owls',scoreGroup:'Owls',displayGroup:'Owls'},
     {code:'geometrychat',name:'Representative Chat',sci:'Representative chat',
-      familySci:'Muscicapidae',familyCom:'Old World Flycatchers and Chats'}
+      familySci:'Muscicapidae',familyCom:'Old World Flycatchers and Chats',scoreGroup:'Old World Flycatchers',displayGroup:'Old World Flycatchers'}
   ];
-  await preparePersonalFixture(A,window,{yearList:taxa.slice(0,2)},taxa.concat(largeFamily,expandedFamilies));
+  const historical={code:'geometryhistorical',name:'Representative Historical Cuckoo',sci:'Representative historical',scoreGroup:'Cuckoos'};
+  await preparePersonalFixture(A,window,{yearList:taxa.slice(0,2)},taxa.concat(largeFamily,expandedFamilies,historical));
+  const groupedTaxa=taxa.concat(largeFamily,expandedFamilies,historical),officialGroups=new Map();
+  groupedTaxa.forEach((row,index)=>{
+    const bounds=officialGroups.get(row.scoreGroup)||[];
+    bounds.push([index+1,index+1]);officialGroups.set(row.scoreGroup,bounds);
+  });
+  const groupReference=window.BirdScorecard.createGroups(groupedTaxa.map((row,index)=>({
+    speciesCode:row.code,sciName:row.sci,category:'species',taxonOrder:index+1
+  })),[...officialGroups].map(([groupName,taxonOrderBounds])=>({groupName,taxonOrderBounds})),A.taxonomyEdition());
+  groupReference.at=Date.now();
+  groupReference.referenceDigest=JSON.parse(localStorage.getItem('bc_taxonomy_v1')).referenceDigest;
+  A.setScorecardGroupReference(groupReference);
   A.setWatchlist([{code:'fragul',name:"Franklin's Gull"}]);
   A.showSection('sec-myYearBody',{load:false}); A.updateMyYear();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -51,7 +63,11 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
     'Target Birds scorecard shortcut remains visible outside the replaced load row');
   A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page,common);
   const checkbox=document.getElementById('scorecardUnseen');
-  check(checkbox && checkbox.getAttribute('aria-pressed')==='false','All annual birds is the initial accessible filter');
+  check(checkbox && checkbox.getAttribute('aria-pressed')==='true'
+    && document.getElementById('scorecardGroup').getAttribute('aria-pressed')==='true'
+    && document.querySelector('[data-scorecard-mode="year"]').getAttribute('aria-pressed')==='true',
+    'F1718 current year, Group and Unseen are the initial accessible selections');
+  checkbox.click();document.getElementById('scorecardGroup').click();
   check(/50.0%/.test(document.querySelector('.scorecard-summary').textContent),'score is an exact personal/regional intersection');
   check(document.querySelectorAll('[data-scorecard-code]').length===4,'annual checklist includes all memberships');
   checkbox.click();
@@ -89,10 +105,10 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   })))};
   A.setScorecardAnnual('US-WA',largePage);A.renderScorecard(largePage);
   for(const family of expandedFamilies){
-    check(document.querySelector('[data-scorecard-metric="'+family.familySci+'"] strong').textContent===family.familyCom,
-      'F1716 previously aggregated families have explicit matching coverage bars');
+    check(document.querySelector('[data-scorecard-metric="'+family.displayGroup+'"] strong').textContent===family.displayGroup,
+      'F1718 qualified official groups retain explicit matching display bars');
   }
-  check(document.querySelector('[data-scorecard-metric="Picidae"]').textContent.includes('1/41'),
+  check(document.querySelector('[data-scorecard-metric="Woodpeckers / Kingfishers"]').textContent.includes('1/41'),
     'representative family bar uses the same exact identities as its checklist group');
   document.getElementById('scorecardGroup').click();
   check(document.querySelectorAll('[data-scorecard-code]').length===0,'closed families mount no bird wall');
@@ -114,7 +130,12 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   }
   check(group.querySelectorAll('[data-scorecard-code]').length===41
     && group.querySelector('[data-scorecard-code]')===retained && document.activeElement===focused,
-    'F1716 real viewport intersection appends the remaining known row without replacing focused content');
+    'F1716 real viewport intersection appends the remaining known row without replacing focused content: '+JSON.stringify({
+      count:group.querySelectorAll('[data-scorecard-code]').length,
+      retained:group.querySelector('[data-scorecard-code]')===retained,
+      focused:document.activeElement===focused,scrollY,
+      sentinel:group.querySelector('[data-scorecard-more]')?.getBoundingClientRect().toJSON()
+    }));
   for(const name of group.querySelectorAll('.scorecard-bird')){
     const box=name.getBoundingClientRect(),date=name.closest('tr').lastElementChild.getBoundingClientRect();
     check(name.title===name.textContent && box.right<=date.left+.5
@@ -132,6 +153,59 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
     && !['items','small','clipped','midword','crushed','sharedControls'].some(key=>(grouped[key]||[]).length),
     'expanded family pages fit narrow/enlarged layouts: '+JSON.stringify(grouped));
   out.push({...grouped,scorecardFamilyGeometry:{boundedRows:41,matchingFamily:true,infiniteScroll:true,info:true}});
+  const lifeOwner=A.personalListOwner({...A.activeScope(),targetPeriod:'all'});
+  const lifeCodes=['gyrfal',historical.code];
+  localStorage.setItem(A.bcReal(A.personalListKey(lifeOwner)),JSON.stringify({
+    owner:lifeOwner,source:A.personalListUrl(lifeOwner),readAt:new Date().toISOString(),readDate:A.todayStr(),
+    codes:lifeCodes,countableCodes:lifeCodes,escapeeCodes:[],
+    rows:lifeCodes.map(code=>({code,name:groupedTaxa.find(row=>row.code===code).name})),
+    declaredCount:2,coverage:'complete',unresolved:0,paginated:false
+  }));
+  check(A.personalListEvidence({...A.activeScope(),targetPeriod:'all'},true).complete,'F1717 independent complete Life fixture');
+  const oldDate=new Date(A.todayStr()+'T12:00:00Z');oldDate.setUTCDate(oldDate.getUTCDate()-400);
+  const allYears={valid:true,evidenceComplete:true,countingBasis:'native-naturalized-provisional',
+    declared:largePage.rows.length+1,source:{kind:'all-years-last',region:'US-WA',
+      url:'https://ebird.org/region/US-WA/bird-list',updatedAt:new Date().toISOString()},
+    taxonomyEdition:A.taxonomyEdition(),readAt:new Date().toISOString(),
+    rows:largePage.rows.concat([{...historical,date:oldDate.toISOString().slice(0,10),sensitive:false}])};
+  A.setScorecardAllYears('US-WA',allYears);
+  for(const period of ['alltime','rolling','recent','year']){
+    document.querySelector('[data-scorecard-mode="'+period+'"]').click();
+    await A.loadRegionScorecard(false);
+    check(document.querySelector('[data-scorecard-mode="'+period+'"]').getAttribute('aria-pressed')==='true',
+      'F1718 selected period is named and pressed');
+    const reading=scan('F1717 F1718 linked production period '+period);
+    check(reading.over<=.5 && reading.docScrollW<=innerWidth+.5
+      && !['items','small','clipped','midword','crushed','sharedControls'].some(key=>(reading[key]||[]).length),
+      'F1718 selected period fits: '+JSON.stringify(reading));
+    const columns=new Set([...document.querySelectorAll('.scorecard-families .scorecard-metric')]
+      .map(node=>Math.round(node.getBoundingClientRect().left)));
+    check(columns.size<=1,'F1718 progress bars stay in one column');
+    const marks=[...document.querySelectorAll('.scorecard-complete-mark')];
+    check(marks.length===({alltime:2,rolling:0,recent:1,year:1})[period],
+      'F1718 completion geometry requires the exact populated groups in '+period
+      +': '+document.querySelector('.scorecard-summary').textContent);
+    for(const mark of marks){
+      const box=mark.getBoundingClientRect(),font=parseFloat(getComputedStyle(mark.parentElement).fontSize);
+      const style=getComputedStyle(mark);
+      check(box.width>=font*1.5 && box.height>=font*1.5 && parseFloat(style.fontSize)>font
+        && style.backgroundColor!=='rgba(0, 0, 0, 0)' && style.color!==style.backgroundColor && mark.textContent.includes('✓'),
+        'F1718 completed groups have a prominent redundant tick');
+    }
+    out.push({...reading,scorecardPeriodGeometry:{period,oneColumn:true}});
+  }
+  document.querySelector('[data-scorecard-mode="alltime"]').click();await A.loadRegionScorecard(false);
+  A.setScorecardAllYears('US-WA',{valid:false});A.renderScorecard(largePage);
+  const unavailable=scan('F1717 unavailable All time without annual fallback');
+  check(/Score unavailable/.test(document.querySelector('.scorecard-summary').textContent)
+    && !document.querySelector('[data-scorecard-code]')
+    && !document.querySelector('.scorecard-families .scorecard-metric')
+    && document.getElementById('scorecardSearch').disabled
+    && unavailable.over<=.5 && !(unavailable.midword||[]).length,
+    'F1717 unavailable all-years data stays readable and cannot show annual birds');
+  out.push({...unavailable,scorecardPeriodGeometry:{period:'alltime-unavailable',noFallback:true}});
+  A.setScorecardAllYears('US-WA',allYears);
+  document.querySelector('[data-scorecard-mode="year"]').click();await A.loadRegionScorecard(false);
   const owner=A.personalListOwner(),year=String(new Date().getFullYear());
   const totalReadings=[];
   for(const [period,total,compact] of [[year,250400,'250.4K'],['AAAA',63896,'63.9K']]){

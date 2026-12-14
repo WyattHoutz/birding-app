@@ -713,29 +713,37 @@
     'region-scorecard': {
       name: 'How scoring works',
       group: 'Category and calculation sheets',
-      contextLabel: 'Regional annual and recently reported coverage, not birding skill.',
+      contextLabel: 'Regional Year, Life and known-date coverage, not birding skill.',
       render: function () {
         return {
           title: 'How scoring works',
           subtitle: 'Regional species coverage',
-          bodyHtml: '<p class="docintro">See how much of the regional bird list you have recorded this year, '
-            + 'with a separate view of species reported recently. These scores describe list coverage, '
+          bodyHtml: '<p class="docintro">Choose the current year, All time, Last 365 days or Recent (14 days). '
+            + 'One period drives the score, group fractions and checklist. These scores describe list coverage, '
             + 'not birding skill or a promise that a bird is still present.</p>'
             + '<p>Annual coverage intersects your verified regional Year List with the official '
             + 'Native, Naturalized and Provisional annual species list. Recent coverage intersects that '
             + 'same personal Year List with regional species last reported on the 14 calendar dates '
             + 'ending today. It is not your personal last-14-days sightings or proof birds remain present.</p>'
-            + '<p>Withheld and unknown dates are excluded from the known-dated recent pool and counted '
+            + '<p>All time intersects your complete regional Life List with the complete all-years regional '
+            + 'Native, Naturalized and Provisional list. Neither list resets on January 1. Historical records '
+            + 'do not prove a species is currently present. Last 365 days intersects that same personal Life '
+            + 'membership with regional latest reports on 365 calendar dates including today; it is not '
+            + 'the previous calendar year or your personal observations within that window. The all-years '
+            + 'source is independently verified; annual birds and Year membership are never substituted.</p>'
+            + '<p>Withheld and unknown dates are excluded from the known-dated recent pools and counted '
             + 'separately. When the window crosses January 1, the current-year source alone cannot prove '
             + 'the complete window; the recent score is unavailable. Unknown personal membership is '
             + 'neither seen nor unseen, and prevents a definitive coverage score.</p>'
-            + '<p>Families use exact species codes in the checked official taxonomy, never name guesses. '
-            + 'Unclassified species stay separate. Family breadth counts classified families with a seen '
-            + 'species; incomplete classification is labelled. Every verified family present has its own '
-            + 'coverage bar and collapsible checklist group. Unknown families remain Unclassified.</p>'
-            + '<p>Each bar prints its fraction and percentage. Blue through neutral gray to orange follows '
+            + '<p>Display groups use exact codes in compatible checked taxonomy and official eBird groups, '
+            + 'never name guesses. Slashes mark curated combinations, not new biological families. Additional '
+            + 'official groups retain their own labels; unclassified species stay separate. In-progress groups '
+            + 'sort by full-pool completeness, followed by compact checkmarked completed groups. The checklist '
+            + 'uses the same order. Name/Date sorts birds within each group. Unseen and search change matching '
+            + 'birds, not the full regional denominator; fractions remain seen/total.</p>'
+            + '<p>Fractions and completion ticks carry meaning independently of colour. Blue through neutral gray to orange follows '
             + 'coverage continuously; Near means at least 90%, Complete means 100%. These are display '
-            + 'cues, not ecological thresholds or grades. The checklist browses the full annual pool. '
+            + 'cues, not ecological thresholds or grades. The checklist browses the selected regional pool. '
             + 'Open groups load more rows as you scroll; Show 20 more remains available as a fallback. '
             + 'Its read-only indicators cannot create sightings. Names open Stakeout Bird.</p>'
         };

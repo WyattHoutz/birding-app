@@ -3952,11 +3952,22 @@
       gap: 8px; border-bottom: 1px solid #777; margin-bottom: 8px; }
     .scorecard-heading h3 { margin: 0; }
     .scorecard-summary > strong { display: block; font-size: calc(38px * var(--s)); line-height: 1.15; }
+    .scorecard-summary > strong.scorecard-unavailable { font-size: calc(22px * var(--s)); }
     .scorecard-metric { min-width: 0; margin-top: 8px; font-size: calc(13px * var(--s)); }
     .scorecard-metric strong, .scorecard-metric span { display: block; }
     .scorecard-meter { height: 7px; background: #ddd; overflow: hidden; margin-top: 3px; }
     .scorecard-fill { height: 100%; }
-    .scorecard-families { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+    .scorecard-families { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .scorecard-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 12px 0; }
+    .scorecard-modes button { min-width: 0; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+    .scorecard-modes [aria-pressed="true"] { background: #0072b2; color: white; }
+    .scorecard-families .scorecard-metric strong, .scorecard-families .scorecard-metric span { display: inline; }
+    .scorecard-families .scorecard-metric span { margin-left: .35em; }
+    .scorecard-complete { display: flex; align-items: center; gap: .5em; margin: 8px 0; overflow-wrap: anywhere; }
+    .scorecard-complete-mark { flex: 0 0 1.7em; width: 1.7em; height: 1.7em; display: inline-flex;
+      align-items: center; justify-content: center; border-radius: 50%; background: #0072b2; color: white;
+      font-size: calc(20px * var(--s)); font-weight: 900; }
+    .scorecard-group > summary { overflow-wrap: anywhere; }
     .scorecard-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
     #scorecardSearch { width: 100%; min-width: 0; }
     .scorecard-sort { max-width: 100%; margin-left: 0; }
@@ -5710,6 +5721,7 @@
   <script src="taxonomy.js"></script>
   <script src="setup-prefetch.js"></script>
   <script src="personal-list-backup.js"></script>
+  <script src="region-scorecard.js"></script>
   <script src="cards-hotspot.js"></script>
   <script src="cards-checklist.js"></script>
   <script src="seed-birdlist.js"></script>
@@ -6340,7 +6352,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.34.0';
+      var APP_VERSION = '2.35.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -50345,17 +50357,117 @@
 
       var _scorecardAnnual = Object.create(null), _scorecardAnnualPending = Object.create(null), _scorecardRun = 0;
       var _scorecardActive = null;
-      var _scorecardUnseen = false, _scorecardSort = 'latest', _scorecardLimit = 20;
-      var _scorecardSearch = '', _scorecardGrouped = false, _scorecardGroups = {}, _scorecardGroupLimits = {};
+      var _scorecardUnseen = true, _scorecardSort = 'latest', _scorecardLimit = 20;
+      var _scorecardSearch = '', _scorecardGrouped = true, _scorecardGroups = {}, _scorecardGroupLimits = {};
+      var _scorecardMode = 'year', _scorecardAllYears = Object.create(null), _scorecardGroupReference = null;
       var _scorecardPaint = 0, _scorecardScrollObservers = [];
-      var SCORECARD_FAMILIES = [
-        ['Ducks & geese', 'Anatidae'], ['Sparrows', 'Passerellidae'],
-        ['Woodpeckers', 'Picidae'], ['Hawks & eagles', 'Accipitridae'],
-        ['Sandpipers & snipe', 'Scolopacidae'], ['Gulls & terns', 'Laridae']
-      ];
       var _scorecardCommon = null;
       function scorecardKey(region) {
         return [gbifOwner(), region, new Date().getFullYear(), taxonomyEdition(), todayStr()].join('|');
+      }
+      function scorecardAllYearsKey(region) {
+        return 'bc_scorecard_all_years_v1:' + JSON.stringify({
+          profile: bcProfile(), identityRevision: identityRevision(), region: region, taxonomy: taxonomyEdition()
+        });
+      }
+      function scorecardAllYearsRead(region) {
+        var key = scorecardAllYearsKey(region);
+        var live = _scorecardAllYears[key];
+        var page = live && live.unchanged() ? live.value : _persistence.peekJson(key);
+        return window.BirdScorecard.allYearsValid(page, region, todayStr())
+          && page.taxonomyEdition === taxonomyEdition() ? page : null;
+      }
+      function buildScorecardAllYearsInject(region) {
+        return '(function(){try{var parse=' + window.BirdScorecard.parseAllYears.toString() + ';'
+          + 'var H=document.documentElement?document.documentElement.outerHTML:"";var R=parse(H);'
+          + 'var U=new URL(location.href),want=' + JSON.stringify(region) + ';'
+          + 'var onPage=U.origin==="https://ebird.org"&&decodeURIComponent(U.pathname).replace(/\\/+$/,"")'
+          + '==="/region/"+want+"/bird-list"&&!Array.from(U.searchParams.keys()).some(function(k){return k!=="rank";})'
+          + '&&U.searchParams.getAll("rank").length<=1&&(!U.searchParams.has("rank")||U.searchParams.get("rank")==="mrec");'
+          + 'var M={detail:{__ebird:true,kind:"scorecardAllYears",ok:!!(onPage&&R.valid&&R.source.region===want),data:R}};'
+          + 'if(window.mobileApp&&typeof window.mobileApp.postMessage==="function")window.mobileApp.postMessage(M);'
+          + 'else{var h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.messageHandler;'
+          + 'if(h&&typeof h.postMessage==="function")h.postMessage(M);}}catch(e){}})();';
+      }
+      async function scorecardAllYearsLoad(region, force, current, status) {
+        var key = scorecardAllYearsKey(region), owner = gbifOwner(), edition = taxonomyEdition();
+        function owned() { return current() && owner === gbifOwner() && edition === taxonomyEdition(); }
+        await _persistence.getJson(key, { migrate: true, shouldWrite: owned });
+        if (!owned()) throw new Error('Regional all-years load was superseded.');
+        var saved = scorecardAllYearsRead(region);
+        if (!force && saved && saved.readAt
+            && new Date(saved.readAt).toDateString() === new Date().toDateString()
+            && Date.parse(saved.readAt) <= Date.now()) return saved;
+        var url = 'https://ebird.org/region/' + encodeURIComponent(region) + '/bird-list';
+        var page;
+        try {
+          page = window.BirdScorecard.parseAllYears(await fetchPublicHTML(url));
+          if (!window.BirdScorecard.allYearsValid(page, region, todayStr())) throw new Error('All-years source is not qualified.');
+        } catch (error) {
+          if (!owned()) throw new Error('Regional all-years load was superseded.');
+          if (!ibAvail()) throw error;
+          status('Reading the complete all-years Last Observed page in your eBird session…');
+          page = await captureEbird({ kind: 'scorecardAllYears', url: url, alive: owned,
+            buildInject: function () { return buildScorecardAllYearsInject(region); },
+            injectAttempts: 240, revealAfterDelay: false, onStatus: status });
+        }
+        if (!owned()) throw new Error('Regional all-years load was superseded.');
+        if (!window.BirdScorecard.allYearsValid(page, region, todayStr())) throw new Error('Regional all-years membership is incomplete.');
+        var value = {
+          valid: true, evidenceComplete: true, countingBasis: page.countingBasis,
+          declared: page.declared, source: {
+            region: page.source.region, kind: page.source.kind,
+            url: page.source.url, updatedAt: page.source.updatedAt
+          }, taxonomyEdition: edition,
+          readAt: new Date().toISOString(),
+          rows: page.rows.map(function (row) {
+            return { code: row.code, name: row.name, date: row.date, sensitive: !!row.sensitive };
+          })
+        };
+        var unchanged = _persistence.versionJson(key);
+        var stored = await _persistence.putJson(key, value, { track: true, shouldWrite: owned });
+        if (owned() && (stored ? _persistence.isJsonCurrent(key, value) : unchanged())) {
+          _scorecardAllYears[key] = { value: value, unchanged: _persistence.versionJson(key) };
+        }
+        return owned() ? value : null;
+      }
+      function scorecardGroupsValid(reference) {
+        return !!(reference && reference.edition === taxonomyEdition() && !taxonomyReferenceDue()
+          && reference.referenceDigest === _taxonomyMeta.referenceDigest
+          && Number.isFinite(reference.at) && reference.at <= Date.now()
+          && Date.now() - reference.at < TAXONOMY_CHECK_MS && reference.byCode
+          && Object.keys(reference.byCode).length
+          && Object.keys(reference.byCode).every(function (code) {
+            var row = reference.byCode[code];
+            return row && typeof row.sci === 'string' && row.sci
+              && typeof row.official === 'string' && row.official && typeof row.label === 'string' && row.label;
+          }));
+      }
+      async function scorecardLoadGroups(current, force) {
+        if (!current() || !_taxonomyModel || taxonomyReferenceDue()) return;
+        if (!force && scorecardGroupsValid(_scorecardGroupReference)) return;
+        var owner = gbifOwner(), edition = taxonomyEdition(), digest = _taxonomyMeta.referenceDigest;
+        var key = 'bc_scorecard_groups_v1:' + edition;
+        function owned() {
+          return current() && owner === gbifOwner() && edition === taxonomyEdition()
+            && _taxonomyMeta && digest === _taxonomyMeta.referenceDigest && !taxonomyReferenceDue();
+        }
+        var saved = await _persistence.getJson(key, { migrate: true, shouldWrite: owned });
+        if (!owned()) return;
+        if (!force && scorecardGroupsValid(saved)) { _scorecardGroupReference = saved; return; }
+        var before = window.BirdTaxonomy.latestEdition(await ebird('ref/taxonomy/versions', false, true));
+        if (!owned() || before !== edition) throw new Error('Official groups require the current checked taxonomy edition.');
+        var parts = await Promise.all([
+          ebird('ref/sppgroup/ebird', false, true),
+          ebird('ref/taxonomy/ebird?fmt=json&cat=species&version=' + encodeURIComponent(edition), false, true)
+        ]);
+        if (!owned()) return;
+        var after = window.BirdTaxonomy.latestEdition(await ebird('ref/taxonomy/versions', false, true));
+        if (!owned() || before !== after || parts[1].length < 9000) throw new Error('Official group reference changed or is incomplete.');
+        var reference = window.BirdScorecard.createGroups(parts[1], parts[0], edition);
+        reference.at = Date.now(); reference.referenceDigest = digest;
+        await _persistence.putJson(key, reference, { track: true, shouldWrite: owned });
+        if (owned()) _scorecardGroupReference = reference;
       }
       function scorecardAnnualValid(page, region, year) {
         return firstYearSourceMatches(page, region, year, true)
@@ -50381,7 +50493,9 @@
           + page.declared + ' regional species (published totals)';
       }
       function scorecardModel(page, personal, region, year, common) {
-        if (!scorecardAnnualValid(page, region, year)) return null;
+        var allYears = page && page.source && page.source.kind === 'all-years-last';
+        if (!(allYears ? window.BirdScorecard.allYearsValid(page, region, todayStr())
+          && page.taxonomyEdition === taxonomyEdition() : scorecardAnnualValid(page, region, year))) return null;
         var known = 0, unknown = 0;
         var rows = page.rows.map(function (row) {
           var member = personalMembership(personal, row.code, row.name);
@@ -50391,10 +50505,12 @@
             common: !row.sensitive && common && common.region === region
               && common.day === todayStr() ? common.counts[row.code] || 0 : null });
         });
-        var complete = personal.complete && !personal.stale && !unknown;
+        var stale = !!personal.stale || allYears && (!page.readAt
+          || new Date(page.readAt).toDateString() !== new Date().toDateString() || Date.parse(page.readAt) > Date.now());
+        var complete = personal.complete && !stale && !unknown;
         return { rows: rows, seen: complete ? known : null, known: known, unknown: unknown,
           total: rows.length, percent: complete && rows.length ? 100 * known / rows.length : null,
-          stale: !!personal.stale, savedAt: personal.savedAt || '' };
+          stale: stale, savedAt: personal.savedAt || '' };
       }
       function scorecardCoverage(rows, personalComplete) {
         var known = rows.filter(function (row) { return row.seen === true; }).length;
@@ -50414,14 +50530,6 @@
           })
         };
       }
-      function scorecardFamily(row) {
-        if (!_taxonomyModel || taxonomyReferenceDue() || !_spuhModel
-            || _taxonomyUnresolved[row.code]) return '';
-        var canonical = _taxonomyModel.byCode[row.code], family = _spuhModel.speciesRow(row.code);
-        return canonical && canonical.category === 'species' && family && family.code === row.code
-          && family.sci === canonical.sci && /^[A-Z][a-z]+idae$/.test(family.familySci || '')
-          ? family.familySci : '';
-      }
       function scorecardHeat(fraction) {
         var value = Math.max(0, Math.min(1, fraction)), warm = value > 0.5;
         var from = warm ? [119, 119, 119] : [0, 114, 178];
@@ -50431,9 +50539,10 @@
           return Math.round(channel + (to[i] - channel) * mix);
         }).join(',') + ')';
       }
-      function scorecardMetric(label, coverage, key) {
+      function scorecardMetric(label, coverage, key, compact) {
         var fraction = coverage.total && coverage.seen != null ? coverage.seen / coverage.total : null;
-        var value = fraction == null ? 'Unavailable'
+        var value = compact ? (coverage.seen == null ? '?' : coverage.seen) + '/' + coverage.total
+          : fraction == null ? 'Unavailable'
           : coverage.seen + '/' + coverage.total + ' · ' + (fraction * 100).toFixed(1) + '%'
             + (fraction === 1 ? ' · Complete' : fraction >= 0.9 ? ' · Near' : '');
         return '<div class="scorecard-metric" data-scorecard-metric="' + esc(key) + '"><strong>'
@@ -50512,67 +50621,86 @@
           _scorecardScrollObservers = [];
         }
         clearScrolling();
-        var personalScope = Object.assign({}, scope, { targetPeriod: 'year:' + year });
+        var allYears = _scorecardMode === 'alltime' || _scorecardMode === 'rolling';
+        var mode = _scorecardMode;
+        var labels = { year: String(year), alltime: 'All time', rolling: 'Last 365 days', recent: 'Recent (14 days)' };
+        var label = labels[mode], title = mode === 'year' ? year + ' Coverage'
+          : mode === 'alltime' ? 'All-time Coverage' : mode === 'rolling' ? 'Last 365 days Coverage' : 'Recent Coverage';
+        if (allYears) page = scorecardAllYearsRead(scope.effectiveRegion);
+        else if (!scorecardAnnualValid(page, scope.effectiveRegion, year)) page = null;
+        var personalScope = Object.assign({}, scope, { targetPeriod: allYears ? 'all' : 'year:' + year });
         var personal = scorecardPersonalEvidence(personalScope);
         var model = scorecardModel(page, personal, scope.effectiveRegion, year, common);
-        host.innerHTML = '<p class="scorecard-scope">' + esc(scope.label) + ' · ' + year
-          + ' year to date</p><p class="scorecard-participants hint"></p>';
-        renderScopedParticipants(host.querySelector('.scorecard-participants'), scope.effectiveRegion, String(year),
-          function () { return scopeCurrent(scope); });
-        if (!model) {
-          host.insertAdjacentHTML('beforeend', '<p>No verified annual regional list is available yet. '
-            + 'Refresh to read the matching eBird Last Observed page. An unreadable page is not zero birds.</p>');
-          return;
+        var available = !!model, recent = null, windowComplete = true;
+        if (!model) model = { rows: [], seen: null, percent: null, unknown: 0, stale: false };
+        if (mode === 'recent' || mode === 'rolling') {
+          recent = window.BirdScorecard.windowRows(model.rows, todayStr(), mode === 'rolling' ? 365 : 14);
+          windowComplete = mode !== 'recent' || recent.start.slice(0, 4) === recent.end.slice(0, 4);
+          model.rows = recent.rows;
+          if (!windowComplete) { available = false; model.rows = []; }
         }
-        var complete = model.seen != null, recent = scorecardRecent(model.rows, todayStr());
-        var annualCoverage = scorecardCoverage(model.rows, complete);
-        var recentCoverage = scorecardCoverage(recent.rows, complete && recent.completeWindow);
+        var complete = available && personal.complete && !model.stale && windowComplete;
+        var coverage = scorecardCoverage(model.rows, complete);
+        model.percent = coverage.total && coverage.seen != null ? 100 * coverage.seen / coverage.total : null;
+        var reference = scorecardGroupsValid(_scorecardGroupReference) ? _scorecardGroupReference : null;
+        var catalog = window.BirdScorecard.catalog(model.rows, reference,
+          _taxonomyModel && !taxonomyReferenceDue() ? _taxonomyModel.byCode : null);
         var families = Object.create(null), unclassified = 0;
-        model.rows.forEach(function (row) {
-          row.family = scorecardFamily(row);
-          if (!row.family) { unclassified++; return; }
-          (families[row.family] || (families[row.family] = [])).push(row);
+        catalog.forEach(function (group) {
+          families[group.key] = group.rows;
+          group.rows.forEach(function (row) { row.family = group.key === 'unclassified' ? '' : group.key; });
+          if (group.key === 'unclassified') unclassified = group.rows.length;
         });
-        var familyKeys = Object.keys(families);
-        var familyCatalog = familyKeys.map(function (key) {
-          var preferred = SCORECARD_FAMILIES.find(function (family) { return family[1] === key; });
-          var names = Array.from(new Set(families[key].map(function (row) {
-            return String(_spuhModel.speciesRow(row.code).familyCom || '').trim();
-          }).filter(Boolean)));
-          return [preferred ? preferred[0] : names.length === 1 ? names[0] : key, key];
+        var familyCatalog = catalog.filter(function (group) { return group.key !== 'unclassified'; })
+          .map(function (group) { return [group.label, group.key]; });
+        var completed = familyCatalog.filter(function (group) {
+          return complete && families[group[1]].every(function (row) { return row.seen === true; });
         });
-        var familyNames = familyCatalog.map(function (family) { return family[0]; });
-        familyCatalog.forEach(function (family) {
-          if (familyNames.filter(function (name) { return name === family[0]; }).length > 1) {
-            family[0] += ' (' + family[1] + ')';
-          }
-        });
-        familyCatalog.sort(function (a, b) { return a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]); });
-        var breadth = { total: familyKeys.length, seen: complete ? familyKeys.filter(function (family) {
-          return families[family].some(function (row) { return row.seen === true; });
-        }).length : null };
+        var unfinished = familyCatalog.filter(function (group) { return completed.indexOf(group) < 0; });
+        host.innerHTML = '<p class="scorecard-scope">' + esc(scope.label) + ' · ' + esc(label)
+          + '</p><p class="scorecard-participants hint"></p>';
+        renderScopedParticipants(host.querySelector('.scorecard-participants'), scope.effectiveRegion, allYears ? 'AAAA' : String(year),
+          function () { return scopeCurrent(scope); });
         host.insertAdjacentHTML('beforeend', '<div class="scorecard-summary">'
           + '<div class="scorecard-heading"><h3>Scorecard</h3><button id="scorecardInfo" type="button" class="secondary">Info</button></div>'
-          + '<strong>' + (model.percent == null ? 'Score unavailable' : model.percent.toFixed(1) + '%') + '</strong>'
-          + '<span>Annual coverage</span>'
-          + scorecardMetric('Year', annualCoverage, 'annual')
-          + scorecardMetric('Recent 14 days · known dates', recentCoverage, 'recent')
-          + scorecardMetric('Family breadth · classified families', breadth, 'breadth')
-          + '<div class="scorecard-families">' + familyCatalog.map(function (family) {
-            return scorecardMetric(family[0], scorecardCoverage(families[family[1]] || [], complete), family[1]);
-          }).join('') + '</div></div>'
-          + '<p class="hint">Recent regional reports: ' + esc(recent.start) + ' to ' + esc(recent.end)
-          + ' inclusive; ' + recent.unknown + ' withheld/unknown dates excluded from the known-dated pool.'
-          + (!recent.completeWindow ? ' Recent score unavailable: prior-year coverage is not established.' : '')
-          + ' ' + unclassified + ' unclassified species excluded from family metrics.'
-          + (model.stale ? ' Saved personal snapshot; refresh needed.' : '')
-          + ' Regional source read ' + esc(page.readAt ? fmtDateTime(page.readAt) : 'this session') + '.</p>'
-          + (!personal.complete ? '<p class="hint">Verify identity, official taxonomy and your matching regional Year List in Settings.</p>'
+          + '<div class="scorecard-modes" role="group" aria-label="Coverage period">'
+          + ['year', 'alltime', 'rolling', 'recent'].map(function (period) {
+            return '<button type="button" data-scorecard-mode="' + period + '" aria-pressed="' + (mode === period)
+              + '">' + esc(labels[period]) + (mode === period ? ' \u2713' : '') + '</button>';
+          }).join('') + '</div>'
+          + '<strong' + (model.percent == null ? ' class="scorecard-unavailable"' : '') + '>'
+          + (model.percent == null ? 'Score unavailable' : model.percent.toFixed(1) + '%') + '</strong>'
+          + scorecardMetric(title, coverage, mode === 'year' ? 'annual' : mode)
+          + '<p class="hint">' + esc(allYears ? 'Personal regional Life List; no January 1 reset.'
+            : 'Personal regional ' + year + ' Year List.') + (mode === 'rolling' || mode === 'recent'
+              ? ' Regional report dates, not your personal sighting dates.' : '') + '</p>'
+          + (!available ? '<p class="hint">No verified ' + (allYears ? 'all-years' : 'annual')
+            + ' regional Last Observed list is available. Refresh to retry; annual birds are never substituted for all-years evidence.</p>' : '')
+          + (recent ? '<p class="hint">Regional reports: ' + esc(recent.start) + ' to ' + esc(recent.end)
+            + ' inclusive; ' + recent.unknown + ' withheld/unknown dates excluded from the known-dated pool.'
+            + (!windowComplete ? ' Recent score unavailable: prior-year coverage is not established.' : '') + '</p>' : '')
+          + '<h4>In progress · ' + esc(label) + ' (' + unfinished.length + ')</h4>'
+          + '<div class="scorecard-families">' + unfinished.map(function (family) {
+            return scorecardMetric(family[0], scorecardCoverage(families[family[1]], complete), family[1], true);
+          }).join('') + '</div>'
+          + (completed.length ? '<h4>Complete · ' + esc(label) + ' (' + completed.length + ')</h4>'
+            + completed.map(function (family) {
+              return '<div class="scorecard-complete" data-scorecard-metric="' + esc(family[1])
+                + '"><span class="scorecard-complete-mark" aria-label="Complete">\u2713</span><strong>'
+                + esc(family[0]) + '</strong><span>' + families[family[1]].length + '/' + families[family[1]].length + '</span></div>';
+            }).join('') : '') + '</div>'
+          + '<p class="hint">' + unclassified + ' unclassified species remain separate from classified group metrics.'
+          + (model.stale ? ' Saved evidence; refresh needed before a definitive score.' : '')
+          + (page ? ' Regional source read ' + esc(page.readAt ? fmtDateTime(page.readAt) : 'this session')
+            + (page.source && page.source.updatedAt ? '; source updated ' + esc(fmtDateTime(page.source.updatedAt)) : '') + '.' : '') + '</p>'
+          + (!personal.complete ? '<p class="hint">Verify identity, official taxonomy and your matching regional '
+            + (allYears ? 'Life' : 'Year') + ' List in Settings.</p>'
             + '<button id="scorecardSettings" type="button" class="secondary">Open personal-list Settings</button>' : '')
-          + '<h3>Checklist</h3><p class="hint">' + esc(scope.label) + ' · ' + year
-          + ' annual birds. Checked = seen this year; empty = unseen; ? = membership unknown. Read only. Dates are regional reports, not continued presence.</p>'
-          + '<label for="scorecardSearch">Search annual birds</label><input id="scorecardSearch" type="search" value="'
-          + esc(_scorecardSearch) + '" placeholder="Bird name">'
+          + '<h3>Checklist · ' + esc(label) + '</h3><p class="hint">' + esc(scope.label) + ' · ' + esc(label)
+          + ' regional pool. Checked = seen on your ' + (allYears ? 'Life' : 'Year')
+          + ' List; empty = unseen; ? = membership unknown. Read only. Slashes mark combined display groups, not taxonomic families.</p>'
+          + '<label for="scorecardSearch">Search birds or groups</label><input id="scorecardSearch" type="search" value="'
+          + esc(_scorecardSearch) + '" placeholder="Bird or group name"' + (!available ? ' disabled' : '') + '>'
           + '<div class="scorecard-controls">'
           + ToggleControls.group({ cls: 'scorecard-sort', label: 'Sort Region Checklist', options: [
               { label: 'Name', data: { 'scorecard-sort': 'name' }, pressed: _scorecardSort === 'name' },
@@ -50581,17 +50709,18 @@
           + ToggleControls.pressed({ id: 'scorecardUnseen', icon: '\uD83D\uDD0D', label: 'Unseen',
               ariaLabel: 'Show verified unseen birds only', pressed: _scorecardUnseen })
           + ToggleControls.pressed({ id: 'scorecardGroup', label: 'Group',
-              ariaLabel: 'Group checklist by scorecard family', pressed: _scorecardGrouped }) + '</div>'
+              ariaLabel: 'Group checklist by Scorecard display group', pressed: _scorecardGrouped }) + '</div>'
           + '<p id="scorecardMatches" role="status"></p><div id="scorecardBirds"></div>');
         function normalize(value) {
           return String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
             .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
         }
         function table(rows, limit, start) {
-          return '<table class="scorecard-table"><caption class="vh">Annual regional checklist</caption>'
+          return '<table class="scorecard-table"><caption class="vh">' + esc(label) + ' regional checklist</caption>'
             + '<colgroup><col style="width:26px"><col><col style="width:6.5em"></colgroup><tbody>'
             + rows.slice(start || 0, limit).map(function (row) {
-              var membership = row.seen === true ? 'Seen this year' : row.seen === false ? 'Unseen this year' : 'Membership unknown';
+              var membership = row.seen == null ? 'Membership unknown'
+                : (row.seen ? 'Seen' : 'Unseen') + (allYears ? ' on Life List' : ' this year');
               return '<tr data-scorecard-code="' + esc(row.code) + '"><td>'
                 + (row.seen == null ? '<span role="img" aria-label="Membership unknown">?</span>'
                   : '<input type="checkbox" disabled' + (row.seen ? ' checked' : '') + ' aria-label="' + membership + '">')
@@ -50609,16 +50738,20 @@
           var tokens = normalize(_scorecardSearch).split(' ').filter(Boolean);
           var rows = model.rows.filter(function (row) {
             return (!_scorecardUnseen || row.seen === false)
-              && tokens.every(function (token) { return normalize(row.name).indexOf(token) >= 0; });
+              && tokens.every(function (token) {
+                return normalize(row.name + ' ' + (row.group || '') + ' ' + (row.officialGroup || '')).indexOf(token) >= 0;
+              });
           }).sort(function (a, b) {
             return (_scorecardSort === 'name' ? 0
               : String(b.sensitive ? '' : b.date).localeCompare(String(a.sensitive ? '' : a.date)))
               || a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
           });
-          $('scorecardMatches').textContent = rows.length + ' matching annual birds'
-            + (model.unknown && _scorecardUnseen ? '; unknown memberships excluded' : '');
+          $('scorecardMatches').textContent = available ? rows.length + ' matching ' + label + ' birds'
+            + (model.unknown && _scorecardUnseen ? '; unknown memberships excluded' : '')
+            : 'Unavailable · no qualified ' + label + ' checklist';
           var target = $('scorecardBirds');
           target.innerHTML = '';
+          if (!available) { target.textContent = 'No qualified regional pool; this is not zero birds.'; return; }
           if (!rows.length) { target.textContent = 'No birds match.'; return; }
           function moreButton(parent, group, list, append) {
             stopScrolling(parent);
@@ -50668,7 +50801,9 @@
               if (!list.length) return;
               var details = document.createElement('details'), summary = document.createElement('summary');
               details.className = 'scorecard-group'; details.dataset.scorecardFamily = family[1];
-              summary.textContent = family[0] + ' · ' + list.length;
+              details.dataset.scorecardGroup = family[1];
+              var groupCoverage = scorecardCoverage(families[family[1]] || [], complete);
+              summary.textContent = family[0] + ' ' + (groupCoverage.seen == null ? '?' : groupCoverage.seen) + '/' + groupCoverage.total;
               var content = document.createElement('div');
               details.append(summary, content); target.appendChild(details);
               details.open = !!_scorecardGroups[family[1]];
@@ -50704,9 +50839,17 @@
         };
         $('scorecardGroup').onclick = function () {
           _scorecardGrouped = !_scorecardGrouped;
-          ToggleControls.syncPressed(this, { label: 'Group', ariaLabel: 'Group checklist by scorecard family', pressed: _scorecardGrouped });
+          ToggleControls.syncPressed(this, { label: 'Group', ariaLabel: 'Group checklist by Scorecard display group', pressed: _scorecardGrouped });
           paintChecklist();
         };
+        host.querySelectorAll('[data-scorecard-mode]').forEach(function (button) {
+          button.onclick = function () {
+            if (!current() || _scorecardMode === button.dataset.scorecardMode) return;
+            _scorecardMode = button.dataset.scorecardMode;
+            _scorecardGroups = {}; _scorecardGroupLimits = {}; _scorecardLimit = 20;
+            loadRegionScorecard(false);
+          };
+        });
         if ($('scorecardSettings')) $('scorecardSettings').onclick = function () { showSection('settingsPanel'); };
         host.querySelectorAll('[data-scorecard-sort]').forEach(function (button) {
           button.onclick = function () {
@@ -50718,6 +50861,10 @@
             button.focus({ preventScroll: true });
           };
         });
+        if (!available) host.querySelectorAll('.scorecard-controls button').forEach(function (button) { button.disabled = true; });
+        if (normalize(_scorecardSearch)) familyCatalog.concat([['Unclassified', 'unclassified']]).forEach(function (family) {
+          _scorecardGroups[family[1]] = true;
+        });
         paintChecklist();
       }
       function loadRegionScorecard(explicit) {
@@ -50727,18 +50874,25 @@
         }
         var scope = activeScope(), owner = gbifOwner(), run = ++_scorecardRun;
         var navigation = _navGeneration, cancellation = _workCancelGeneration;
-        var region = scope.effectiveRegion, key = scorecardKey(region);
+        var region = scope.effectiveRegion, key = scorecardKey(region), mode = _scorecardMode;
+        var allYears = mode === 'alltime' || mode === 'rolling';
         function current() {
           return run === _scorecardRun && scopeCurrent(scope) && owner === gbifOwner() && !_appUnloading
-            && navigation === _navGeneration && cancellation === _workCancelGeneration;
+            && navigation === _navGeneration && cancellation === _workCancelGeneration && mode === _scorecardMode;
         }
         function paint() {
           if (current()) renderScorecard(_scorecardAnnual[key], _scorecardCommon);
         }
         function status(message) { if (current()) $('scorecardStatus').textContent = message; }
-        var yearScope = Object.assign({}, scope, { targetPeriod: 'year:' + scope.year });
-        paint(); status('Reading annual regional birds and your exact regional Year List…');
-        var annual = _scorecardAnnual[key] && explicit !== true ? Promise.resolve(_scorecardAnnual[key])
+        var yearScope = Object.assign({}, scope, { targetPeriod: allYears ? 'all' : 'year:' + scope.year });
+        paint(); status(allYears ? 'Reading all-years regional birds and your exact regional Life List…'
+          : 'Reading annual regional birds and your exact regional Year List…');
+        var personal = ensurePersonalList(yearScope, explicit === true, status).catch(function () { return null; })
+          .then(function () { paint(); });
+        var annual = allYears ? personal.then(function () {
+          if (!current()) return null;
+          return scorecardAllYearsLoad(region, explicit === true, current, status).then(function (page) { paint(); return page; });
+        }) : _scorecardAnnual[key] && explicit !== true ? Promise.resolve(_scorecardAnnual[key])
           : firstYearFetch(region, current, status, true, true).then(function (page) {
               if (!current()) return null;
               if (!scorecardAnnualValid(page, region, scope.year)) throw new Error('Regional counted membership is incomplete.');
@@ -50746,28 +50900,26 @@
               page.taxonomyEdition = taxonomyEdition();
               _scorecardAnnual[key] = page; paint(); return page;
             });
-        var personal = ensurePersonalList(yearScope, explicit === true, status).catch(function () { return null; })
-          .then(function () { paint(); });
-        var taxonomy = personal.then(function () {
+        var taxonomy = Promise.allSettled([personal, annual]).then(function () {
           if (!current() || !_taxonomyModel || taxonomyReferenceDue()) return;
-          return loadSpuhModel().then(paint).catch(function () { paint(); });
+          return scorecardLoadGroups(current, explicit === true).then(paint).catch(function () { paint(); });
         });
         var acquisition = { current: current, paint: paint };
         _scorecardActive = acquisition;
         acquisition.promise = Promise.allSettled([annual, personal, taxonomy]).then(function (results) {
           if (!current()) return null;
-          if (_scorecardAnnual[key] && (!_scorecardAnnual[key].taxonomyEdition
+          if (!allYears && _scorecardAnnual[key] && (!_scorecardAnnual[key].taxonomyEdition
               || _scorecardAnnual[key].taxonomyEdition === taxonomyEdition())) {
             if (!_scorecardAnnual[key].taxonomyEdition) _scorecardAnnual[key].taxonomyEdition = taxonomyEdition();
             _scorecardAnnual[scorecardKey(region)] = _scorecardAnnual[key];
-          } else if (_scorecardAnnual[key]) {
+          } else if (!allYears && _scorecardAnnual[key]) {
             delete _scorecardAnnual[key];
           }
           paint();
           status(results[0].status === 'rejected'
             ? 'Regional list unavailable; refresh to retry. No empty list or definitive score was inferred.'
-            : 'Annual regional birds loaded. Recent known-date and classified-family coverage are labelled separately.');
-          return _scorecardAnnual[key] || null;
+            : (allYears ? 'All-years' : 'Annual') + ' regional birds loaded. Selected-period coverage uses its labelled personal list.');
+          return allYears ? scorecardAllYearsRead(region) : _scorecardAnnual[key] || null;
         }).finally(function () {
           if (_scorecardActive === acquisition) _scorecardActive = null;
         });
@@ -69152,11 +69304,18 @@
         parseFirstYearBirdList: parseFirstYearBirdList,
         firstYearSourceMatches: firstYearSourceMatches, buildFirstYearInject: buildFirstYearInject,
         scorecardModel: scorecardModel, scorecardAnnualValid: scorecardAnnualValid,
+        scorecardAllYearsKey: scorecardAllYearsKey, scorecardAllYearsRead: scorecardAllYearsRead,
+        scorecardAllYearsLoad: scorecardAllYearsLoad, buildScorecardAllYearsInject: buildScorecardAllYearsInject,
+        scorecardGroupsValid: scorecardGroupsValid,
+        setScorecardGroupReference: function (reference) { _scorecardGroupReference = reference; },
         scorecardRecent: scorecardRecent, scorecardHeat: scorecardHeat,
         scorecardCommonness: scorecardCommonness, renderScorecard: renderScorecard,
         loadRegionScorecard: loadRegionScorecard, rankRegionalPercentage: rankRegionalPercentage,
         renderScopedParticipants: renderScopedParticipants,
         setScorecardAnnual: function (region, page) { _scorecardAnnual[scorecardKey(region)] = page; },
+        setScorecardAllYears: function (region, page) {
+          _scorecardAllYears[scorecardAllYearsKey(region)] = { value: page, unchanged: function () { return true; } };
+        },
         firstYearKey: firstYearKey, firstYearUrl: firstYearUrl,
         firstYearContext: firstYearContext, firstYearRead: firstYearRead,
         firstYearWrite: firstYearWrite, firstYearFetch: firstYearFetch,

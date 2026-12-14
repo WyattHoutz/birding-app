@@ -22237,6 +22237,213 @@ function scorecardHtml(provisional=false) {
   const html=source.window.document.documentElement.outerHTML;source.window.close();return html;
 }
 
+function seedScorecardGroups(app, rows) {
+  const W=app.window,A=W.__app,groups=new Map(),taxa=[];
+  rows.filter(row=>row.scoreGroup).forEach((row,index)=>{
+    const bounds=groups.get(row.scoreGroup)||[];
+    bounds.push([index+1,index+1]);groups.set(row.scoreGroup,bounds);
+    taxa.push({speciesCode:row.code,sciName:row.sci,category:'species',taxonOrder:index+1});
+  });
+  const reference=W.BirdScorecard.createGroups(taxa,[...groups].map(([groupName,taxonOrderBounds])=>({
+    groupName,taxonOrderBounds
+  })),A.taxonomyEdition());
+  reference.at=W.Date.now();
+  reference.referenceDigest=JSON.parse(W.localStorage.getItem('bc_taxonomy_v1')).referenceDigest;
+  A.setScorecardGroupReference(reference);
+}
+
+function showAllScorecardRows(app) {
+  if(app.$('scorecardUnseen').getAttribute('aria-pressed')==='true')app.click(app.$('scorecardUnseen'));
+  if(app.$('scorecardGroup').getAttribute('aria-pressed')==='true')app.click(app.$('scorecardGroup'));
+}
+
+async function seedScorecardLife(app,codes) {
+  const W=app.window,A=W.__app,scope={...A.activeScope(),targetPeriod:'all'};
+  const owner=A.personalListOwner(scope),model=await A.taxonomyStore('get','identity:'+A.taxonomyEdition());
+  W.localStorage.setItem(A.bcReal(A.personalListKey(owner)),JSON.stringify({
+    owner,source:A.personalListUrl(owner),readAt:new W.Date().toISOString(),readDate:A.todayStr(),
+    codes,countableCodes:codes,escapeeCodes:[],rows:codes.map(code=>({code,name:model.byCode[code].name})),
+    declaredCount:codes.length,coverage:codes.length?'complete':'empty',unresolved:0,paginated:false
+  }));
+  assert.equal(A.personalListEvidence(scope,true).complete,true,'independent owned Life fixture is complete');
+}
+
+test('F1717 F1718 actual modes intersect independent Life evidence and preserve filters without annual fallback',async t=>{
+  let allYearsHtml=fs.readFileSync(path.join(__dirname,'fixtures','ebird-all-years.html'),'utf8'),allYearsReads=0;
+  const app=await boot({sample:false,fetch:url=>{
+    if(/\/bird-list$/.test(url)){allYearsReads++;return allYearsHtml;}
+    return /\/bird-list\?/.test(url)?scorecardHtml(true):[];
+  }});
+  t.after(()=>app.window.close());
+  const W=app.window,A=W.__app,annual=A.parseFirstYearBirdList(scorecardHtml(true),true);
+  allYearsHtml=allYearsHtml.replace('2026-12-12 08:00',A.todayStr()+' 08:00');
+  await seedSeen(app,['comnig'],null,arr(annual.rows));
+  await seedScorecardLife(app,['gyrfal','motpar']);
+  seedScorecardGroups(app,arr(annual.rows,(row,i)=>({...row,scoreGroup:i===0?'Nightjars':i===1?'Shorebirds':
+    i===2?'Owls':i===3?'Falcons and Caracaras':'Parrots'})));
+  A.showSection('sec-scorecardBtn',{load:false});await A.loadRegionScorecard(false);
+  const host=app.$('scorecardResults'),mode=name=>host.querySelector('[data-scorecard-mode="'+name+'"]');
+  assert.equal(mode('year').getAttribute('aria-pressed'),'true');
+  assert.equal(app.$('scorecardUnseen').getAttribute('aria-pressed'),'true');
+  assert.equal(app.$('scorecardGroup').getAttribute('aria-pressed'),'true');
+  assert.match(host.querySelector('[data-scorecard-metric="annual"]').textContent,/1\/5/);
+  assert.equal(allYearsReads,0,'default annual reader does not open a second native source');
+  app.$('scorecardSearch').value='nighthawk';
+  app.$('scorecardSearch').dispatchEvent(new W.Event('input',{bubbles:true}));
+  app.click(host.querySelector('[data-scorecard-sort="name"]'));
+  app.click(mode('alltime'));
+  await waitFor(()=>/2\/3/.test(host.querySelector('[data-scorecard-metric="alltime"]')?.textContent||''),'independent Life numerator');
+  assert.equal(app.$('scorecardSearch').value,'nighthawk');
+  assert.equal(app.$('scorecardUnseen').getAttribute('aria-pressed'),'true');
+  assert.equal(host.querySelector('[data-scorecard-sort="name"]').getAttribute('aria-pressed'),'true');
+  assert.deepEqual([...host.querySelectorAll('[data-scorecard-code]')].map(row=>row.dataset.scorecardCode),['comnig']);
+  assert.equal(host.querySelectorAll('[data-scorecard-metric="breadth"]').length,0);
+  const snapshot=A.scorecardAllYearsRead('US-WA');
+  assert.equal(snapshot.declared,3);assert.equal(A.scorecardAnnualValid(snapshot,'US-WA',new W.Date().getFullYear()),false);
+  assert.ok(snapshot.rows.every(row=>Object.keys(row).sort().join(',')==='code,date,name,sensitive'));
+  await A.loadRegionScorecard(false);
+  app.click(mode('rolling'));
+  await waitFor(()=>/0\/1/.test(host.querySelector('[data-scorecard-metric="rolling"]')?.textContent||''),'Life intersects only known-date rolling membership');
+  assert.match(host.textContent,/1 withheld\/unknown dates excluded/);
+  assert.match(host.textContent,/Life List/);
+  assert.deepEqual([...host.querySelectorAll('[data-scorecard-code]')].map(row=>row.dataset.scorecardCode),['comnig']);
+  await A.loadRegionScorecard(false);
+  app.click(mode('year'));
+  await waitFor(()=>/1\/5/.test(host.querySelector('[data-scorecard-metric="annual"]')?.textContent||''),'return restores annual numerator and denominator');
+  assert.equal(host.querySelectorAll('[data-scorecard-code]').length,0,'the annual seen bird is not an unseen Life bird');
+  await A.loadRegionScorecard(false);
+  assert.equal(allYearsReads,1,'fresh all-years evidence is reused across linked modes');
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1717 selecting All time acquires an absent Life List rather than reusing the Year List',async t=>{
+  const html=fs.readFileSync(path.join(__dirname,'fixtures','ebird-all-years.html'),'utf8');
+  const app=await boot({sample:false,fetch:url=>/\/bird-list$/.test(url)?html:/\/bird-list\?/.test(url)?scorecardHtml(true):[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,annual=A.parseFirstYearBirdList(scorecardHtml(true),true),reads=[];
+  A.applyCapturedIdentity({status:'ok',displayName:'Sample Observer',profileId:'fixtureA',evidence:'profile-heading'});
+  await seedSeen(app,['comnig'],null,arr(annual.rows));
+  seedScorecardGroups(app,arr(annual.rows,row=>({...row,scoreGroup:'Owls'})));
+  A.showSection('sec-scorecardBtn',{load:false});await A.loadRegionScorecard(false);
+  app.state.runtimeFetch=(url,init)=>{
+    url=String(url);
+    if(url.endsWith('/profile'))return Promise.resolve({ok:true,url:'https://ebird.org/profile/fixtureA',
+      text:async()=>'<div class="ProfileUser-infoColumn"><div class="ProfileUser-header"><h1>Sample Observer</h1></div></div>'});
+    if(/\/lifelist\//.test(url)){
+      reads.push(url);
+      return Promise.resolve({ok:true,url,text:async()=>ownedPersonalListFixture({period:'all',count:2,codes:['gyrfal','motpar']})});
+    }
+    return app.window.fetch(url,init);
+  };
+  app.click(app.$('scorecardResults').querySelector('[data-scorecard-mode="alltime"]'));
+  await A.loadRegionScorecard(false);
+  assert.ok(reads.length>0);
+  assert.ok(reads.every(url=>url==='https://ebird.org/lifelist/US-WA'),'only exact-region Life requests may fill All time');
+  assert.match(app.$('scorecardResults').querySelector('[data-scorecard-metric="alltime"]').textContent,/2\/3/);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1717 actual all-years owned capture rejects wrong locations and retired writes',{timeout:15000},async t=>{
+  const html=fs.readFileSync(path.join(__dirname,'fixtures','ebird-all-years.html'),'utf8');
+  const app=await boot({sample:false,indexedDB:new IDBFactory(),fetch:url=>/\/bird-list$/.test(url)?html:[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  for(const [url,accepted] of [
+    ['https://ebird.org/region/US-WA/bird-list',true],
+    ['https://ebird.org/region/US-WA/bird-list?rank=mrec',true],
+    ['https://ebird.org/region/US-WA/bird-list?yr=cur',false],
+    ['https://ebird.org/region/US-OR/bird-list',false],
+    ['https://example.com/region/US-WA/bird-list',false]
+  ]){
+    const browser=new JSDOM(html,{url,runScripts:'outside-only'});
+    try{
+      const messages=[];browser.window.mobileApp={postMessage:message=>messages.push(message)};
+      browser.window.eval(A.buildScorecardAllYearsInject('US-WA'));
+      assert.equal(messages.at(-1).detail.ok,accepted,url);
+    }finally{browser.window.close();}
+  }
+  let finish;
+  app.state.runtimeFetch=(url,init)=>/\/bird-list$/.test(String(url))
+    ?new Promise(resolve=>{finish=resolve;}):app.window.fetch(url,init);
+  let alive=true;
+  const pending=A.scorecardAllYearsLoad('US-WA',true,()=>alive,()=>{});
+  await waitFor(()=>finish,'held regional acquisition');
+  alive=false;finish({ok:true,status:200,text:async()=>html});
+  await assert.rejects(pending,/superseded/);
+  assert.equal(A.scorecardAllYearsRead('US-WA'),null,'a retired reader cannot seed the replacement cache');
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1717 saved all-years scope survives January without claiming a fresh score',async t=>{
+  const app=await boot({sample:false,indexedDB:new IDBFactory(),fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const W=app.window,A=W.__app,annual=A.parseFirstYearBirdList(scorecardHtml(true),true);
+  await seedSeen(app,['comnig'],null,arr(annual.rows));
+  const page=W.BirdScorecard.parseAllYears(fs.readFileSync(path.join(__dirname,'fixtures','ebird-all-years.html'),'utf8'));
+  page.taxonomyEdition=A.taxonomyEdition();page.readAt=new W.Date().toISOString();
+  A.setScorecardAllYears('US-WA',page);
+  const key=A.scorecardAllYearsKey('US-WA'),NativeDate=W.Date;
+  const next=Date.UTC(new NativeDate().getFullYear()+1,0,1,12);
+  const offset=next-NativeDate.now();
+  W.Date=class extends NativeDate{
+    constructor(...args){super(...(args.length?args:[NativeDate.now()+offset]));}
+    static now(){return NativeDate.now()+offset;}
+  };
+  assert.equal(A.scorecardAllYearsKey('US-WA'),key,'source identity is not an annual/day cache key');
+  assert.equal(A.scorecardAllYearsRead('US-WA'),page,'saved all-years evidence remains inspectable across January');
+  const saved=A.scorecardModel(page,{complete:true,stale:false,species:{comnig:1},needsProof:{}},'US-WA',new W.Date().getFullYear());
+  assert.equal(saved.stale,true);assert.equal(saved.seen,null);assert.equal(saved.percent,null);
+  A.setScorecardAllYears('US-WA',{...page,taxonomyEdition:'1900.0'});
+  assert.equal(A.scorecardAllYearsRead('US-WA'),null,'another taxonomy cannot reuse saved all-years membership');
+  A.setScorecardAllYears('US-WA',{...page,rows:[null,...page.rows.slice(1)]});
+  assert.equal(A.scorecardAllYearsRead('US-WA'),null,'malformed stored rows fail closed without throwing');
+  annual.source.year=new W.Date().getFullYear();
+  annual.rows.forEach(row=>{row.date=row.sensitive?'':A.todayStr();});
+  annual.readAt=new W.Date().toISOString();annual.taxonomyEdition=A.taxonomyEdition();
+  A.setScorecardAnnual('US-WA',annual);
+  A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(annual);
+  app.click(app.$('scorecardResults').querySelector('[data-scorecard-mode="recent"]'));
+  await A.loadRegionScorecard(false);
+  assert.match(app.$('scorecardResults').textContent,/prior-year coverage is not established/);
+  assert.equal(app.$('scorecardSearch').disabled,true,'January cannot expose a partial annual-only Recent checklist');
+  assert.equal(app.$('scorecardResults').querySelectorAll('[data-scorecard-code]').length,0);
+  W.Date=NativeDate;
+});
+
+test('F1717 actual native all-years fallback closes its owned source once and persists only qualified fields',async t=>{
+  const app=await boot({sample:false,indexedDB:new IDBFactory(),fetch:()=>'<html>anubis_challenge</html>'});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,handlers={},pages=[],html=fs.readFileSync(path.join(__dirname,'fixtures','ebird-all-years.html'),'utf8');
+  let code='',closed=0,opened=0,removed=0;
+  app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+    addListener(name,fn){handlers[name]=fn;return{remove(){removed++;}};},
+    openWebView(options){
+      opened++;const page=new JSDOM(html,{url:options.url,runScripts:'outside-only'});pages.push(page);
+      page.window.mobileApp={postMessage(message){handlers.messageFromWebview({id:'all-years-owned',detail:message.detail});}};
+      setTimeout(()=>handlers.browserPageLoaded({id:'all-years-owned'}),0);
+      return Promise.resolve({id:'all-years-owned'});
+    },
+    hide(){},show(){},
+    close(options){assert.equal(options.id,'all-years-owned');closed++;return Promise.resolve();},
+    executeScript(options){code=options.code;return Promise.resolve();}
+  }}};
+  t.after(()=>pages.forEach(page=>page.window.close()));
+  const pending=A.scorecardAllYearsLoad('US-WA',true,()=>true,()=>{});
+  await waitFor(()=>code,'actual owned all-years injection');
+  pages[0].window.eval(code);
+  const page=await pending;
+  assert.equal(page.declared,3);assert.equal(page.source.kind,'all-years-last');
+  const persisted=readPersistedFixture(app.window,A.scorecardAllYearsKey('US-WA'));
+  assert.equal(persisted.declared,3,'the qualified source is written durably, not only kept in live memory');
+  assert.equal(persisted.source.kind,'all-years-last');
+  assert.equal(closed,1);assert.equal(opened,1);assert.ok(removed>0);
+  assert.ok(page.rows.every(row=>Object.keys(row).sort().join(',')==='code,date,name,sensitive'));
+  assert.equal((await A.scorecardAllYearsLoad('US-WA',false,()=>true,()=>{})).declared,3);
+  assert.equal(opened,1,'same-day qualified persisted evidence does not reopen a native browser');
+  assert.equal(closed,1);
+  assert.deepEqual(app.state.errors,[]);
+});
+
 test('F1699 actual annual-last parser and native capture reconcile counted categories without reusing first dates',async t=>{
   let html=scorecardHtml(true);
   const app=await boot({sample:false,fetch:url=>/\/bird-list\?/.test(url)?html:[]});
@@ -22373,6 +22580,9 @@ test('F1699 F1711 actual scorecard honors official membership, annual checklist 
   const common={region:'US-WA',day:A.todayStr(),counts:{comnig:8,brdowl:5,tersan:1,gyrfal:99}};
   A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page,common);
   assert.match(app.$('scorecardResults').querySelector('.scorecard-summary').textContent,/25.0%.*1\/4/s);
+  assert.equal(app.$('scorecardGroup').getAttribute('aria-pressed'),'true');
+  assert.equal(app.$('scorecardUnseen').getAttribute('aria-pressed'),'true');
+  showAllScorecardRows(app);
   const codes=()=>[...app.$('scorecardResults').querySelectorAll('[data-scorecard-code]')].map(row=>row.dataset.scorecardCode);
   assert.deepEqual(codes(),['tersan','comnig','brdowl','gyrfal']);
   assert.match(app.$('scorecardResults').querySelector('[data-scorecard-code="gyrfal"]').textContent,/Withheld/);
@@ -22399,22 +22609,21 @@ test('F1699 F1711 actual scorecard honors official membership, annual checklist 
   assert.equal(saved.percent,null);
 });
 
-test('F1711 actual scorecard keeps uncertain families and personal membership distinct and owns Info focus',async t=>{
+test('F1711 F1718 actual scorecard keeps uncertain display groups and personal membership distinct and owns Info focus',async t=>{
   const app=await boot({sample:false});t.after(()=>app.window.close());
   const A=app.window.__app,W=app.window,page=A.parseFirstYearBirdList(scorecardHtml(),true);
   page.rows=arr(page.rows,(row,i)=>({...row,code:'familybird'+i,
     name:'Synthetic family bird '+i,sci:'Synthetic species '+i}));
-  const taxa=page.rows,families=['Caprimulgidae','Scolopacidae','Strigidae','Falconidae'];
+  const taxa=page.rows,groups=['Nightjars','Shorebirds','Owls','Falcons and Caracaras'];
   await seedSeen(app,['familybird0'],null,taxa);
   page.readAt=new W.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
   function reference(mismatch){
-    A.setSpuhModel(W.Spuh.create(W.Spuh.packTaxonomy(taxa.map((row,i)=>({
-      speciesCode:row.code,comName:row.name,sciName:mismatch && i===1?'Different identity':row.sci,
-      category:'species',familySciName:families[i],familyComName:families[i]
-    })))));
+    seedScorecardGroups(app,taxa.map((row,i)=>({...row,scoreGroup:groups[i],
+      sci:mismatch && i===1?'Different identity':row.sci})));
   }
   A.showSection('sec-scorecardBtn',{load:false});reference(false);A.renderScorecard(page);
-  const metric=()=>app.$('scorecardResults').querySelector('[data-scorecard-metric="Scolopacidae"]');
+  showAllScorecardRows(app);
+  const metric=()=>app.$('scorecardResults').querySelector('[data-scorecard-metric="Shorebirds"]');
   assert.match(metric().textContent,/0\/1/,'fresh exact source family is measurable');
   reference(true);A.renderScorecard(page);
   assert.equal(metric(),null,'scientific identity mismatch cannot create a family bar');
@@ -22446,59 +22655,57 @@ test('F1711 actual scorecard keeps uncertain families and personal membership di
   assert.deepEqual(app.state.errors,[]);
 });
 
-test('F1716 actual Scorecard pairs every qualified family bar with a lazy searchable group',async t=>{
+test('F1716 F1718 actual Scorecard pairs every qualified display bar with a lazy searchable group',async t=>{
   const app=await boot({sample:false});t.after(()=>app.window.close());
   const A=app.window.__app,W=app.window,page=A.parseFirstYearBirdList(scorecardHtml(),true);
   const families=[
-    ['Tyrannidae','Tyrant Flycatchers'],['Strigidae','Owls'],['Tytonidae','Barn-Owls'],
-    ['Parulidae','New World Warblers'],['Fringillidae','Finches'],['Troglodytidae','Wrens'],
-    ['Icteridae','Blackbirds and Orioles']
+    ['Flycatchers','Tyrant Flycatchers: Pewees, Kingbirds, and Allies'],['Owls','Owls'],['Tropicbirds','Tropicbirds'],
+    ['Warblers / Chat','Wood-Warblers'],['Sparrows / Finches / Pipits / Longspurs','Finches, Euphonias, and Allies'],
+    ['Chickadees / Wrens / Allies','Wrens'],['Blackbirds / Cardinals / Allies','Blackbirds']
   ];
   page.rows=families.flatMap((family,index)=>Array.from({length:index===0?45:index===1?31:1},(_,bird)=>({
     code:'expanded'+index+'bird'+bird,name:family[1]+' Bird '+String(bird).padStart(2,'0'),
     sci:'Synthetic family '+index+' species '+bird,date:A.todayStr(),sensitive:false,
-    familyKey:family[0],familyLabel:family[1]
+    familyKey:family[0],familyLabel:family[1],scoreGroup:family[1]
   }))).concat([{code:'expandedunknown',name:'Unresolved Bird',sci:'Unknown identity',
     date:A.todayStr(),sensitive:false}]);
   page.declared=page.rows.length;
   await seedSeen(app,page.rows.slice(0,20).map(row=>row.code),null,page.rows);
-  A.setSpuhModel(W.Spuh.create(W.Spuh.packTaxonomy(page.rows.filter(row=>row.familyKey).map(row=>({
-    speciesCode:row.code,comName:row.name,sciName:row.sci,category:'species',
-    familySciName:row.familyKey,familyComName:row.familyLabel
-  })))));
+  seedScorecardGroups(app,page.rows);
   page.readAt=new W.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
   A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page);
   const host=app.$('scorecardResults');
   assert.equal(host.querySelectorAll('.scorecard-families [data-scorecard-metric]').length,families.length);
-  app.click(app.$('scorecardGroup'));
+  assert.equal(app.$('scorecardGroup').getAttribute('aria-pressed'),'true');
+  app.click(app.$('scorecardUnseen'));
   assert.equal(host.querySelectorAll('[data-scorecard-code]').length,0,'closed families stay lazy');
-  for(const [key,label] of families){
+  for(const [key] of families){
     const metric=host.querySelector('[data-scorecard-metric="'+key+'"]');
     const group=host.querySelector('[data-scorecard-family="'+key+'"]');
     assert.ok(metric && group,'every classified family gets both views: '+key);
-    assert.equal(metric.querySelector('strong').textContent,label);
-    assert.match(group.querySelector('summary').textContent,new RegExp(label));
+    assert.equal(metric.querySelector('strong').textContent,key);
+    assert.ok(group.querySelector('summary').textContent.startsWith(key+' '));
   }
   assert.equal(host.querySelector('[data-scorecard-family="other"]'),null);
   assert.ok(host.querySelector('[data-scorecard-family="unclassified"]'));
-  const flycatchers=host.querySelector('[data-scorecard-family="Tyrannidae"]');
+  const flycatchers=host.querySelector('[data-scorecard-family="Flycatchers"]');
   flycatchers.open=true;
   await waitFor(()=>flycatchers.querySelectorAll('[data-scorecard-code]').length===20,'new family mounts a bounded batch');
   app.click(flycatchers.querySelector('[data-scorecard-more]'));
-  const owls=host.querySelector('[data-scorecard-family="Strigidae"]');owls.open=true;
+  const owls=host.querySelector('[data-scorecard-family="Owls"]');owls.open=true;
   await waitFor(()=>owls.querySelectorAll('[data-scorecard-code]').length===20,'another family starts its own batch');
   app.click(owls.querySelector('[data-scorecard-more]'));
   assert.equal(owls.querySelectorAll('[data-scorecard-code]').length,31);
   assert.equal(flycatchers.querySelectorAll('[data-scorecard-code]').length,40,'family limits remain independent');
   app.click(app.$('scorecardUnseen'));
-  assert.match(host.querySelector('[data-scorecard-family="Tyrannidae"] summary').textContent,/25$/);
-  assert.match(host.querySelector('[data-scorecard-metric="Tyrannidae"]').textContent,/20\/45/,
+  assert.match(host.querySelector('[data-scorecard-family="Flycatchers"] summary').textContent,/20\/45$/);
+  assert.match(host.querySelector('[data-scorecard-metric="Flycatchers"]').textContent,/20\/45/,
     'filtering the checklist does not redefine the regional family coverage denominator');
   app.$('scorecardSearch').value='Owls';
   app.$('scorecardSearch').dispatchEvent(new W.Event('input',{bubbles:true}));
-  await waitFor(()=>host.querySelectorAll('details[open] [data-scorecard-code]').length===21,'search opens bounded batches in both matching owl families');
+  await waitFor(()=>host.querySelectorAll('details[open] [data-scorecard-code]').length===20,'search opens a bounded batch in the matching official owl group');
   assert.deepEqual([...host.querySelectorAll('details')].map(node=>node.dataset.scorecardFamily).sort(),
-    ['Strigidae','Tytonidae']);
+    ['Owls']);
   assert.deepEqual(app.state.errors,[]);
 });
 
@@ -22516,12 +22723,10 @@ test('F1716 infinite checklist preserves mounted focus, collapsed progress and r
   }));
   page.declared=page.rows.length;
   await seedSeen(app,[],null,page.rows);
-  A.setSpuhModel(W.Spuh.create(W.Spuh.packTaxonomy(page.rows.map(row=>({
-    speciesCode:row.code,comName:row.name,sciName:row.sci,category:'species',
-    familySciName:'Tyrannidae',familyComName:'Tyrant Flycatchers'
-  })))));
+  seedScorecardGroups(app,page.rows.map(row=>({...row,scoreGroup:'Tyrant Flycatchers: Pewees, Kingbirds, and Allies'})));
   page.readAt=new W.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
   A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page);
+  app.click(app.$('scorecardGroup'));
   const host=app.$('scorecardResults'),count=()=>host.querySelectorAll('[data-scorecard-code]').length;
   const latest=()=>{
     const observer=[...observers].reverse().find(item=>item.target && item.target.isConnected && !item.disconnected);
@@ -22543,7 +22748,7 @@ test('F1716 infinite checklist preserves mounted focus, collapsed progress and r
   assert.equal(host.querySelector('[data-scorecard-more]'),null,'a complete finite source stops scrolling');
   app.click(app.$('scorecardGroup'));
   assert.equal(count(),0);
-  const group=host.querySelector('[data-scorecard-family="Tyrannidae"]');group.open=true;
+  const group=host.querySelector('[data-scorecard-family="Flycatchers"]');group.open=true;
   await waitFor(()=>count()===20,'group starts with its own limit');
   const grouped=latest();enter(grouped);assert.equal(count(),40);
   group.open=false;await waitFor(()=>count()===0,'collapse releases mounted group rows');
@@ -22590,18 +22795,21 @@ test('F1711 production annual checklist searches 800 identities, bounds family p
     speciesCode:row.code,comName:row.name,sciName:row.sci,category:'species',
     familySciName:i<40?'Anatidae':i<400?'Passerellidae':'Picidae',familyComName:'Synthetic family'
   }));
-  A.setSpuhModel(app.window.Spuh.create(app.window.Spuh.packTaxonomy(taxa)));
+  seedScorecardGroups(app,taxa.map((row,i)=>({code:row.speciesCode,sci:row.sciName,
+    scoreGroup:i<40?'Waterfowl':i<400?'New World Sparrows':'Woodpeckers'})));
   page.readAt=new app.window.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
   A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page);
+  showAllScorecardRows(app);
   const host=app.$('scorecardResults'),codes=()=>[...host.querySelectorAll('[data-scorecard-code]')].map(row=>row.dataset.scorecardCode);
   const search=value=>{
     app.$('scorecardSearch').value=value;
     app.$('scorecardSearch').dispatchEvent(new app.window.Event('input',{bubbles:true}));
   };
   assert.match(host.querySelector('[data-scorecard-metric="annual"]').textContent,/400\/800.*50.0%/);
-  const duckMetric=host.querySelector('[data-scorecard-metric="Anatidae"]');
+  const duckMetric=host.querySelector('[data-scorecard-metric="Waterfowl"]');
   assert.ok(duckMetric,'qualified family membership creates its coverage bar');
-  assert.match(duckMetric.textContent,/40\/40.*Complete/);
+  assert.match(duckMetric.textContent,/40\/40/);
+  assert.ok(duckMetric.querySelector('[aria-label="Complete"]'));
   assert.match(host.textContent,/1 unclassified species/);
   assert.equal(codes().length,20);
   assert.ok(app.$('scorecardMore'),'full-pool matching retains the annual pagination action');
@@ -22615,7 +22823,7 @@ test('F1711 production annual checklist searches 800 identities, bounds family p
   assert.equal(host.querySelector('details').dataset.scorecardFamily,'unclassified');
   search('');
   assert.equal(codes().length,0,'clearing search collapses all groups without mounting 800 rows');
-  const ducks=host.querySelector('[data-scorecard-family="Anatidae"]');
+  const ducks=host.querySelector('[data-scorecard-family="Waterfowl"]');
   ducks.open=true;
   await waitFor(()=>ducks.querySelectorAll('[data-scorecard-code]').length===20,'lazy family page');
   app.click(ducks.querySelector('[data-scorecard-more]'));

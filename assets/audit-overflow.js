@@ -6298,8 +6298,10 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'current-release') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===4 && report.some(r=>r.yearReadability)
+      process.exit(report.length===9 && report.some(r=>r.yearReadability)
         && report.some(r=>r.regionScorecard) && report.some(r=>r.scorecardFamilyGeometry)
+        && ['year','alltime','rolling','recent','alltime-unavailable'].every(period=>
+          report.some(r=>r.scorecardPeriodGeometry?.period===period))
         && report.some(r=>r.scopedParticipantTotals) && report.every(r=>!r.fixtureError
           && r.over<=.5 && r.docScrollW<=WIDTH+.5
           && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
