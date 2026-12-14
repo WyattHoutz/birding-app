@@ -4824,12 +4824,20 @@ const BOOTSTRAP = `
       await fillFixturePhotos(host, document);
     } else if (spec.kind === 'scorecard') {
       var scoreTaxa=[
-        {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan',familySci:'Laridae'},
-        {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis',familySci:'Picidae'},
-        {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus',familySci:'Scolopacidae'},
-        {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus',familySci:'Falconidae'}
+        {code:'fragul',name:"Franklin's Gull",sci:'Leucophaeus pipixcan',familySci:'Laridae',scoreGroup:'Gulls, Terns, and Skimmers'},
+        {code:'lewwoo',name:"Lewis's Woodpecker",sci:'Melanerpes lewis',familySci:'Picidae',scoreGroup:'Woodpeckers'},
+        {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus',familySci:'Scolopacidae',scoreGroup:'Shorebirds'},
+        {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus',familySci:'Falconidae',scoreGroup:'Falcons and Caracaras'}
       ];
       await preparePersonalFixture(A,document.defaultView,{yearList:scoreTaxa.slice(0,2)},scoreTaxa);
+      var scoreGroups=window.BirdScorecard.createGroups(scoreTaxa.map(function(row,index){
+        return {speciesCode:row.code,sciName:row.sci,category:'species',taxonOrder:index+1};
+      }),scoreTaxa.map(function(row,index){
+        return {groupName:row.scoreGroup,taxonOrderBounds:[[index+1,index+1]]};
+      }),A.taxonomyEdition());
+      scoreGroups.at=Date.now();
+      scoreGroups.referenceDigest=JSON.parse(localStorage.getItem('bc_taxonomy_v1')).referenceDigest;
+      A.setScorecardGroupReference(scoreGroups);
       var scorePage={valid:true,declared:4,countingBasis:'native-naturalized-provisional',
         source:{kind:'annual-last',region:'US-WA',year:2026},
         readAt:new Date().toISOString(),taxonomyEdition:A.taxonomyEdition(),
@@ -4839,6 +4847,14 @@ const BOOTSTRAP = `
       A.setScorecardAnnual('US-WA',scorePage);
       A.renderScorecard(scorePage,{region:'US-WA',day:A.todayStr(),
         counts:{fragul:3,lewwoo:4,tersan:2}});
+      if(host.querySelectorAll('[data-scorecard-mode]').length!==4
+          ||host.querySelectorAll('.scorecard-families .scorecard-metric').length!==2
+          ||host.querySelectorAll('.scorecard-complete-mark').length!==2
+          ||document.getElementById('scorecardGroup').getAttribute('aria-pressed')!=='true'
+          ||document.getElementById('scorecardUnseen').getAttribute('aria-pressed')!=='true')
+        throw new Error('Scorecard gallery requires four modes, qualified progress/completed groups and production defaults');
+      host.querySelector('[data-scorecard-group="Shorebirds"]').open=true;
+      await new Promise(function(resolve){requestAnimationFrame(function(){requestAnimationFrame(resolve);});});
       markHost(host,label);
     } else if (spec.kind === 'stakeout-merged') {
       await prepareStakeoutSpts(A, document, sec, false);
