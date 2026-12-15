@@ -287,8 +287,10 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   const results=document.getElementById('destResults'),map=document.getElementById('destMap');
   A.renderDestinations([{locId:'L1724',locName:'Representative Today patch',lat:47.75,lng:-122.16,
     dist:1,score:1,rare:0,species:[{code:'fragul',name:"Franklin's Gull",dateStr:A.todayStr()}]}],
-    map,results,false);
+    map,results,true);
+  info.focus();
   window.scrollTo(0,0);
+  await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const anchor=section.querySelector('[data-anchor="home"]');
   const position=element=>{
@@ -297,7 +299,9 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   };
   const before={map:position(map),anchor:position(anchor),results:results.innerHTML,
     scope:A.activeScope().cacheIdentity,home:JSON.stringify(A.getHome())};
-  info.focus();info.click();
+  check(before.map.width>0&&before.map.height>0&&results.querySelector('[data-loc="L1724"]'),
+    'F1724 geometry requires an actual populated Today map and card');
+  info.click();
   for(let i=0;i<200;i++) {
     if(document.getElementById('appSheet')&&!document.getElementById('appSheet').hidden
         ||!section.querySelector('.sectiondoc').hidden) break;
@@ -314,7 +318,7 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   for(const [key,element] of [['map',map],['anchor',anchor]]) {
     const after=position(element);
     check(Object.keys(after).every(property=>Math.abs(after[property]-before[key][property])<=.5),
-      'F1724 opening Info cannot move or resize '+key);
+      'F1724 opening Info cannot move or resize '+key+': '+JSON.stringify({before:before[key],after,scrollY}));
   }
   close.click();
   check(sheet.hidden&&document.activeElement===info,'F1724 close restores the initiating header action');
