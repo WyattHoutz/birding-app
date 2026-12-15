@@ -6298,7 +6298,7 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'current-release') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===9 && report.some(r=>r.yearReadability)
+      process.exit(report.length===10 && report.some(r=>r.todayInfoGeometry) && report.some(r=>r.yearReadability)
         && report.some(r=>r.regionScorecard) && report.some(r=>r.scorecardFamilyGeometry)
         && ['year','alltime','rolling','recent','alltime-unavailable'].every(period=>
           report.some(r=>r.scorecardPeriodGeometry?.period===period))

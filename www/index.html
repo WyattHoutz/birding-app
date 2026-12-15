@@ -2251,7 +2251,8 @@
     .sheetsub { font-size: calc(13px * var(--s)); margin-top: 2px; }
     .sheetclose { background: none; border: 0; font-size: calc(20px * var(--s));
                   line-height: 1; padding: 4px 6px; cursor: pointer; color: var(--muted); }
-    #appSheet[data-info-id="region-scorecard"] .sheetclose {
+    #appSheet[data-info-id="region-scorecard"] .sheetclose,
+    #appSheet[data-info-id="event-feed"] .sheetclose {
       flex: 0 0 auto; min-width: 44px; min-height: 44px; }
     .sheetbody { margin-top: 10px; }
     /* The waypoint block leads, because it is the thing you act on. */
@@ -6352,7 +6353,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.35.2';
+      var APP_VERSION = '2.36.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -18451,7 +18452,7 @@
           personalEvidence: personalListEvidence(), excludeOwn: true, ownName: getDisplayName()
         });
         var cutoff = new Date(todayStr() + 'T00:00:00');
-        cutoff.setDate(cutoff.getDate() - BL.CONST.CUTOFF_DAYS);
+        cutoff.setDate(cutoff.getDate() - SCOUT_BACK_D);
         var eligible = unseen.filter(function (row) {
           var date = BL.parseObsDt(row.dateStr);
           return date && date >= cutoff && !(row.location_private || row.locationPrivate)
@@ -32860,7 +32861,7 @@
           + '<div class="sheetbody"></div></div>';
         document.body.appendChild(el);
         el.addEventListener('keydown', function (event) {
-          if (['region-scorecard', 'bird-gen-feed', 'settings-help', 'setup-help', 'setup-account-connected', 'setup-key-verified', 'setup-home-confirmed',
+          if (['region-scorecard', 'bird-gen-feed', 'event-feed', 'settings-help', 'setup-help', 'setup-account-connected', 'setup-key-verified', 'setup-home-confirmed',
             'setup-home-replace', 'setup-seen-ready', 'setup-seen-skip', 'temp-home-region-clear', 'pro-destination']
               .indexOf(el.dataset.infoId) < 0 || event.key !== 'Tab') return;
           var controls = [].slice.call(el.querySelectorAll('button, a[href], summary'))
@@ -61333,7 +61334,7 @@
         if (sec._at === 'spLookupBtn') {
           setSectionNote(sec, speciesLookupSavedNoteHtml(), false);
         }
-        if (sec._at === 'massBtn' || sec._at === 'ppteBtn' || sec._at === 'easyBtn') {
+        if (sec._at === 'massBtn' || sec._at === 'ppteBtn' || sec._at === 'easyBtn' || sec._at === 'destBtn') {
           return loadSectionDocs().then(function (docs) {
             if (!docs[sec._at]) throw new Error('Event-feed calculation notes are unavailable.');
             showInfoSheet('event-feed', {
@@ -61382,7 +61383,7 @@
         if (!h2 || sec.querySelector('.docbtn')) return;
         var btn = document.createElement('button');
         btn.type = 'button'; btn.className = 'docbtn'; btn.textContent = '\u2139';
-        if (['surgeBtn', 'massBtn', 'ppteBtn', 'easyBtn'].indexOf(sec._at) >= 0) {
+        if (['surgeBtn', 'massBtn', 'ppteBtn', 'easyBtn', 'destBtn'].indexOf(sec._at) >= 0) {
           btn.setAttribute('aria-haspopup', 'dialog');
         }
         else btn.setAttribute('aria-expanded', 'false');

@@ -281,5 +281,47 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   await A.setPersonalPeriod('current');
   check(A.personalListOwner().period==='year:'+year,
     'the scoped-total fixture returns the annual context required by dependent consumers');
+  {
+  A.showSection('sec-destBtn',{load:false});
+  const section=document.getElementById('sec-destBtn'),info=section.querySelector('.docbtn');
+  const results=document.getElementById('destResults'),map=document.getElementById('destMap');
+  A.renderDestinations([{locId:'L1724',locName:'Representative Today patch',lat:47.75,lng:-122.16,
+    dist:1,score:1,rare:0,species:[{code:'fragul',name:"Franklin's Gull",dateStr:A.todayStr()}]}],
+    map,results,false);
+  window.scrollTo(0,0);
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const anchor=section.querySelector('[data-anchor="home"]');
+  const position=element=>{
+    const box=element.getBoundingClientRect();
+    return {top:box.top+scrollY,left:box.left,width:box.width,height:box.height};
+  };
+  const before={map:position(map),anchor:position(anchor),results:results.innerHTML,
+    scope:A.activeScope().cacheIdentity,home:JSON.stringify(A.getHome())};
+  info.focus();info.click();
+  for(let i=0;i<200;i++) {
+    if(document.getElementById('appSheet')&&!document.getElementById('appSheet').hidden
+        ||!section.querySelector('.sectiondoc').hidden) break;
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  const sheet=document.getElementById('appSheet');
+  check(sheet&&!sheet.hidden&&sheet.dataset.infoId==='event-feed'
+    &&sheet.dataset.eventFeedSection==='destBtn'
+    &&section.querySelector('.sectiondoc').hidden,'F1724 Today opens canonical modal help, not inline content');
+  check(/qualifying places/i.test(sheet.textContent),'F1724 canonical calculation notes remain bundled');
+  const close=sheet.querySelector('.sheetclose'),closeBox=close.getBoundingClientRect();
+  check(document.activeElement===close&&closeBox.width>=44&&closeBox.height>=44
+    &&closeBox.left>=0&&closeBox.right<=innerWidth+.5,'F1724 modal close stays reachable at actual text scale');
+  for(const [key,element] of [['map',map],['anchor',anchor]]) {
+    const after=position(element);
+    check(Object.keys(after).every(property=>Math.abs(after[property]-before[key][property])<=.5),
+      'F1724 opening Info cannot move or resize '+key);
+  }
+  close.click();
+  check(sheet.hidden&&document.activeElement===info,'F1724 close restores the initiating header action');
+  check(results.innerHTML===before.results&&A.activeScope().cacheIdentity===before.scope
+    &&JSON.stringify(A.getHome())===before.home,'F1724 help preserves results, scope and Home');
+  out.push({...scan('F1724 Today canonical Info keeps page geometry and focus'),
+    todayInfoGeometry:{canonical:true,unchangedMap:true,unchangedAnchor:true,focusRestored:true}});
+  }
   return out;
 };

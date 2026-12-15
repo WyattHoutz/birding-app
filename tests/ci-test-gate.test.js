@@ -221,8 +221,24 @@ test('F1108/F1313 one full CI catalog and layout gate authorizes unsigned public
   assert.match(tests, /^  push:\s*\n    branches:\s*\[\s*main\s*\]/m);
   assert.equal(commandCount(ios), 0);
   assert.match(tests, /run:\s*npm run test:layout/);
+  assert.match(tests, /name: Verify complete isolated catalog coverage\s+run: node assets\/test-catalog\.js verify/);
+  assert.ok(gate.REQUIRED_JOBS.catalog.includes('Verify complete isolated catalog coverage'));
   assert.match(ios, /run:\s*node assets\/ci-test-gate\.js/);
   assert.doesNotMatch(ios, /^\s*build:\s*\n\s*needs:/m);
   assert.match(ios, /needs:\s*\[build, gate\]/);
   assert.match(ios, /GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+});
+
+test('F1713 public authorization rejects an otherwise successful catalog without complete isolated coverage', () => {
+  const jobs = successfulJobs();
+  const payload = { total_count: jobs.length, jobs };
+  const catalog = jobs.find(job => job.name === 'catalog');
+  const step = catalog.steps.find(step => step.name === 'Verify complete isolated catalog coverage');
+  assert.ok(step);
+  for (const conclusion of ['skipped', 'failure', 'cancelled']) {
+    step.conclusion = conclusion;
+    assert.throws(() => gate.checkJobs(payload, passed), /coverage/);
+  }
+  catalog.steps = catalog.steps.filter(item => item !== step);
+  assert.throws(() => gate.checkJobs(payload, passed), /coverage/);
 });

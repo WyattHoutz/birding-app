@@ -1,12 +1,12 @@
 {
   "name": "birding-app",
-  "version": "2.35.2",
+  "version": "2.36.0",
   "description": "",
   "main": "index.js",
   "scripts": {
     "check:persistence": "node assets/check-persistence.js",
     "pretest": "npm run check:persistence",
-    "test": "node --test tests/*.test.js",
+    "test": "node assets/test-catalog.js",
     "test:persistence": "node --test tests/persistence.test.js tests/persistence-gate.test.js && npm run check:persistence",
     "info-catalog": "node assets/generate-info-catalog.js",
     "mockups": "node assets/mockups.js",

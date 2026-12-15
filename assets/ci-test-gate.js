@@ -4,7 +4,7 @@ const WORKFLOW = '.github/workflows/tests.yml';
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const WAIT_MS = 65 * 60 * 1000;
 const REQUIRED_JOBS = {
-  catalog: ['Install dependencies', 'Unit, syntax and DOM suites'],
+  catalog: ['Install dependencies', 'Unit, syntax and DOM suites', 'Verify complete isolated catalog coverage'],
   layout: ['Install dependencies', 'Layout \u2014 nothing may overflow the screen'],
 };
 

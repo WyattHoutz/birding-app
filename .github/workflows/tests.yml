@@ -50,6 +50,8 @@ jobs:
         run: npm ci
       - name: Unit, syntax and DOM suites
         run: npm test
+      - name: Verify complete isolated catalog coverage
+        run: node assets/test-catalog.js verify
 
   layout:
     runs-on: ubuntu-latest

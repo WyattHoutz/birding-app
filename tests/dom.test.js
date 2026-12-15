@@ -25,6 +25,7 @@ const zlib = require('node:zlib');
 const { JSDOM, VirtualConsole, requestInterceptor } = require('jsdom');
 const { IDBFactory } = require('fake-indexeddb');
 const { advancingFixtureDate, buildValidFixtureAt } = require('../assets/fixture-clock');
+const domCatalog = require('../assets/dom-catalog');
 
 const DEFAULT_TEST_TIMEOUT_MS = 120000;
 const MIGRATION_FIXTURE_AT = Date.UTC(2026, 8, 28, 19);
@@ -65,6 +66,7 @@ function test(name, options, fn) {
     fn = options;
     options = {};
   }
+  if (!domCatalog.include(name, options)) return;
   return nodeTest(name, Object.assign(
     { timeout: DEFAULT_TEST_TIMEOUT_MS },
     options || {}
@@ -43707,7 +43709,7 @@ test('every section carries an info button that opens its calculation notes', as
   secs.forEach((s) => {
     const b = s.querySelector('.docbtn');
     assert.ok(b, s.id + ' has an info button');
-    if (['settingsPanel','sec-surgeBtn','sec-massBtn','sec-ppteBtn','sec-easyBtn'].includes(s.id)) {
+    if (['settingsPanel','sec-surgeBtn','sec-massBtn','sec-ppteBtn','sec-easyBtn','sec-destBtn'].includes(s.id)) {
       assert.equal(b.getAttribute('aria-haspopup'), 'dialog');
     }
     else assert.equal(b.getAttribute('aria-expanded'), 'false', s.id + ' starts collapsed');
@@ -93801,6 +93803,92 @@ test('F1390 aggregate unavailable observation capability is not a failed or succ
       }
     }finally{app.window.close();}
   }
+});
+
+test('F1723 actual aggregate Today retains seven-day places and Watch without admitting other seen private distant or expired evidence', async()=>{
+  for (const mode of ['home','here','find','sparse']) {
+    const taxa=Array.from({length:15},(_,i)=>({code:'sevenbird'+i,name:'Synthetic seven-day bird '+i}));
+    const rows=taxa.map((bird,i)=>({
+      speciesCode:bird.code,comName:bird.name,locId:'L1723'+i,locName:'Public seven-day park '+i,
+      lat:i===13?49:47.75+i*.03,lng:-122.16,subnational1Code:'US-WA',
+      locationPrivate:i===12,obsDt:recentObsStamp(i<2?1:i===14?9:5),subId:'S1723'+i,howMany:1
+    }));
+    const supplied=mode==='sparse'?rows.filter((row,i)=>i<3||i>=10):rows;
+    const directory=supplied.filter(row=>!row.locationPrivate).map(row=>({...row}));
+    const app=await boot({report:'aba',sample:false,location:{lat:47.75,lng:-122.16},fetch:url=>{
+      if (/ref\/hotspot\/geo/.test(url)) return directory;
+      if (/data\/obs\/geo\/recent\/notable/.test(url)) return [];
+      if (/data\/obs\/geo\/recent/.test(url)) return supplied;
+      const location=url.match(/data\/obs\/(L1723\d+)\/recent/);
+      return location?supplied.filter(row=>row.locId===location[1]):[];
+    }});
+    try {
+      const A=app.window.__app;
+      await seedSeen(app,[taxa[10].code,taxa[11].code],[taxa[10].name,taxa[11].name],taxa);
+      A.setWatchlist([{code:taxa[10].code,name:taxa[10].name}]);
+      const home=JSON.stringify(A.getHome()),scope=A.activeScope().cacheIdentity;
+      A.showSection('sec-destBtn',{load:false});
+      if(mode==='find') {
+        A.useFoundAnchor({lat:47.75,lng:-122.16},'Synthetic seven-day Find');
+        await A.autoScoutForAnchor({lat:47.75,lng:-122.16,label:'Synthetic seven-day Find',regionMatch:true});
+      } else {
+        if(mode==='here') app.click(app.document.querySelector('#sec-destBtn [data-anchor="here"]'));
+        await A.loadDestinations();
+      }
+      await waitFor(()=>/top hotspots?/.test(app.document.querySelector('.scoutinstatus')?.textContent||''),
+        'owned seven-day Today result');
+      const cards=[...app.$('destResults').querySelectorAll('.hscard')];
+      assert.equal(cards.length,mode==='sparse'?4:10,
+        'eligible places only: '+cards.map(card=>card.querySelector('[data-loc]')?.dataset.loc).join(','));
+      for(const i of [11,12,13,14]) {
+        assert.equal(app.$('destResults').querySelector('[data-loc="L1723'+i+'"]'),null);
+      }
+      if(mode==='sparse') assert.ok(app.$('destResults').querySelector('[data-loc="L172310"]'),
+        'the existing seen-Watch exception remains eligible');
+      assert.match(app.document.querySelector('.scoutinstatus').textContent,/7-day local feeds within 31 mi/);
+      assert.equal(JSON.stringify(A.getHome()),home,'temporary anchors never rewrite saved Home');
+      assert.equal(A.activeScope().cacheIdentity,scope,'local acquisition never replaces the selected major region');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1724 actual Today Info uses canonical dialog notes with focus and unchanged results and acquisition', async()=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  try {
+    const A=app.window.__app;
+    await seedSeen(app,[]);
+    A.showSection('sec-destBtn',{load:false});
+    const sec=app.$('sec-destBtn'),button=sec.querySelector('.docbtn'),inline=sec.querySelector('.sectiondoc');
+    app.$('destResults').innerHTML='<p data-seven-day-control>Retained Today result</p>';
+    A.setSectionNote(sec,'<p>Representative current source limitation</p>',false);
+    const before={results:app.$('destResults').innerHTML,scope:A.activeScope().cacheIdentity,
+      home:JSON.stringify(A.getHome()),fetches:app.state.fetches.filter(url=>/api\.ebird/.test(url)).length};
+    assert.equal(button.getAttribute('aria-haspopup'),'dialog');
+    assert.equal(button.hasAttribute('aria-expanded'),false);
+    button.focus();app.click(button);
+    await waitFor(()=>app.$('appSheet')&&!app.$('appSheet').hidden||!inline.hidden,'Today help has opened');
+    const sheet=app.$('appSheet');
+    assert.ok(sheet&&!sheet.hidden,'actual click opens the canonical dialog, never in-flow help');
+    const close=sheet.querySelector('.sheetclose');
+    assert.equal(sheet.dataset.infoId,'event-feed');
+    assert.equal(sheet.dataset.eventFeedSection,'destBtn');
+    assert.equal(sheet.querySelector('[role="dialog"]').getAttribute('aria-modal'),'true');
+    assert.match(sheet.textContent,/qualifying places/i);
+    assert.match(sheet.textContent,/Representative current source limitation/);
+    assert.equal(inline.hidden,true,'canonical help never expands the in-flow source host');
+    assert.equal(app.document.activeElement,close);
+    const controls=[...sheet.querySelectorAll('button, a[href], summary')].filter(control=>
+      !control.disabled&&!control.closest('[hidden]')&&!control.closest('details:not([open]) > :not(summary)'));
+    close.dispatchEvent(new app.window.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
+    assert.equal(app.document.activeElement,controls.at(-1),'backward Tab stays within the shared dialog');
+    app.click(close);
+    assert.equal(sheet.hidden,true);
+    assert.equal(app.document.activeElement,button,'close restores the actual initiating Info button');
+    assert.deepEqual({results:app.$('destResults').innerHTML,scope:A.activeScope().cacheIdentity,
+      home:JSON.stringify(A.getHome()),fetches:app.state.fetches.filter(url=>/api\.ebird/.test(url)).length},before);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
 });
 
 test('F1391 actual aggregate Home, Here and temporary Find keep one summary and preserve close behavior', async()=>{
