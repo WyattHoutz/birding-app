@@ -22316,6 +22316,64 @@ test('F1717 F1718 actual modes intersect independent Life evidence and preserve 
   assert.deepEqual(app.state.errors,[]);
 });
 
+test('F1720 Scorecard marks verified Escapee observations without adding them to official coverage',async t=>{
+  const allYears=FIX('ebird-all-years.html');
+  const app=await boot({sample:false,fetch:url=>/\/bird-list$/.test(url)?allYears:
+    /\/bird-list\?/.test(url)?scorecardHtml(true):[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,annual=A.parseFirstYearBirdList(scorecardHtml(true),true);
+  const codes=['comnig','gyrfal','motpar'];
+  await seedSeen(app,codes,null,arr(annual.rows));
+  await seedScorecardLife(app,codes);
+  const stored=[];
+  for(const targetPeriod of ['year:'+new Date().getFullYear(),'all']){
+    const scope={...A.activeScope(),targetPeriod},owner=A.personalListOwner(scope);
+    const key=A.bcReal(A.personalListKey(owner));
+    const snapshot=JSON.parse(app.window.localStorage.getItem(key));
+    snapshot.countableCodes=['comnig','motpar'];
+    snapshot.escapeeCodes=['gyrfal'];
+    snapshot.declaredCount=2;
+    const raw=JSON.stringify(snapshot);
+    app.window.localStorage.setItem(key,raw);stored.push([key,raw]);
+    assert.equal(A.personalListEvidence(scope,true).complete,true);
+    assert.equal(A.personalListEvidence(scope,true).species.gyrfal,1);
+  }
+  seedScorecardGroups(app,arr(annual.rows,row=>({...row,scoreGroup:'Owls'})));
+  A.showSection('sec-scorecardBtn',{load:false});await A.loadRegionScorecard(false);
+  showAllScorecardRows(app);
+  const row=code=>app.document.querySelector('[data-scorecard-code="'+code+'"]');
+  assert.equal(row('gyrfal').querySelector('input').checked,true,
+    'verified Escapee membership is an observation, not an unseen bird');
+  assert.match(row('gyrfal').textContent,/Escapee.*not counted/i);
+  assert.match(row('gyrfal').querySelector('input').getAttribute('aria-label'),/Escapee.*not counted/i);
+  for(const code of ['comnig','motpar']){
+    assert.equal(row(code).querySelector('input').checked,true,'native/provisional counted controls');
+    assert.doesNotMatch(row(code).textContent,/Escapee/);
+  }
+  const unseen=annual.rows.find(item=>!codes.includes(item.code)).code;
+  assert.equal(row(unseen).querySelector('input').checked,false,'genuinely unseen control');
+  assert.match(app.document.querySelector('[data-scorecard-metric="annual"]').textContent,/2\/5/);
+  app.click(app.$('scorecardUnseen'));
+  assert.equal(row('gyrfal'),null,'Unseen excludes personally observed Escapees');
+  assert.match(app.$('scorecardMatches').textContent,/2 matching/);
+  app.click(app.document.querySelector('[data-scorecard-mode="alltime"]'));
+  await waitFor(()=>/2\/3/.test(app.document.querySelector('[data-scorecard-metric="alltime"]')?.textContent||''),
+    'qualified Life mode, not its initial unavailable shell');
+  await A.loadRegionScorecard(false);
+  showAllScorecardRows(app);
+  assert.equal(row('gyrfal').querySelector('input').checked,true,'independent Life membership');
+  assert.match(app.document.querySelector('[data-scorecard-metric="alltime"]').textContent,/2\/3/);
+  assert.equal(app.document.querySelectorAll('.scorecard-complete').length,0,
+    'observation-only marks cannot complete an official coverage group');
+  app.click(app.$('scorecardInfo'));
+  assert.match(app.$('appSheet').textContent,/Escapee observations, labelled not counted/);
+  assert.match(app.$('appSheet').textContent,/do not increase official coverage/);
+  app.click(app.$('appSheet').querySelector('.sheetclose'));
+  for(const [key,raw] of stored)assert.equal(app.window.localStorage.getItem(key),raw,
+    'presentation does not rewrite personal history or category partitions');
+  assert.deepEqual(app.state.errors,[]);
+});
+
 test('F1717 selecting All time acquires an absent Life List rather than reusing the Year List',async t=>{
   const html=fs.readFileSync(path.join(__dirname,'fixtures','ebird-all-years.html'),'utf8');
   const app=await boot({sample:false,fetch:url=>/\/bird-list$/.test(url)?html:/\/bird-list\?/.test(url)?scorecardHtml(true):[]});
@@ -38339,6 +38397,53 @@ test('F1103 Common birds distinguishes absent counts from explicit uncounted evi
     }
     assert.deepEqual(app.state.errors,[]);
   } finally {app.window.close();}
+});
+
+test('F1719 visible Target Birds enrichment uses reserved foreground capacity for initial and explicit continuation',async()=>{
+  const taxa=Array.from({length:9},(_,i)=>({code:'prioritybird'+i,name:'Priority Bird '+i}));
+  const hotspots=[{locId:'LPRIORITY',locName:'Priority Public Park',lat:47.76,
+    lng:-122.16,subnational1Code:'US-WA'}];
+  const records=taxa.map(row=>({speciesCode:row.code,comName:row.name,obsDt:recentObsStamp(),
+    locId:'LPRIORITY',locName:'Priority Public Park',lat:47.76,lng:-122.16,subId:'S'+row.code}));
+  let calls=0,pending;
+  const app=await boot({sample:false,fetch:url=>{
+    if(/\/ref\/hotspot\/geo\?/.test(url))return hotspots;
+    if(/\/data\/obs\/geo\/recent\?/.test(url))return records;
+    if(/\/data\/nearest\/geo\/recent\//.test(url)){calls++;return [];}
+    return [];
+  }});
+  try{
+    const A=app.window.__app;
+    await seedSeen(app,[],null,taxa);
+    A.showSection('sec-easyBtn',{load:false});
+    const now=Date.now();A.fgSchedReset(now);
+    for(let i=0;i<14;i++)A.fgWindowPush(now-54000);
+    pending=A.loadEasyMisses(true);
+    await waitFor(()=>calls>0,'visible initial enrichment must not wait on background headroom');
+    assert.equal(A.fgState().queuedBg,0);
+    assert.equal(await pending,true);pending=null;
+    assert.equal(calls,7,'initial enrichment remains a bounded seven-species batch');
+    assert.equal(app.$('easyPlaces').disabled,false);
+    const before=[...app.$('easyResults').querySelectorAll('[data-ev-sub]')].map(row=>row.dataset.evSub);
+    A.fgSchedReset(Date.now());
+    for(let i=0;i<16;i++)A.fgWindowPush(Date.now()-54000);
+    assert.equal(A.fgWindowWait(Date.now(),false),0,'foreground capacity is available');
+    assert.ok(A.fgWindowWait(Date.now(),true)>4000,'background control must really be blocked');
+    app.click(app.$('easyPlaces'));app.click(app.$('easyPlaces'));
+    await waitFor(()=>calls>7,'explicit continuation must use the available foreground lane');
+    assert.equal(A.fgState().queuedBg,0);
+    await waitFor(()=>!app.$('easyPlaces').disabled,'current bounded continuation settles');
+    assert.equal(calls,9,'duplicate taps cannot start a second owner or repeat checked birds');
+    assert.ok(A.fgWindowUsed()<=A.FG_WINDOW_MAX,'the shared provider ceiling is unchanged');
+    assert.deepEqual([...app.$('easyResults').querySelectorAll('[data-ev-sub]')]
+      .map(row=>row.dataset.evSub),before,'useful targets survive enrichment');
+    assert.deepEqual(app.state.errors,[]);
+  }finally{
+    app.window.__app.fgCancelAll('End priority fixture');
+    if(pending)await pending;
+    await new Promise(resolve=>setTimeout(resolve,50));
+    app.window.close();
+  }
 });
 
 test('F1498 F1600 retained Find more places recovers after navigation, personal refresh, cancellation and failure without reviving old work', async () => {

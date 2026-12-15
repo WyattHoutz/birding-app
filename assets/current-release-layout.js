@@ -98,7 +98,27 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       'every scorecard action stays reachable at readable text size: '+JSON.stringify({
         label:button.textContent,left:rect.left,right:rect.right,height:rect.height,width:innerWidth}));
   }
-  out.push({...measured,regionScorecard:{allRows:4,intersectionPercent:50,checkbox:true,sort:true}});
+  const personalKey=A.bcReal(A.personalListKey(A.personalListOwner()));
+  const originalPersonal=localStorage.getItem(personalKey),escapeePersonal=await A.unpackJson(originalPersonal);
+  escapeePersonal.codes=['fragul','lewwoo','tersan'];
+  escapeePersonal.countableCodes=['fragul','lewwoo'];escapeePersonal.escapeeCodes=['tersan'];
+  escapeePersonal.declaredCount=2;
+  escapeePersonal.rows=taxa.slice(0,3).map(row=>({code:row.code,name:row.name}));
+  localStorage.setItem(personalKey,JSON.stringify(escapeePersonal));
+  check(A.personalListEvidence(undefined,true).complete,'F1720 complete category geometry fixture');
+  A.renderScorecard(page,common);
+  const escapeeRow=document.querySelector('[data-scorecard-code="tersan"]');
+  check(escapeeRow?.querySelector('input').checked
+    && /Escapee.*not counted/.test(escapeeRow.textContent)
+    && /2\/4/.test(document.querySelector('[data-scorecard-metric="annual"]').textContent),
+    'F1720 observed Escapee marks preserve official coverage');
+  const escapeeReading=scan('F1720 actual Escapee checkbox and explicit uncounted label');
+  check(escapeeReading.over<=.5 && escapeeReading.docScrollW<=innerWidth+.5
+    && !['items','small','clipped','midword','crushed','sharedControls'].some(key=>(escapeeReading[key]||[]).length),
+    'F1720 checked observation and qualifier fit: '+JSON.stringify(escapeeReading));
+  localStorage.setItem(personalKey,originalPersonal);A.renderScorecard(page,common);
+  out.push({...escapeeReading,regionScorecard:{allRows:4,intersectionPercent:50,checkbox:true,sort:true,
+    escapeeObservation:true}});
   const largePage={...page,declared:page.rows.length+largeFamily.length+expandedFamilies.length,
     rows:page.rows.concat(largeFamily.concat(expandedFamilies).map(row=>({
     ...row,date:A.todayStr(),observedAt:A.todayStr()+' 09:00',sensitive:false
@@ -134,6 +154,8 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       count:group.querySelectorAll('[data-scorecard-code]').length,
       retained:group.querySelector('[data-scorecard-code]')===retained,
       focused:document.activeElement===focused,scrollY,
+      scrollHeight:document.scrollingElement.scrollHeight,clientHeight:document.scrollingElement.clientHeight,
+      overflow:getComputedStyle(document.documentElement).overflowY,bodyOverflow:getComputedStyle(document.body).overflowY,
       sentinel:group.querySelector('[data-scorecard-more]')?.getBoundingClientRect().toJSON()
     }));
   for(const name of group.querySelectorAll('.scorecard-bird')){
