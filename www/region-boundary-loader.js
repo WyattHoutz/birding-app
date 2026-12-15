@@ -99,8 +99,62 @@
 
   function cacheKey(code) { return PREFIX + code; }
 
+  function pointRequest(country, point) {
+    var canada = country === 'CA';
+    var query = new URLSearchParams({
+      where: '1=1', geometry: point.lng + ',' + point.lat,
+      geometryType: 'esriGeometryPoint', inSR: '4326',
+      spatialRel: 'esriSpatialRelIntersects',
+      outFields: canada ? 'CDUID,CDNAME,PRUID' : 'GEOID,BASENAME,STATE,COUNTY',
+      returnGeometry: 'true', outSR: '4326', geometryPrecision: '5', f: 'geojson'
+    });
+    return {
+      country: country, canada: canada,
+      source: canada ? 'Statistics Canada digital boundaries' : 'U.S. Census Bureau TIGERweb',
+      version: canada ? 'statcan-2021-digital-v1' : 'census-state-county-v1',
+      url: (canada ? STATCAN + '/4' : CENSUS + '/5') + '/query?' + query
+    };
+  }
+
+  function pointBoundaries(doc, request) {
+    if (!doc || doc.type !== 'FeatureCollection' || !Array.isArray(doc.features)
+        || doc.error || doc.exceededTransferLimit
+        || doc.crs && !/(?:4326|CRS84)$/.test(String(doc.crs.properties && doc.crs.properties.name || ''))) {
+      throw new Error('Containing-county response is incomplete or invalid');
+    }
+    return doc.features.map(function (feature) {
+      var p = feature && feature.properties;
+      var id = p && p[request.canada ? 'CDUID' : 'GEOID'];
+      var state = p && p[request.canada ? 'PRUID' : 'STATE'];
+      var names = request.canada ? CA : US;
+      var abbr = Object.keys(names).find(function (key) { return names[key] === state; });
+      var name = p && p[request.canada ? 'CDNAME' : 'BASENAME'];
+      var bounds = feature && geometryBounds(feature.geometry);
+      if (!feature || feature.type !== 'Feature' || !abbr
+          || typeof id !== 'string' || typeof name !== 'string' || !name.trim()
+          || !bounds || (request.canada ? !/^\d{4}$/.test(id) || id.slice(0, 2) !== state
+            : !/^\d{5}$/.test(id) || !/^\d{3}$/.test(p.COUNTY) || id !== state + p.COUNTY)) {
+        throw new Error('Containing-county identity or polygon is invalid');
+      }
+      var stateCode = request.country + '-' + abbr;
+      return {
+        countryCode: request.country, stateCode: stateCode,
+        county: {
+          name: name.trim(), sourceId: id,
+          code: request.canada ? '' : stateCode + '-' + p.COUNTY
+        },
+        boundary: {
+          geometry: feature.geometry, bounds: bounds, accuracyMi: 0.1,
+          source: request.source, sourceUrl: request.url, sourceId: id,
+          boundaryVersion: request.version
+        }
+      };
+    });
+  }
+
   function create(options) {
     var inflight = Object.create(null), memory = Object.create(null);
+    var pointInflight = Object.create(null), pointMemory = Object.create(null);
     var now = options.now || Date.now;
     function validRecord(record, request) {
       var boundary = record && record.boundary;
@@ -169,7 +223,63 @@
       inflight[pendingKey] = pending;
       return pending;
     }
-    return { load: load };
+    function locate(point, controls) {
+      if (!point || typeof point.lat !== 'number' || typeof point.lng !== 'number'
+          || !isFinite(point.lat) || !isFinite(point.lng)
+          || Math.abs(point.lat) > 90 || Math.abs(point.lng) > 180
+          || !controls || typeof controls.key !== 'string' || !controls.key
+          || typeof controls.current !== 'function' || typeof options.contains !== 'function') {
+        return Promise.resolve(null);
+      }
+      point = { lat: point.lat, lng: point.lng };
+      var owner = options.owner();
+      function current() { return owner === options.owner() && controls.current(); }
+      if (!current()) return Promise.resolve(null);
+      var sourceKey = owner + '|point|' + point.lat + ',' + point.lng;
+      var cached = pointMemory[sourceKey];
+      if (cached && cached.at <= now() && now() - cached.at < YEAR_MS) {
+        return Promise.resolve(cached.value);
+      }
+      var key = sourceKey + '|' + controls.key;
+      if (pointInflight[key]) return pointInflight[key];
+      var pending = Promise.all(['US', 'CA'].map(function (country) {
+        var request = pointRequest(country, point);
+        return download(request).then(function (doc) {
+          return {
+            country: country,
+            matches: pointBoundaries(doc, request).filter(function (row) {
+              return options.contains(point, row.boundary) === true;
+            })
+          };
+        }).catch(function (error) {
+          if (current() && options.onError) options.onError(error, country);
+          return { country: country, failed: true, matches: [] };
+        });
+      })).then(function (results) {
+        if (!current()) return null;
+        var matches = [], failed = [];
+        results.forEach(function (result) {
+          matches = matches.concat(result.matches);
+          if (result.failed) failed.push(result.country);
+        });
+        if (matches.length !== 1) {
+          return { state: matches.length ? 'ambiguous' : 'unavailable', failedCountries: failed };
+        }
+        var value = Object.assign({}, matches[0], {
+          state: failed.length ? 'partial' : 'ready', failedCountries: failed
+        });
+        if (!failed.length && current()) {
+          pointMemory = Object.create(null);
+          pointMemory[sourceKey] = { at: now(), value: value };
+        }
+        return value;
+      }).finally(function () {
+        if (pointInflight[key] === pending) delete pointInflight[key];
+      });
+      pointInflight[key] = pending;
+      return pending;
+    }
+    return { load: load, locate: locate };
   }
 
   return { create: create, requestFor: requestFor, cacheKey: cacheKey };

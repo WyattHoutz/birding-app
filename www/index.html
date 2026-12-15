@@ -6353,7 +6353,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.36.0';
+      var APP_VERSION = '2.37.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -6611,12 +6611,15 @@
         return _countySeedPromises[parent];
       }
 
-      function loadRemoteRegionBoundary(parent, code, options) {
-        if (!_persistence) return Promise.resolve(null);
+      function getRegionBoundaryResolver() {
+        if (!_persistence) return null;
         if (!_regionBoundaryResolver) {
           _regionBoundaryResolver = BirdRegionBoundaries.create({
             fetch: function (url, init) { return fetch(url, init); },
             persistence: _persistence,
+            contains: function (point, boundary) {
+              return BL.regionReachability(point, boundary, 0).state === 'reachable';
+            },
             owner: function () {
               var scope = activeScope();
               return [bcProfile(), _identityGeneration,
@@ -6625,9 +6628,35 @@
             onError: function (error, region) { dbg('warn', 'Boundary ' + region + ': ' + error.message); }
           });
         }
-        return _regionBoundaryResolver.load(parent, code, options).then(function (boundary) {
+        return _regionBoundaryResolver;
+      }
+      function loadRemoteRegionBoundary(parent, code, options) {
+        var resolver = getRegionBoundaryResolver();
+        if (!resolver) return Promise.resolve(null);
+        return resolver.load(parent, code, options).then(function (boundary) {
           if (boundary && _patchBoundaries) _patchBoundaries[code] = boundary;
           return boundary;
+        });
+      }
+
+      function resolveLocalAcquisitionContext(anchor, radius, owner) {
+        var scope = activeScope(), identity = _identityGeneration, revision = identityRevision();
+        var point = anchor && { lat: anchor.lat, lng: anchor.lng };
+        function current() {
+          return owner.current() && scopeCurrent(scope)
+            && identity === _identityGeneration && revision === identityRevision();
+        }
+        if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)
+            || !Number.isFinite(radius) || radius <= 0 || !current()) return Promise.resolve(null);
+        var resolver = getRegionBoundaryResolver();
+        var lookup = resolver ? resolver.locate(point, {
+          key: scope.cacheIdentity + '|' + owner.key, current: current
+        }) : Promise.resolve({ state: 'unavailable' });
+        return lookup.then(function (geography) {
+          if (!current()) return null;
+          return Object.assign({}, geography || { state: 'unavailable' }, {
+            anchor: point, radiusMi: radius, scope: scope, current: current
+          });
         });
       }
 
@@ -18412,7 +18441,11 @@
         var scope = activeScope().cacheIdentity;
         if (!v || v.scopeKey && v.scopeKey !== scope) return Promise.resolve(false);
         var owner = scoutOwner(), generation = ++_scoutSaveGeneration;
-        return _persistence.putJson(SCOUT_KEY, Object.assign({}, v, { scopeKey: scope }), {
+        var saved = Object.assign({}, v, { scopeKey: scope });
+        if (saved.localCountyCoverage && ['resolving', 'loading'].indexOf(saved.localCountyCoverage.state) >= 0) {
+          saved.localCountyCoverage = Object.assign({}, saved.localCountyCoverage, { state: 'interrupted' });
+        }
+        return _persistence.putJson(SCOUT_KEY, saved, {
           shouldWrite: function () {
             return owner === scoutOwner() && scope === activeScope().cacheIdentity
               && generation === _scoutSaveGeneration && (!shouldWrite || shouldWrite());
@@ -18434,6 +18467,117 @@
       // marks are the only thing that is actually wrong there, so it is the
       // only thing suppressed.
       var _scoutAway = false;
+      function localCountyCoverageText(coverage) {
+        if (!coverage) return '';
+        if (coverage.state === 'resolving') return ' · resolving local county context';
+        if (coverage.state === 'interrupted') return ' · local county scan incomplete; refresh to continue';
+        if (coverage.state === 'unavailable') return ' · county routing unavailable; local feeds retained';
+        return ' · county feeds ' + coverage.loaded + '/' + coverage.total
+          + (coverage.state === 'loading' ? ' loading'
+            : coverage.state === 'partial' ? '; partial coverage' : '');
+      }
+      function setLocalCountyNote(enabled) {
+        var sec = $('sec-destBtn'), box = sec && sec.querySelector('.sectiondoc');
+        if (!box) return;
+        if (!enabled) {
+          if (box.dataset.localCountyNote) setSectionNote(sec, '', false);
+          delete box.dataset.localCountyNote;
+          return;
+        }
+        box.dataset.localCountyNote = 'true';
+        setSectionNote(sec, '<p>Local county feeds use the verified public places inside this scan, '
+          + 'not the entire listing area or only the containing county. Missing boundaries or '
+          + 'county sources remain partial; existing local feeds stay usable. The selected '
+          + 'listing area, personal list and saved Home are unchanged.</p>'
+          + '<p>Geographic boundaries: U.S. Census Bureau TIGERweb and '
+          + '<a href="https://www.statcan.gc.ca/en/reference/licence" target="_blank" rel="noopener">'
+          + 'Statistics Canada, 2021 Census digital boundary files</a>. '
+          + 'Official Canadian division names are not substituted for eBird source codes.</p>', false);
+      }
+      function localPublicCountyPlan(places, context) {
+        var byId = new Map(), ambiguous = new Set(), unresolved = 0;
+        (places || []).forEach(function (place) {
+          if (!place) return;
+          var membership = publicEvidenceMembership(place, context.scope);
+          if (membership.state === 'outside') return;
+          if (membership.state !== 'inside' || typeof place.locId !== 'string' || !place.locId
+              || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)
+              || Math.abs(place.lat) > 90 || Math.abs(place.lng) > 180) {
+            unresolved++; return;
+          }
+          if (haversineMi(context.anchor.lat, context.anchor.lng, place.lat, place.lng) > context.radiusMi) return;
+          var codes = ['co', 'county', 'countyCode', 'sub2', 'subnational2', 'subnational2Code']
+            .map(function (key) { return String(place[key] || '').trim().toUpperCase(); })
+            .filter(function (code, index, values) { return code && values.indexOf(code) === index; });
+          var code = codes[0];
+          if (codes.length !== 1 || !/^(?:US-[A-Z]{2}-\d{3}|CA-[A-Z]{2}-[A-Z0-9]+)$/.test(code)
+              || publicEvidenceMembership(place, { effectiveRegion: code }).state !== 'inside'
+              || place.locationPrivate || place.location_private) {
+            unresolved++; return;
+          }
+          var previous = byId.get(place.locId);
+          if (previous && (previous.code !== code || previous.place.lat !== place.lat
+              || previous.place.lng !== place.lng)) ambiguous.add(place.locId);
+          byId.set(place.locId, { code: code, place: place });
+        });
+        ambiguous.forEach(function (id) { byId.delete(id); unresolved++; });
+        var counties = [];
+        byId.forEach(function (value) {
+          if (counties.indexOf(value.code) < 0) counties.push(value.code);
+        });
+        counties.sort();
+        return { counties: counties, places: byId, unresolved: unresolved };
+      }
+      function addLocalCountyEvidence(data, context, hosts, work, alive) {
+        if (!context || !alive()) return Promise.resolve(null);
+        var coverage = { state: 'unavailable', loaded: 0, total: 0, failed: [], unresolved: 0 };
+        var added = [], latest = data;
+        function paint(state) {
+          if (!alive() || !context.current()) return Promise.resolve(null);
+          latest = Object.assign({}, data, {
+            rows: data.rows.concat(added),
+            localCountyCoverage: Object.assign({}, coverage, { state: state, failed: coverage.failed.slice() })
+          });
+          renderScout(latest, state === 'loading', hosts);
+          return saveScout(latest, alive).then(function () { return alive() ? latest : null; });
+        }
+        if (context.state !== 'ready' && context.state !== 'partial') return paint('unavailable');
+        var plan = localPublicCountyPlan(data.hotspots, context);
+        coverage.total = plan.counties.length;
+        coverage.unresolved = plan.unresolved;
+        return paint('loading').then(function () {
+          if (!alive()) return null;
+          return pool(plan.counties, 2, function (county) {
+            if (!alive()) throw queueCancelledError(work);
+            return ebird('data/obs/' + encodeURIComponent(county)
+              + '/recent?back=' + SCOUT_BACK_D + '&detail=full&includeProvisional=true&maxResults=10000',
+              false, false, false, work).then(function (rows) {
+              if (!alive() || !context.current()) throw queueCancelledError(work);
+              if (!Array.isArray(rows)) throw new Error('Unreadable local county observations');
+              publicEvidenceFromSource(rows, context.scope, county).forEach(function (row) {
+                var location = row && plan.places.get(row.locId);
+                if (!location || location.code !== county || row.locID && row.locID !== row.locId
+                    || row.locationPrivate || row.location_private
+                    || !Number.isFinite(row.lat) || !Number.isFinite(row.lng)
+                    || Math.abs(row.lat) > 90 || Math.abs(row.lng) > 180
+                    || publicEvidenceMembership(row, { effectiveRegion: county }).state !== 'inside'
+                    || haversineMi(context.anchor.lat, context.anchor.lng, row.lat, row.lng) > context.radiusMi) return;
+                added.push(row);
+              });
+              coverage.loaded++;
+              if (rows.length >= 10000) coverage.failed.push(county);
+            }).catch(function (error) {
+              if (!alive() || error && error.queueCancelled) throw error;
+              coverage.failed.push(county);
+            }).then(function () {
+              return paint('loading');
+            });
+          });
+        }).then(function () {
+          return paint(context.state === 'partial' || coverage.unresolved || coverage.failed.length
+            ? 'partial' : 'complete');
+        });
+      }
       function renderFoundDestinations(data, hosts) {
         var results = $('destResults'), map = $('destMap');
         if (_scoutAway) {
@@ -18468,7 +18612,7 @@
         hosts.st.textContent = ranked.length + ' top hotspot' + (ranked.length === 1 ? '' : 's')
           + ' with an unseen bird · from ' + data.label
           + ' · best first, not nearest · ' + SCOUT_BACK_D + '-day local feeds within '
-          + Math.round(radius) + ' mi';
+          + Math.round(radius) + ' mi' + localCountyCoverageText(data.localCountyCoverage);
         $('destStatus').textContent = '';
       }
       function renderScout(data, partial, hosts) {
@@ -18599,20 +18743,34 @@
       // one back-window and one slot. "temporary is the feature."
       function scoutAtPlace(place, run, hosts) {
         var report = getReportSlug(), scope = activeScope(), work = navWork('Find scouting');
+        hosts = hosts || {};
+        function anchorOwnerKey() {
+          var anchor = quickAnchor(quickOrigin);
+          return JSON.stringify([quickOrigin, quickOrigin === 'home' ? savedBaseKind() : '',
+            anchor && anchor.lat, anchor && anchor.lng, _anchorResolveGeneration, chaseMaxMi()]);
+        }
+        var anchorOwner = hosts.today ? anchorOwnerKey() : '';
         function alive() {
           return _scoutRun === run && report === getReportSlug() && scopeCurrent(scope)
             && work.navGeneration === _navGeneration
-            && work.cancelGeneration === _workCancelGeneration;
+            && work.cancelGeneration === _workCancelGeneration
+            && (!hosts.today || anchorOwner === anchorOwnerKey());
         }
         work.current = alive;
-        hosts = hosts || {};
+        var context = hosts.today ? resolveLocalAcquisitionContext(place,
+          Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI), {
+            key: [run, work.navGeneration, work.cancelGeneration, anchorOwner].join('|'),
+            current: alive
+          }) : null;
+        if (hosts.today) setLocalCountyNote(true);
         var st = hosts.st || $('scoutStatus');
         var w = hosts.host || $('scoutResults');
         var homeState = BL.stateNameFor(getReport()) || '';
         var away = !boundedPublicRegion(scope.effectiveRegion) && place.state && homeState
           && String(place.state).toLowerCase() !== String(homeState).toLowerCase();
         _scoutAway = !!away;
-        if (st) st.textContent = 'Reading what is being reported around ' + place.label + ' \u2014 3 calls\u2026';
+        if (st) st.textContent = 'Reading what is being reported around ' + place.label
+          + (hosts.today ? ' \u2014 bounded local feeds\u2026' : ' \u2014 3 calls\u2026');
         if (away && w) {
           var target = null;
           try {
@@ -18639,7 +18797,7 @@
           (extra || []).forEach(function (x) { o.push(x); });
           return o.join('&');
         };
-        return Promise.all([
+        var initial = Promise.all([
           ebird('data/obs/geo/recent?' + qs(['includeProvisional=true']), false, false, false, work),
           ebird('data/obs/geo/recent/notable?' + qs(), false, false, false, work),
           ebird('ref/hotspot/geo?lat=' + p.lat + '&lng=' + p.lng + '&dist=' + p.dist
@@ -18656,11 +18814,21 @@
             lat: place.lat, lng: place.lng,
             rows: recent.concat(notable), hotspots: hotspots
           };
+          if (hosts.today) data.localCountyCoverage = {
+            state: 'resolving', loaded: 0, total: 0, failed: [], unresolved: 0
+          };
           await saveScout(data, alive);
           if (!alive()) return null;
           if ($('scoutClear')) $('scoutClear').hidden = false;
           renderScout(data, false, hosts);
           return data;
+        });
+        if (!hosts.today) return initial;
+        return initial.then(function (data) {
+          if (!data || !alive()) return null;
+          return context.then(function (local) {
+            return addLocalCountyEvidence(data, local, hosts, work, alive);
+          });
         });
       }
 
@@ -29364,6 +29532,7 @@
       var _destinationLoadGeneration = 0;
       function loadDestinations() {
         var generation = ++_destinationLoadGeneration;
+        setLocalCountyNote(false);
         if (!personalTargetsReady('destBtn')) return Promise.resolve(false);
         if (!getKey()) { $('destStatus').textContent = 'Add your eBird API key in Settings first.'; showSettings(true); return; }
         if (getReport().isRarityTracker) {

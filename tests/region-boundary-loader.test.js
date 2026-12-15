@@ -31,6 +31,7 @@ function fixture(options = {}) {
   } });
   const resolver = Boundaries.create({
     persistence, owner: () => state.owner, now: () => state.now,
+    contains: (point, boundary) => Logic.regionReachability(point, boundary, 0).state === 'reachable',
     timeoutMs: options.timeoutMs,
     fetch: async (url, init) => {
       calls.push({ url, init });
@@ -199,4 +200,111 @@ test('timeouts abort the provider and a failed lookup remains retryable', async 
   ready = true;
   assert.equal((await f.load('CA-BC', 'CA-BC')).code, 'CA-BC');
   assert.equal(f.calls.length, 2);
+});
+
+function pointDocument(country) {
+  const us = country === 'US', west = us ? -123 : -124, south = us ? 47 : 49;
+  return { type: 'FeatureCollection', features: [{ type: 'Feature',
+    properties: us ? { GEOID:'53033', STATE:'53', COUNTY:'033', BASENAME:'King' }
+      : { CDUID:'5915', PRUID:'59', CDNAME:'Greater Vancouver' },
+    geometry: { type:'Polygon', coordinates:[[
+      [west,south],[west+1,south],[west+1,south+1],[west,south+1],[west,south]
+    ]] }
+  }] };
+}
+
+test('F1727 owned point resolution verifies US and Canadian county polygons without inventing eBird aliases', async () => {
+  for (const [country, point, expected] of [
+    ['US',{lat:47.6,lng:-122.33},['US-WA','53033','US-WA-033']],
+    ['CA',{lat:49.28,lng:-123.12},['CA-BC','5915','']]
+  ]) {
+    const f=fixture({fetch:async url=>({ok:true,json:async()=>pointDocument(
+      url.includes('tigerweb')?'US':'CA')})});
+    const value=await f.locate(point,{key:'owned-run',current:()=>true});
+    assert.equal(value.state,'ready');
+    assert.equal(value.countryCode,country);
+    assert.deepEqual([value.stateCode,value.county.sourceId,value.county.code],expected);
+    assert.equal(value.boundary.sourceId,value.county.sourceId);
+    assert.equal(Logic.regionReachability(point,value.boundary,0).state,'reachable');
+    assert.equal(f.calls.length,2);
+    for (const call of f.calls) {
+      const url=new URL(call.url);
+      assert.equal(url.searchParams.get('geometry'),point.lng+','+point.lat);
+      assert.equal(url.searchParams.get('geometryType'),'esriGeometryPoint');
+      assert.equal(url.searchParams.get('where'),'1=1');
+      assert.equal(url.searchParams.has('distance'),false,'point lookup must not scan a country or radius');
+    }
+    if(country==='CA') assert.equal(value.county.name,'Greater Vancouver',
+      'an official division is not silently renamed to the different eBird source name');
+  }
+});
+
+test('F1727 ambiguous, malformed, truncated and non-containing county replies stay unavailable and retryable', async () => {
+  const point={lat:47.6,lng:-122.33};
+  for(const alter of [
+    doc=>{doc.features[0].properties.GEOID='53061';},
+    doc=>{doc.features[0].geometry.coordinates[0].pop();},
+    doc=>{doc.features[0].geometry.coordinates[0][0][0]=999;},
+    doc=>{doc.exceededTransferLimit=true;},
+    doc=>{doc.crs={properties:{name:'EPSG:3857'}};},
+    doc=>{doc.features=[];},
+    doc=>{doc.features.push(structuredClone(doc.features[0]));}
+  ]) {
+    let bad=true;
+    const f=fixture({fetch:async url=>({ok:true,json:async()=>{
+      const doc=url.includes('tigerweb')?pointDocument('US'):{type:'FeatureCollection',features:[]};
+      if(bad&&url.includes('tigerweb')) alter(doc);
+      return doc;
+    }})});
+    const first=await f.locate(point,{key:'first',current:()=>true});
+    assert.notEqual(first.state,'ready');
+    bad=false;
+    assert.equal((await f.locate(point,{key:'retry',current:()=>true})).state,'ready');
+    assert.equal(f.calls.length,4,'invalid and empty answers must not poison the point cache');
+    assert.equal(f.store.size,0,'point-owned results are not persisted as administrative aliases');
+  }
+});
+
+test('F1727 point lookup deduplicates one owner, reuses only qualified geography and retires old work', async () => {
+  const point={lat:47.6,lng:-122.33}, response=deferred();
+  const f=fixture({fetch:async url=>{
+    await response.promise;
+    return {ok:true,json:async()=>pointDocument(url.includes('tigerweb')?'US':'CA')};
+  }});
+  let live=true;
+  const first=f.locate(point,{key:'old',current:()=>live});
+  assert.equal(first,f.locate(point,{key:'old',current:()=>live}));
+  live=false;
+  const replacement=f.locate(point,{key:'replacement',current:()=>true});
+  assert.notEqual(first,replacement,'new owner must not join retired work at the same point');
+  response.resolve();
+  assert.equal(await first,null);
+  assert.equal((await replacement).state,'ready');
+  assert.equal(f.calls.length,4);
+  assert.equal((await f.locate(point,{key:'warm',current:()=>true})).state,'ready');
+  assert.equal(f.calls.length,4,'completed public geometry can be reused by a current owned caller');
+  f.state.owner+='|new-profile';
+  assert.equal((await f.locate(point,{key:'new-profile',current:()=>true})).state,'ready');
+  assert.equal(f.calls.length,6,'profile identity must not read another owner cache');
+  await f.locate({lat:47.61,lng:-122.33},{key:'new-anchor',current:()=>true});
+  await f.locate(point,{key:'return',current:()=>true});
+  assert.equal(f.calls.length,10,'temporary points must not accumulate full county polygons in memory');
+});
+
+test('F1727 one failed boundary source remains partial and a subsequent complete read heals it', async () => {
+  let failed=true;
+  const f=fixture({fetch:async url=>{
+    if(failed&&url.includes('statcan')) return {ok:false,status:503};
+    return {ok:true,json:async()=>pointDocument(url.includes('tigerweb')?'US':'CA')};
+  }});
+  const point={lat:47.6,lng:-122.33};
+  const partial=await f.locate(point,{key:'partial',current:()=>true});
+  assert.equal(partial.state,'partial');
+  assert.deepEqual(partial.failedCountries,['CA']);
+  assert.equal(partial.countryCode,'US');
+  failed=false;
+  assert.equal((await f.locate(point,{key:'complete',current:()=>true})).state,'ready');
+  assert.equal(f.calls.length,4,'partial source coverage is not cached as complete');
+  assert.equal(await f.locate({lat:null,lng:-122.33},{key:'bad',current:()=>true}),null);
+  assert.equal(f.calls.length,4,'missing coordinates must not become the equator');
 });

@@ -93805,6 +93805,220 @@ test('F1390 aggregate unavailable observation capability is not a failed or succ
   }
 });
 
+test('F1727/F1728 actual Today owns US Canadian and border county feeds across listing periods and anchors', async()=>{
+  const scenarios=[
+    {canadian:false,scope:'aba',origin:'home',period:'current'},
+    {canadian:false,scope:'aba',origin:'here',period:'all'},
+    {canadian:true,scope:'aba',origin:'home',period:'all'},
+    {canadian:true,scope:'aba',origin:'find',period:'current'},
+    {canadian:false,scope:'wa',origin:'find',period:'current'}
+  ];
+  for(const scenario of scenarios) {
+    const point=scenario.canadian?{lat:49.28,lng:-123.12}:{lat:45.62,lng:-122.66};
+    const counties=scenario.canadian?['CA-BC-GV','US-WA-073']:['US-WA-011','US-OR-051'];
+    const taxa=Array.from({length:9},(_,i)=>({code:'localcounty'+i,name:'Synthetic local county bird '+i}));
+    const rows=taxa.map((bird,i)=>({
+      speciesCode:bird.code,comName:bird.name,locId:'L1728'+i,locName:'Synthetic county public park '+i,
+      lat:i===4?point.lat+1:i===1?(scenario.canadian?48.99:45.58):point.lat+.01,
+      lng:i===1&&scenario.canadian?-122.8:point.lng,
+      countryCode:i===1?'US':scenario.canadian?'CA':'US',
+      subnational1Code:(i===1?counties[1]:counties[0]).split('-').slice(0,2).join('-'),
+      subnational2Code:i===1?counties[1]:counties[0],
+      locationPrivate:i===3,obsDt:recentObsStamp(i===5?9:5),subId:'S1728'+i,howMany:1
+    }));
+    const directory=rows.filter((row,i)=>i!==6).map(row=>({...row,locationPrivate:false}));
+    directory.push({...directory[0]});
+    directory.push({...directory.find(row=>row.locId==='L17288'),lat:point.lat+.015});
+    const responses={
+      [counties[0]]:rows.filter((row,i)=>i!==1).map((row,i)=>
+        row.locId==='L17287'?{...row,subnational2Code:counties[1],
+          subnational1Code:counties[1].split('-').slice(0,2).join('-'),countryCode:'US'}:row),
+      [counties[1]]:[rows[1]]
+    };
+    const countyDoc={type:'FeatureCollection',features:[{type:'Feature',
+      properties:scenario.canadian?{CDUID:'5915',CDNAME:'Greater Vancouver',PRUID:'59'}
+        :{GEOID:'53011',BASENAME:'Clark',STATE:'53',COUNTY:'011'},
+      geometry:{type:'Polygon',coordinates:[[
+        [point.lng-.1,point.lat-.1],[point.lng+.1,point.lat-.1],
+        [point.lng+.1,point.lat+.1],[point.lng-.1,point.lat+.1],
+        [point.lng-.1,point.lat-.1]
+      ]]}
+    }]};
+    const app=await boot({report:scenario.scope,sample:false,location:point,
+      storage:{ebird_home_lat:String(point.lat),ebird_home_lng:String(point.lng)},
+      fetch:url=>{
+        if(/(?:tigerweb|geo\.statcan).+\/query/.test(url)) {
+          const matching=scenario.canadian?/statcan.+\/4\/query/.test(url):/tigerweb.+\/5\/query/.test(url);
+          return matching?countyDoc:{type:'FeatureCollection',features:[]};
+        }
+        if(/ref\/hotspot\/geo/.test(url)) return directory;
+        if(/data\/obs\/geo\//.test(url)) return [];
+        const county=url.match(/data\/obs\/((?:US|CA)-[A-Z]{2}-[A-Z0-9]+)\/recent/);
+        if(county) return responses[county[1]]||[];
+        const location=url.match(/data\/obs\/(L1728\d+)\/recent/);
+        return location?rows.filter(row=>row.locId===location[1]):[];
+      }});
+    try {
+      const A=app.window.__app;
+      A.setPersonalPeriod(scenario.period);
+      await seedSeen(app,[taxa[1].code,taxa[2].code],[taxa[1].name,taxa[2].name],taxa);
+      A.setWatchlist([{code:taxa[1].code,name:taxa[1].name}]);
+      const home=JSON.stringify(A.getHome()),scope=A.activeScope().cacheIdentity;
+      A.showSection('sec-destBtn',{load:false});
+      if(scenario.origin==='here') {
+        app.click(app.document.querySelector('#sec-destBtn [data-anchor="here"]'));
+        await waitFor(()=>A.anchorPoint()?.label==='your location','owned county Here');
+      }
+      if(scenario.origin==='find') {
+        A.useFoundAnchor(point,'Synthetic county Find');
+        await A.autoScoutForAnchor({...point,label:'Synthetic county Find'});
+      } else await A.loadDestinations();
+      const expected=scenario.scope==='wa'?1:2;
+      assert.equal(app.$('destResults').querySelectorAll('.hscard').length,expected,JSON.stringify(scenario));
+      assert.ok(app.$('destResults').querySelector('[data-loc="L17280"]'),'in-state result matches ordinary state ownership');
+      assert.equal(!!app.$('destResults').querySelector('[data-loc="L17281"]'),scenario.scope!=='wa',
+        'cross-border Watch evidence belongs only to a listing area that includes it');
+      for(let i=2;i<9;i++) assert.equal(app.$('destResults').querySelector('[data-loc="L1728'+i+'"]'),null,
+        'seen, private, distant, expired, unverified or conflicting county evidence must be withheld');
+      const retained=await A.loadScout();
+      for(const id of ['L17286','L17287','L17288']) assert.equal(retained.rows.some(row=>row.locId===id),false,
+        'unverified, contradictory or ambiguous directory evidence must not enter retained county state: '+id);
+      const requested=app.state.fetches.flatMap(url=>{
+        const match=url.match(/data\/obs\/((?:US|CA)-[A-Z]{2}-[A-Z0-9]+)\/recent\?back=7/);
+        return match?[match[1]]:[];
+      });
+      assert.deepEqual(requested.sort(),(scenario.scope==='wa'?[counties[0]]:counties.slice()).sort(),
+        'request each qualified public-place county once, including adjacent states/countries, never ABA or a country crawl');
+      assert.match(app.document.querySelector('.scoutinstatus').textContent,
+        new RegExp('county feeds '+expected+'/'+expected+'; partial coverage$'));
+      assert.equal(JSON.stringify(A.getHome()),home);
+      assert.equal(A.activeScope().cacheIdentity,scope);
+      assert.equal(A.personalPeriod(),scenario.period==='all'?'all':'year:'+new Date().getFullYear());
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+async function localCountyControl(options={}) {
+  const point={lat:47.61,lng:-122.33},state={boundary:null,county:null,failBoundary:false};
+  const rows=['geo','king','snohomish'].map((name,i)=>({
+    speciesCode:'countycontrol'+i,comName:'Synthetic county control '+i,
+    locId:'L1728control'+i,locName:'Synthetic public '+name,
+    lat:point.lat+i*.04,lng:point.lng,countryCode:'US',subnational1Code:'US-WA',
+    subnational2Code:i===2?'US-WA-061':'US-WA-033',obsDt:recentObsStamp(5),howMany:1
+  }));
+  const boundary={type:'FeatureCollection',features:[{type:'Feature',
+    properties:{GEOID:'53033',BASENAME:'King',STATE:'53',COUNTY:'033'},
+    geometry:{type:'Polygon',coordinates:[[[-122.5,47.5],[-122,47.5],[-122,48],[-122.5,48],[-122.5,47.5]]]}
+  }]};
+  const directory=rows.map(row=>({...row}));
+  if(options.unresolved) directory.push({locId:'L1728unknown',lat:47.65,lng:-122.33,countryCode:'US',subnational1Code:'US-WA'});
+  const app=await boot({report:'aba',sample:false,
+    storage:{ebird_home_lat:String(point.lat),ebird_home_lng:String(point.lng)},
+    fetch:url=>{
+      if(/tigerweb.+\/5\/query/.test(url)) return state.boundary
+        ?state.boundary.then(()=>state.failBoundary?{__status:503}:boundary)
+        :state.failBoundary?{__status:503}:boundary;
+      if(/statcan.+\/4\/query/.test(url)) return {type:'FeatureCollection',features:[]};
+      if(/ref\/hotspot\/geo/.test(url)) return directory;
+      if(/data\/obs\/geo\/recent\?/.test(url)) return Number(new URL(url).searchParams.get('lat'))===point.lat?[rows[0]]:[];
+      if(/data\/obs\/US-WA-033\/recent/.test(url)) return [rows[1]];
+      if(/data\/obs\/US-WA-061\/recent/.test(url)) return state.county||[rows[2]];
+      return [];
+    }});
+  await seedSeen(app,[],[],rows.map(row=>({code:row.speciesCode,name:row.comName})));
+  app.window.__app.showSection('sec-destBtn',{load:false});
+  return {app,point,state,rows};
+}
+
+test('F1727/F1728 actual Today paints before county completion and distinguishes partial unavailable and complete empty sources', async()=>{
+  for(const mode of ['complete','partial','unresolved','empty','unavailable']) {
+    const {app,state,rows}=await localCountyControl({unresolved:mode==='unresolved'});
+    let releaseBoundary,releaseCounty;
+    state.boundary=new Promise(resolve=>{releaseBoundary=resolve;});
+    state.county=new Promise(resolve=>{releaseCounty=resolve;});
+    state.failBoundary=mode==='unavailable';
+    try {
+      const A=app.window.__app,pending=A.loadDestinations();
+      await waitFor(()=>app.$('destResults').querySelector('[data-loc="'+rows[0].locId+'"]'),'useful geo result before boundaries');
+      assert.match(app.document.querySelector('.scoutinstatus').textContent,/resolving local county context/);
+      assert.equal((await A.loadScout()).localCountyCoverage.state,'interrupted',
+        'retained snapshots never pretend an abandoned request is still running');
+      const button=app.$('sec-destBtn').querySelector('.docbtn');
+      app.click(button);
+      await waitFor(()=>app.$('appSheet')&&!app.$('appSheet').hidden,'county source Info');
+      const sheet=app.$('appSheet'),link=sheet.querySelector('a[href*="statcan"]');
+      assert.ok(link,'official geographic source attribution belongs in the shared dialog');
+      link.focus();
+      const info=sheet.innerHTML;
+      releaseBoundary();
+      if(mode==='unavailable') {
+        await pending;
+        assert.match(app.document.querySelector('.scoutinstatus').textContent,/county routing unavailable/);
+        assert.equal(app.$('destResults').querySelectorAll('.hscard').length,1);
+        assert.equal(app.state.fetches.some(url=>/data\/obs\/US-WA-\d{3}\/recent/.test(url)),false);
+      } else {
+        await waitFor(()=>app.$('destResults').querySelector('[data-loc="'+rows[1].locId+'"]'),'first county paints while another waits');
+        assert.match(app.document.querySelector('.scoutinstatus').textContent,/county feeds 1\/2 loading/);
+        assert.equal((await A.loadScout()).localCountyCoverage.state,'interrupted');
+        releaseCounty(mode==='partial'?{}:mode==='empty'?[]:[rows[2]]);
+        await pending;
+        assert.match(app.document.querySelector('.scoutinstatus').textContent,
+          mode==='partial'?/county feeds 1\/2; partial coverage/:
+            mode==='unresolved'?/county feeds 2\/2; partial coverage/:/county feeds 2\/2$/);
+        assert.equal(app.$('destResults').querySelectorAll('.hscard').length,['complete','unresolved'].includes(mode)?3:2);
+        assert.equal((await A.loadScout()).localCountyCoverage.state,['partial','unresolved'].includes(mode)?'partial':'complete');
+      }
+      assert.equal(sheet.innerHTML,info,'partial source updates never rebuild the open Info dialog');
+      assert.equal(app.document.activeElement,link,'source completion preserves keyboard focus');
+      app.click(sheet.querySelector('.sheetclose'));
+      if(mode==='complete') {
+        const reads=app.state.fetches.filter(url=>/(?:tigerweb|statcan).+\/query/.test(url)).length;
+        await A.loadDestinations();
+        assert.equal(app.$('destResults').querySelectorAll('.hscard').length,3);
+        assert.equal(app.state.fetches.filter(url=>/(?:tigerweb|statcan).+\/query/.test(url)).length,reads,
+          'warm current-anchor reentry reuses verified public geography without changing listing ownership');
+      }
+      if(mode==='unavailable') {
+        state.boundary=null;state.failBoundary=false;state.county=null;
+        await A.loadDestinations();
+        assert.equal(app.$('destResults').querySelectorAll('.hscard').length,3,'failed boundary lookup heals on retry');
+        assert.match(app.document.querySelector('.scoutinstatus').textContent,/county feeds 2\/2$/);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {releaseBoundary();releaseCounty([]);app.window.close();}
+  }
+});
+
+test('F1727/F1728 actual Today retires old county paint and retained writes after anchor scope navigation and temporary Home changes', async()=>{
+  for(const transition of ['find','period','navigation','temporary-home']) {
+    const {app,state,point,rows}=await localCountyControl();
+    let releaseCounty;
+    state.county=new Promise(resolve=>{releaseCounty=resolve;});
+    try {
+      const A=app.window.__app,home=JSON.stringify(A.getHome()),pending=A.loadDestinations();
+      await waitFor(()=>/county feeds 1\/2 loading/.test(app.document.querySelector('.scoutinstatus')?.textContent),'old county still pending');
+      const next={lat:point.lat+1,lng:point.lng,label:'Synthetic replacement base'};
+      if(transition==='find') {
+        A.useFoundAnchor(next,next.label);
+      } else {
+        A.showSection('sec-settings',{load:false});
+        if(transition==='period') A.setPersonalPeriod('all');
+        if(transition==='temporary-home') assert.equal(await A.saveTempHome(next),true);
+      }
+      const before=arr(app.$('destResults').querySelectorAll('[data-hsloc]'),node=>node.dataset.hsloc);
+      await A.saveScout({v:1,at:Date.now(),label:'Current-owner control',lat:next.lat,lng:next.lng,rows:[],hotspots:[]});
+      releaseCounty([rows[2]]);
+      await pending;
+      assert.deepEqual(arr(app.$('destResults').querySelectorAll('[data-hsloc]'),node=>node.dataset.hsloc),
+        before,transition+': retired source must not repaint destination membership');
+      assert.equal((await A.loadScout()).label,'Current-owner control',transition+': retired source must not overwrite retention');
+      assert.equal(JSON.stringify(A.getHome()),home,'temporary acquisition never moves permanent Home');
+      assert.deepEqual(app.state.errors,[]);
+    } finally {releaseCounty([]);app.window.close();}
+  }
+});
+
 test('F1723 actual aggregate Today retains seven-day places and Watch without admitting other seen private distant or expired evidence', async()=>{
   for (const mode of ['home','here','find','sparse']) {
     const taxa=Array.from({length:15},(_,i)=>({code:'sevenbird'+i,name:'Synthetic seven-day bird '+i}));

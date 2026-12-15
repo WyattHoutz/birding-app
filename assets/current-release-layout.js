@@ -327,5 +327,96 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   out.push({...scan('F1724 Today canonical Info keeps page geometry and focus'),
     todayInfoGeometry:{canonical:true,unchangedMap:true,unchangedAnchor:true,focusRestored:true}});
   }
+  {
+    const fetch=window.fetch;
+    let release;
+    try {
+      A.cancelStalledWork();A.showMenu();A.resetTransientAnchor();A.setActiveReport('wa');A.setCountyView('');
+      const point=A.getHome(),home=JSON.stringify(point);
+      const birds=[{code:'countygeometry0',name:'Representative local county bird'},
+        {code:'countygeometry1',name:'Representative neighboring county bird'}];
+      await preparePersonalFixture(A,window,{yearList:[]},birds);
+      const membership=await A.unpackJson(localStorage.getItem(A.bcReal(A.personalListKey(A.personalListOwner()))));
+      A.setActiveReport('aba');
+      const owner=A.personalListOwner();
+      localStorage.setItem(A.bcReal(A.personalListKey(owner)),JSON.stringify({
+        ...membership,owner,source:A.personalListUrl(owner)
+      }));
+      check(A.personalListEvidence(undefined,true).complete,'F1728 aggregate geometry requires exact complete personal membership');
+      const scope=A.activeScope().cacheIdentity;
+      const rows=birds.map((bird,i)=>({
+        speciesCode:bird.code,comName:bird.name,locId:'L1728geometry'+i,
+        locName:'Representative public wetland and wildlife observation boardwalk '+i,
+        lat:point.lat+.02*(i+1),lng:point.lng,countryCode:'US',subnational1Code:'US-WA',
+        subnational2Code:i?'US-WA-061':'US-WA-033',obsDt:A.todayStr()+' 07:00',howMany:1
+      }));
+      const delayed=new Promise(resolve=>{release=resolve;});
+      window.fetch=function(request,options) {
+        const url=String(request);
+        let body;
+        if(/tigerweb.+\/5\/query/.test(url)) body={type:'FeatureCollection',features:[{
+          type:'Feature',properties:{GEOID:'53033',BASENAME:'King',STATE:'53',COUNTY:'033'},
+          geometry:{type:'Polygon',coordinates:[[
+            [point.lng-.1,point.lat-.1],[point.lng+.1,point.lat-.1],
+            [point.lng+.1,point.lat+.1],[point.lng-.1,point.lat+.1],[point.lng-.1,point.lat-.1]
+          ]]}
+        }]};
+        else if(/statcan.+\/4\/query/.test(url)) body={type:'FeatureCollection',features:[]};
+        else if(/ref\/hotspot\/geo/.test(url)) body=rows;
+        else if(/data\/obs\/US-WA-033\/recent/.test(url)) body=[rows[0]];
+        else if(/data\/obs\/US-WA-061\/recent/.test(url)) return delayed.then(value=>
+          new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}}));
+        else if(/data\/obs\/L1728geometry[01]\/recent/.test(url)) body=rows.filter(row=>url.includes(row.locId));
+        else if(/api\.ebird\.org/.test(url)) body=[];
+        else return fetch.call(this,new URL(request,location.href).href,options);
+        return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}}));
+      };
+      await new Promise(resolve=>setTimeout(resolve,0));
+      A.showSection('sec-destBtn',{load:false});A.fgSchedReset(Date.now());
+      const pending=A.loadDestinations();
+      const status=()=>document.querySelector('.scoutinstatus')?.textContent||'';
+      for(let i=0;i<800&&!/county feeds 1\/2 loading/.test(status());i++) {
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }
+      check(/county feeds 1\/2 loading/.test(status())
+        &&document.querySelector('#destResults [data-hsloc="L1728geometry0"]'),
+        'F1728 actual first county must paint while the second is pending: '+status());
+      const fits=label=>{
+        const reading=scan(label);
+        check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
+          &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
+          'F1728 actual county presentation must fit: '+JSON.stringify(reading));
+        return reading;
+      };
+      out.push({...fits('F1728 actual Today incremental county source coverage'),localCountyGeometry:{state:'loading',cards:1}});
+      const info=document.querySelector('#sec-destBtn .docbtn');
+      info.focus();info.click();
+      for(let i=0;i<200&&(document.getElementById('appSheet')?.hidden!==false);i++) {
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }
+      const sheet=document.getElementById('appSheet'),link=sheet?.querySelector('a[href*="statcan"]');
+      check(link&&!sheet.hidden,'F1728 actual source attribution uses canonical Info');
+      link.focus();
+      const body=sheet.innerHTML;
+      release([rows[1]]);await pending;
+      for(let i=0;i<800&&!/county feeds 2\/2$/.test(status());i++) {
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }
+      check(/county feeds 2\/2$/.test(status())&&document.querySelectorAll('#destResults .hscard').length===2,
+        'F1728 both county results complete without widening source scope: '+status());
+      check(sheet.innerHTML===body&&document.activeElement===link,
+        'F1728 incremental completion cannot replace open Info or lose its focused source link');
+      const close=sheet.querySelector('.sheetclose'),box=close.getBoundingClientRect();
+      check(box.width>=44&&box.height>=44&&box.left>=0&&box.right<=innerWidth+.5,
+        'F1728 source Info close remains reachable at narrow/enlarged text');
+      close.click();
+      check(document.activeElement===info&&A.activeScope().cacheIdentity===scope
+        &&JSON.stringify(A.getHome())===home,'F1728 source work preserves focus and selected listing/Home');
+      out.push({...fits('F1728 actual Today complete county coverage'),localCountyGeometry:{state:'complete',cards:2,info:true}});
+    } finally {
+      if(release) release([]);
+      A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');
+    }
+  }
   return out;
 };
