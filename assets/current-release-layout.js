@@ -12,6 +12,10 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
     {code:'tersan',name:'Terek Sandpiper',sci:'Xenus cinereus',familySci:'Scolopacidae',scoreGroup:'Shorebirds'},
     {code:'gyrfal',name:'Gyrfalcon',sci:'Falco rusticolus',familySci:'Falconidae',scoreGroup:'Falcons and Caracaras'}
   ];
+  const escapeeTaxa=[
+    {code:'chukar',name:'Chukar',sci:'Alectoris chukar',familySci:'Phasianidae',scoreGroup:'Pheasants, Grouse, and Allies'},
+    {code:'rinphe1',name:'Ring-necked Pheasant',sci:'Phasianus colchicus',familySci:'Phasianidae',scoreGroup:'Pheasants, Grouse, and Allies'}
+  ];
   const largeFamily=Array.from({length:40},(_,i)=>({
     code:'geometrybird'+i,name:'Representative Long Named Woodpecker '+i,
     sci:'Representative species '+i,familySci:'Picidae',scoreGroup:'Woodpeckers'
@@ -25,8 +29,8 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       familySci:'Muscicapidae',familyCom:'Old World Flycatchers and Chats',scoreGroup:'Old World Flycatchers',displayGroup:'Old World Flycatchers'}
   ];
   const historical={code:'geometryhistorical',name:'Representative Historical Cuckoo',sci:'Representative historical',scoreGroup:'Cuckoos'};
-  await preparePersonalFixture(A,window,{yearList:taxa.slice(0,2)},taxa.concat(largeFamily,expandedFamilies,historical));
-  const groupedTaxa=taxa.concat(largeFamily,expandedFamilies,historical),officialGroups=new Map();
+  await preparePersonalFixture(A,window,{yearList:taxa.slice(0,2)},taxa.concat(escapeeTaxa,largeFamily,expandedFamilies,historical));
+  const groupedTaxa=taxa.concat(escapeeTaxa,largeFamily,expandedFamilies,historical),officialGroups=new Map();
   groupedTaxa.forEach((row,index)=>{
     const bounds=officialGroups.get(row.scoreGroup)||[];
     bounds.push([index+1,index+1]);officialGroups.set(row.scoreGroup,bounds);
@@ -100,25 +104,32 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   }
   const personalKey=A.bcReal(A.personalListKey(A.personalListOwner()));
   const originalPersonal=localStorage.getItem(personalKey),escapeePersonal=await A.unpackJson(originalPersonal);
-  escapeePersonal.codes=['fragul','lewwoo','tersan'];
-  escapeePersonal.countableCodes=['fragul','lewwoo'];escapeePersonal.escapeeCodes=['tersan'];
+  escapeePersonal.codes=['fragul','lewwoo','chukar','rinphe1'];
+  escapeePersonal.countableCodes=['fragul','lewwoo'];escapeePersonal.escapeeCodes=['chukar','rinphe1'];
   escapeePersonal.declaredCount=2;
-  escapeePersonal.rows=taxa.slice(0,3).map(row=>({code:row.code,name:row.name}));
+  escapeePersonal.rows=taxa.slice(0,2).concat(escapeeTaxa).map(row=>({code:row.code,name:row.name}));
   localStorage.setItem(personalKey,JSON.stringify(escapeePersonal));
   check(A.personalListEvidence(undefined,true).complete,'F1720 complete category geometry fixture');
-  A.renderScorecard(page,common);
-  const escapeeRow=document.querySelector('[data-scorecard-code="tersan"]');
-  check(escapeeRow?.querySelector('input').checked
-    && /Escapee.*not counted/.test(escapeeRow.textContent)
-    && /2\/4/.test(document.querySelector('[data-scorecard-metric="annual"]').textContent),
-    'F1720 observed Escapee marks preserve official coverage');
-  const escapeeReading=scan('F1720 actual Escapee checkbox and explicit uncounted label');
+  const observedPage={...page,rows:page.rows.slice(0,2).concat(escapeeTaxa.map(row=>({
+    ...row,date:A.todayStr(),observedAt:A.todayStr()+' 09:00',sensitive:false
+  })))};
+  A.renderScorecard(observedPage,common);
+  const countedHeight=document.querySelector('[data-scorecard-code="fragul"]').getBoundingClientRect().height;
+  check(escapeeTaxa.every(taxon=>{
+    const row=document.querySelector('[data-scorecard-code="'+taxon.code+'"]'),name=row?.querySelector('.scorecard-bird');
+    return row?.querySelector('input').checked && !/Escapee|not counted/i.test(row.textContent)
+      && Math.abs(row.getBoundingClientRect().height-countedHeight)<=1
+      && getComputedStyle(name).whiteSpace==='nowrap' && name.title===taxon.name
+      && name.getBoundingClientRect().right<=row.lastElementChild.getBoundingClientRect().left+.5;
+  }) && /2\/4/.test(document.querySelector('[data-scorecard-metric="annual"]').textContent),
+    'F1722 observed Chukar and Ring-necked Pheasant stay compact without category text or extra official coverage');
+  const escapeeReading=scan('F1722 actual compact observed Gamebird rows');
   check(escapeeReading.over<=.5 && escapeeReading.docScrollW<=innerWidth+.5
     && !['items','small','clipped','midword','crushed','sharedControls'].some(key=>(escapeeReading[key]||[]).length),
-    'F1720 checked observation and qualifier fit: '+JSON.stringify(escapeeReading));
+    'F1722 checked observation rows fit: '+JSON.stringify(escapeeReading));
   localStorage.setItem(personalKey,originalPersonal);A.renderScorecard(page,common);
   out.push({...escapeeReading,regionScorecard:{allRows:4,intersectionPercent:50,checkbox:true,sort:true,
-    escapeeObservation:true}});
+    escapeeObservation:true,compactObservedRows:true}});
   const largePage={...page,declared:page.rows.length+largeFamily.length+expandedFamilies.length,
     rows:page.rows.concat(largeFamily.concat(expandedFamilies).map(row=>({
     ...row,date:A.todayStr(),observedAt:A.todayStr()+' 09:00',sensitive:false

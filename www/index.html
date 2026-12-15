@@ -6352,7 +6352,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.35.1';
+      var APP_VERSION = '2.35.2';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -47202,7 +47202,7 @@
             if (!easyOpportunityCurrent(state)) throw queueCancelledError(state.work);
             return ebird('data/nearest/geo/recent/' + encodeURIComponent(code)
               + '?lat=' + state.anchor.lat + '&lng=' + state.anchor.lng
-              + '&back=' + EASY_OPPORTUNITY_DAYS + '&detail=full&maxResults=100',
+              + '&back=' + EASY_OPPORTUNITY_DAYS + '&maxResults=100',
             false, false, !!force, state.work).then(function (rows) {
               if (!easyOpportunityCurrent(state)) throw queueCancelledError(state.work);
               if (!Array.isArray(rows)) throw new Error('Invalid nearby species response');
@@ -50505,7 +50505,6 @@
           if (member === true) known++;
           if (member == null) unknown++;
           return Object.assign({}, row, { seen: member, observed: observed,
-            escapee: observed === true && member === false,
             common: !row.sensitive && common && common.region === region
               && common.day === todayStr() ? common.counts[row.code] || 0 : null });
         });
@@ -50702,7 +50701,7 @@
             + '<button id="scorecardSettings" type="button" class="secondary">Open personal-list Settings</button>' : '')
           + '<h3>Checklist · ' + esc(label) + '</h3><p class="hint">' + esc(scope.label) + ' · ' + esc(label)
           + ' regional pool. Checked = observed on your ' + (allYears ? 'Life' : 'Year')
-          + ' List; empty = unseen; ? = membership unknown. Escapee observations are marked separately and do not count toward coverage.'
+          + ' List; empty = unseen; ? = membership unknown. Some checked observations do not count toward coverage; see Info.'
           + ' Read only. Slashes mark combined display groups, not taxonomic families.</p>'
           + '<label for="scorecardSearch">Search birds or groups</label><input id="scorecardSearch" type="search" value="'
           + esc(_scorecardSearch) + '" placeholder="Bird or group name"' + (!available ? ' disabled' : '') + '>'
@@ -50725,15 +50724,13 @@
             + '<colgroup><col style="width:26px"><col><col style="width:6.5em"></colgroup><tbody>'
             + rows.slice(start || 0, limit).map(function (row) {
               var membership = row.observed == null ? 'Membership unknown'
-                : row.escapee ? 'Seen as Escapee; not counted toward coverage'
                 : (row.observed ? 'Seen' : 'Unseen') + (allYears ? ' on Life List' : ' this year');
               return '<tr data-scorecard-code="' + esc(row.code) + '"><td>'
                 + (row.observed == null ? '<span role="img" aria-label="Membership unknown">?</span>'
                   : '<input type="checkbox" disabled' + (row.observed ? ' checked' : '') + ' aria-label="' + membership + '">')
                 + '</td><td><button type="button" class="scorecard-bird splink" data-sp="' + esc(row.code)
                 + '" data-spname="' + esc(row.name) + '" title="' + esc(row.name) + '">'
-                + esc(row.name) + '</button>'
-                + (row.escapee ? '<div class="hint">Escapee; not counted</div>' : '') + '</td><td>'
+                + esc(row.name) + '</button></td><td>'
                 + (row.sensitive ? '<span title="Regional report date withheld">Withheld</span>'
                   : row.date ? '<time datetime="' + esc(row.date) + '">' + esc(row.date) + '</time>'
                     : '<span title="Regional report date unavailable">Unknown</span>') + '</td></tr>';
