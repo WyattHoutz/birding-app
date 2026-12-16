@@ -30085,7 +30085,9 @@ test('F676 F1382 F1715 aggregate menus retain destinations with honest per-tool 
   wa.window.close();
 
   for (const slug of ['lower48', 'aba']) {
-    const aggregate = await boot({ report: slug });
+    const aggregate = await boot({ report: slug, storage: {
+      ebird_home_lat:'47.61',ebird_home_lng:'-122.33'
+    } });
     const shown = ids(aggregate);
     assert.deepEqual(shown,standard,slug + ' preserves authored destination order');
     assert.match(aggregate.document.querySelector('[data-at="easyBtn"] .tilesub').textContent,/Local.*not area-wide/);
@@ -30097,9 +30099,14 @@ test('F676 F1382 F1715 aggregate menus retain destinations with honest per-tool 
     assert.ok(aggregate.document.querySelector('.scopewhere').textContent.includes(label));
     const before=aggregate.state.fetches.length;
     aggregate.open(/Busy Patches/);
+    await waitFor(()=>!aggregate.$('hotPanel').hidden,'bounded Busy destination');
+    assert.equal(aggregate.$('hotPanel').querySelector('[data-aggregate-capability]'),null);
+    assert.equal(aggregate.$('hotPanel').querySelector('[data-capability-hidden]'),null,
+      'aggregate refusal does not hide the supported consumer; authored reload-row visibility is independent');
+    aggregate.open(/Patagonia/);
     await waitFor(()=>aggregate.document.querySelector('[data-aggregate-capability]'),'the capability explanation');
-    assert.match(aggregate.document.querySelector('[data-aggregate-capability]').textContent,/county checklists.*Choose an ordinary region/);
-    assert.ok(aggregate.$('hotBtn').closest('[hidden]'),'unsupported acquisition controls stay hidden');
+    assert.match(aggregate.document.querySelector('[data-aggregate-capability]').textContent,/county checklist.*Choose an ordinary region/);
+    assert.ok(aggregate.$('ppteBtn').closest('[hidden]'),'unqualified unrelated acquisition stays hidden');
     assert.equal(aggregate.state.fetches.slice(before).some(url=>/data\/obs\/US\//.test(url)),false);
     aggregate.window.close();
   }
@@ -93933,6 +93940,240 @@ async function localCountyControl(options={}) {
   app.window.__app.showSection('sec-destBtn',{load:false});
   return {app,point,state,rows};
 }
+
+async function majorHistoryFixture(options={}) {
+  const canadian=!!options.canadian,point=canadian?{lat:49.02,lng:-122.75}:{lat:45.62,lng:-122.66};
+  const counties=canadian?['CA-BC-GV','US-WA-073']:['US-WA-011','US-OR-051'];
+  const state={hold:null,failed:false,capped:false,wrongDay:false,unknown:false,shallow:false,
+    empty:false,forged:false,missingRegistry:false,poison:false,currentShallow:false,
+    privateLists:false,aliasLists:false,coordinateLists:false,badShape:false};
+  const sites=counties.map((county,i)=>({
+    locId:'L173000'+i,locName:i?'Synthetic quiet history park':'Synthetic busy history park',
+    lat:point.lat-i*.03,lng:point.lng,countryCode:county.slice(0,2),
+    subnational1Code:county.split('-').slice(0,2).join('-'),subnational2Code:county,
+    numSpeciesAllTime:200,latestObsDt:recentObsStamp(i?10:0,8)
+  }));
+  const now=options.now||Date.now();
+  const history=[0,7,14,21,28,35].flatMap((days,j)=>Array.from({length:days?1:6},(_,i)=>{
+    const date=new Date(now);date.setDate(date.getDate()-days);date.setMinutes(date.getMinutes()-i-5);
+    const place=sites[0];
+    return {subId:'S1730'+j+''+i,locId:place.locId,isoObsDate:formatObsStamp(date),
+      userDisplayName:'Synthetic independent party '+j+' '+i,groupId:'G1730'+j+''+i,numObservers:1,
+      numSpecies:20,loc:{...place,isHotspot:true,locID:place.locId,latitude:place.lat,longitude:place.lng}};
+  })).sort((a,b)=>b.isoObsDate.localeCompare(a.isoObsDate));
+  const boundary={type:'FeatureCollection',features:[{type:'Feature',
+    properties:canadian?{CDUID:'5915',CDNAME:'Greater Vancouver',PRUID:'59'}
+      :{GEOID:'53011',BASENAME:'Clark',STATE:'53',COUNTY:'011'},
+    geometry:{type:'Polygon',coordinates:[[ [point.lng-.15,point.lat-.15],[point.lng+.15,point.lat-.15],
+      [point.lng+.15,point.lat+.15],[point.lng-.15,point.lat+.15],[point.lng-.15,point.lat-.15] ]]}}]};
+  const app=await boot({report:options.report||'aba',sample:false,
+    storage:{ebird_home_lat:String(point.lat),ebird_home_lng:String(point.lng),...options.storage},
+    fetch:async url=>{
+      if(/(?:tigerweb|geo\.statcan).+\/query/.test(url)) {
+        return (canadian?/statcan.+\/4\/query/:/tigerweb.+\/5\/query/).test(url)
+          ?boundary:{type:'FeatureCollection',features:[]};
+      }
+      if(/ref\/hotspot\/geo/.test(url)) return state.empty?[]:sites;
+      const registry=url.match(/ref\/hotspot\/((?:US|CA)-[^?]+)/);
+      if(registry) return state.missingRegistry?[]:sites.filter(site=>site.subnational2Code===registry[1])
+        .map(site=>({...site,...(state.unknown?{latestObsDt:''}:{}),
+          ...(state.forged?{locID:'L999999'}:{})}));
+      const historic=url.match(/data\/obs\/([^/]+)\/historic\/(\d+)\/(\d+)\/(\d+)/);
+      if(historic) {
+        if(state.hold) await state.hold;
+        if(state.failed) throw new Error('Synthetic history unavailable');
+        if(state.badShape) return {};
+        const site=sites.find(place=>place.subnational2Code===historic[1]);
+        const row={...site,speciesCode:'historybird',comName:'Synthetic historical bird',
+          obsDt:state.wrongDay?recentObsStamp(40):formatObsStamp(new Date(+historic[2],+historic[3]-1,+historic[4],12)),
+          subId:'S1730999',locationPrivate:false};
+        return state.capped?Array.from({length:2000},()=>({...row})):[row];
+      }
+      const lists=url.match(/product\/lists\/([^?]+)/);
+      if(lists) {
+        if(lists[1]===counties[0]) return state.privateLists
+          ?history.map(row=>({...row,loc:{...row.loc,locationPrivate:true}}))
+          :state.aliasLists?history.map(row=>({...row,locID:'L999999'}))
+          :state.coordinateLists?history.map(row=>({...row,latitude:row.loc.latitude+.1}))
+          :state.currentShallow?history.slice(0,6):state.poison
+            ?history.concat([{...history[0],userDisplayName:'Conflicting synthetic identity'}])
+              .sort((a,b)=>b.isoObsDate.localeCompare(a.isoObsDate)):history;
+        if(lists[1]===sites[0].locId) return state.shallow?history.slice(0,6):history;
+        return [];
+      }
+      return [];
+    }});
+  await seedSeen(app,[],[],[{code:'historybird',name:'Synthetic historical bird'}]);
+  let clock=now;
+  app.window.Date.now=()=>clock+=3000;
+  app.window.__app.fgWindowReset();app.window.__app.fgSchedReset(clock);
+  return {app,state,sites,counties,point,now:()=>clock};
+}
+
+test('F1611/F1610 actual history consumers share bounded samples and preserve US Canadian border and list ownership',async t=>{
+  for(const scenario of [{canadian:false,period:'current'},{canadian:true,period:'all'},
+    {canadian:false,report:'lower48',period:'all'},{canadian:true,report:'lower48',period:'current'}]) {
+    const {app,counties,sites}=await majorHistoryFixture(scenario),A=app.window.__app;
+    try {
+      await A.setPersonalPeriod(scenario.period);
+      const scope=A.activeScope().cacheIdentity,home=JSON.stringify(A.getHome());
+      const clipped=scenario.canadian&&scenario.report==='lower48';
+      A.showSection('coldPanel',{load:false});
+      const cold=await A.LOADERS.coldBtn.fn();
+      t.diagnostic('Cold '+JSON.stringify(scenario)+': '+app.$('coldStatus').textContent);
+      assert.ok(cold,app.$('coldStatus').textContent);
+      assert.ok(cold.cold.some(row=>row.locId===sites[1].locId),'dated baseline produces a qualified Cold row');
+      if(!clipped) assert.equal(cold.cold.find(row=>row.locId===sites[0].locId).latest,sites[0].latestObsDt,
+        'a newer dated registry baseline must not be replaced by an older collapsed day representative');
+      if(!clipped) assert.equal(cold.cold.find(row=>row.locId===sites[0].locId).silent,0,
+        'dated latest metadata also owns the silence score, not only its displayed date');
+      assert.match(app.$('coldStatus').textContent,/bounded public-place county sample/);
+      A.showSection('hotPanel',{load:false});
+      const busy=await A.LOADERS.hotBtn.fn();
+      t.diagnostic('Busy '+JSON.stringify(scenario)+': '+app.$('hotStatus').textContent);
+      assert.ok(busy,app.$('hotStatus').textContent);
+      assert.equal(busy.busy.length,clipped?0:1);
+      if(!clipped) {
+        assert.equal(busy.busy[0].observers,6);
+        assert.equal(busy.busy[0].baseline,1,'four matched weekly references, not the seven-day observation count');
+        assert.match(app.$('hotResults').textContent,/6 estimated parties/);
+      }
+      A.showSection('coldPanel',{load:false});await A.LOADERS.coldBtn.fn();
+      const feeds=app.state.fetches.filter(url=>/\/historic\//.test(url));
+      assert.equal(feeds.length,(clipped?1:2)*7,'seven dated samples acquired once across both tools and reentry');
+      assert.ok(feeds.every(url=>!new URL(url).searchParams.has('hotspot')),'do not reproduce measured false-empty filter');
+      assert.deepEqual([...new Set(feeds.map(url=>url.match(/data\/obs\/([^/]+)/)[1]))].sort(),
+        (clipped?counties.slice(1):counties).slice().sort());
+      assert.equal(A.activeScope().cacheIdentity,scope);
+      assert.equal(JSON.stringify(A.getHome()),home);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1611/F1610 failed capped mismatched and unknown sources never certify fresh zero or replace retained Cold results',async()=>{
+  for(const mode of ['failed','capped','wrongDay','unknown','forged','missingRegistry']) {
+    const {app,state}=await majorHistoryFixture(),A=app.window.__app;
+    try {
+      A.showSection('coldPanel',{load:false});
+      await A.LOADERS.coldBtn.fn();
+      const retained=app.$('coldResults').textContent;
+      const retainedBytes=Object.fromEntries(Object.keys(app.window.localStorage)
+        .filter(key=>key.includes('bc_local_history_v1:'))
+        .map(key=>[key,app.window.localStorage.getItem(key)]));
+      assert.ok(Object.keys(retainedBytes).length,'a complete result has a durable qualified snapshot');
+      assert.match(retained,/Synthetic quiet history park/);
+      state[mode]=true;
+      await A.runColdPatchScan({force:true});
+      assert.match(app.$('coldStatus').textContent,/partial|failed|unknown/ ,mode);
+      assert.equal(app.$('coldResults').textContent,retained,mode+': retain qualified same-owner output');
+      assert.deepEqual(Object.fromEntries(Object.keys(retainedBytes)
+        .map(key=>[key,app.window.localStorage.getItem(key)])),retainedBytes,
+      mode+': failed or unknown refresh must not replace the durable qualified snapshot');
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1610 actual cold starts with unknown or failed history never invent silence and recover without clearing healthy caches',async()=>{
+  for(const mode of ['unknown','failed','wrongDay','badShape']) {
+    const {app,state}=await majorHistoryFixture(),A=app.window.__app;
+    state[mode]=true;
+    try {
+      A.showSection('coldPanel',{load:false});
+      const result=await A.LOADERS.coldBtn.fn();
+      assert.ok(result);
+      assert.equal(result.cold.length,0);
+      assert.match(app.$('coldResults').textContent,/Missing evidence is not zero activity/);
+      assert.doesNotMatch(app.$('coldResults').textContent,/quiet 1y|No overlooked/);
+      assert.equal(Object.keys(app.window.localStorage).some(key=>key.includes('bc_local_history_v1:')),false);
+      state[mode]=false;
+      const recovered=await A.LOADERS.coldBtn.fn();
+      assert.equal(recovered.cold.length,2,mode+': non-force retry heals rejected evidence');
+      assert.doesNotMatch(app.$('coldStatus').textContent,/partial|failed|not a verified empty/);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1610 actual native-style restart restores only the matching qualified snapshot while fresh history fails',async()=>{
+  const first=await majorHistoryFixture();
+  let storage,retained,now;
+  try{
+    const A=first.app.window.__app;
+    A.showSection('coldPanel',{load:false});await A.LOADERS.coldBtn.fn();
+    retained=first.app.$('coldResults').textContent;
+    storage=Object.fromEntries(Object.keys(first.app.window.localStorage)
+      .map(key=>[key,first.app.window.localStorage.getItem(key)]));
+    now=first.now();
+  }finally{first.app.window.close();}
+  const second=await majorHistoryFixture({storage,now}),A=second.app.window.__app;
+  second.state.failed=true;
+  try{
+    A.showSection('coldPanel',{load:false});
+    const result=await A.LOADERS.coldBtn.fn();
+    assert.ok(result);
+    assert.equal(second.app.$('coldResults').textContent,retained);
+    assert.match(second.app.$('coldStatus').textContent,/failed.*not a verified empty/);
+    assert.deepEqual(second.app.state.errors,[]);
+  }finally{second.app.window.close();}
+});
+
+test('F1611 actual private and contradictory checklist rows are excluded and shallow current coverage stays explicitly partial',async()=>{
+  for(const mode of ['privateLists','aliasLists','coordinateLists','currentShallow']) {
+    const {app,state}=await majorHistoryFixture(),A=app.window.__app;
+    state[mode]=true;
+    try {
+      A.showSection('hotPanel',{load:false});
+      const result=await A.LOADERS.hotBtn.fn();
+      assert.ok(result);
+      assert.equal(result.busy.length,mode==='currentShallow'?1:0);
+      if(mode==='currentShallow') assert.match(app.$('hotStatus').textContent,/partial coverage/);
+      if(mode!=='currentShallow') assert.doesNotMatch(app.$('hotResults').textContent,/6 estimated parties/);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1611 actual shallow references and conflicting identities remain unscored while genuine empty footprints are distinguished',async()=>{
+  for(const mode of ['shallow','poison','empty']) {
+    const {app,state}=await majorHistoryFixture(),A=app.window.__app;
+    state[mode]=true;
+    try {
+      A.showSection('hotPanel',{load:false});
+      const result=await A.LOADERS.hotBtn.fn();
+      assert.ok(result,app.$('hotStatus').textContent);
+      assert.equal(result.busy.length,0);
+      assert.match(app.$('hotStatus').textContent,mode!=='empty'?/partial coverage/ :/bounded public-place county sample/);
+      if(mode==='empty') assert.doesNotMatch(app.$('hotStatus').textContent,/not a verified empty/);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1611/F1610 retired history cannot paint or retain after navigation period Find and temporary-base changes',async()=>{
+  for(const transition of ['navigation','period','find','temporary-home']) {
+    const {app,state,point}=await majorHistoryFixture(),A=app.window.__app;
+    let release;state.hold=new Promise(resolve=>{release=resolve;});
+    try {
+      A.showSection('coldPanel',{load:false});
+      const pending=A.LOADERS.coldBtn.fn();
+      await waitFor(()=>app.state.fetches.some(url=>/\/historic\//.test(url)),'actual historical acquisition pending');
+      const next={lat:point.lat+1,lng:point.lng,label:'Synthetic replacement history base'};
+      if(transition==='find') A.useFoundAnchor(next,next.label);
+      else {
+        A.showSection('sec-settings',{load:false});
+        if(transition==='period') await A.setPersonalPeriod('all');
+        if(transition==='temporary-home') assert.equal(await A.saveTempHome(next),true);
+      }
+      const before=app.$('coldResults').innerHTML;
+      release();await pending;
+      assert.equal(app.$('coldResults').innerHTML,before,transition);
+      assert.equal(app.$('coldBtn').disabled,false,'retired work releases its own button lease');
+      assert.deepEqual(app.state.errors,[]);
+    }finally{release();app.window.close();}
+  }
+});
 
 async function majorChecklistFixture(options={}) {
   const canadian=!!options.canadian, point=canadian?{lat:49.02,lng:-122.75}:{lat:45.62,lng:-122.66};

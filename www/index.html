@@ -6353,7 +6353,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.38.0';
+      var APP_VERSION = '2.39.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -47932,6 +47932,7 @@
         var today = new Date(); today.setHours(0, 0, 0, 0);
         function silentDays(lid, h) {
           var s = lastPerLoc[lid] || (h && h.latestObsDt) || ''; if (!s) return null;
+          if (patchScope && patchScope.localHistory && h && h.latestObsDt > s) s = h.latestObsDt;
           var d = new Date(String(s).slice(0, 10) + 'T00:00:00'); if (isNaN(d.getTime())) return null;
           return Math.max(0, Math.round((today - d) / 86400000));
         }
@@ -47957,7 +47958,8 @@
           });
           hot.push({ locId: lid, name: name, lat: lat, lng: lng, dist: dist, fresh: fresh,
             share: total ? fresh / total * 100 : 0, alltime: alltime, silent: silentDays(lid, h),
-            latest: lastPerLoc[lid] || (h && h.latestObsDt) || '',
+            latest: patchScope && patchScope.localHistory && h.latestObsDt > (lastPerLoc[lid] || '')
+              ? h.latestObsDt : lastPerLoc[lid] || (h && h.latestObsDt) || '',
             checklists: Object.keys(subsPerLoc[lid] || {}).length, birds: birds,
             unseenN: birds.some(function (b) { return b.unseen == null; }) ? null
               : birds.filter(function (b) { return b.unseen === true; }).length,
@@ -47981,7 +47983,8 @@
           var d = dist == null ? 0 : dist;
           cold.push({ locId: lid, name: name, lat: lat, lng: lng, dist: dist, alltime: alltime,
             anchor: na ? na.name : null,
-            latest: lastPerLoc[lid] || (h && h.latestObsDt) || '',
+            latest: patchScope && patchScope.localHistory && h.latestObsDt > (lastPerLoc[lid] || '')
+              ? h.latestObsDt : lastPerLoc[lid] || (h && h.latestObsDt) || '',
             silent: silent, score: alltime * factor / (d + 5) });
         });
         cold.sort(function (a, b) { return (b.score - a.score) || ((a.dist == null ? 1e9 : a.dist) - (b.dist == null ? 1e9 : b.dist)); });
@@ -48132,6 +48135,8 @@
       }
       function hotspotResultCurrent(result) {
         return !!window.document && !_appUnloading && (!result._busySource || !!result._patchScope)
+          && (!result._localHistoryKey
+            || result._localHistoryKey === localHistoryOwnerKey(result._localHistoryButton))
           && (!result._patchScope || scopeCurrent(result._patchScope)
             && result._patchContext === (result._coldOnly
               ? coldHotspotContext(result._patchScope)
@@ -48637,12 +48642,13 @@
           if (h.locId && isFinite(+h.lat) && isFinite(+h.lng)) meta[h.locId] = h;
         });
         var state = { at: now, cachedAt: previousAt, checked: 0, candidates: 0,
-          phase: 'current', pending: true, partial: false };
+          phase: 'current', pending: true, partial: !!input.sourcePartial };
         var coverage = {}, all = [], scored = [];
         function evidence(rows) {
-          return patchScope ? patchChecklistEvidence(rows, Object.keys(meta).map(function (id) {
+          var qualified = patchScope ? patchChecklistEvidence(rows, Object.keys(meta).map(function (id) {
             return meta[id];
           }), patchScope) : rows;
+          return input.qualifyEvidence ? input.qualifyEvidence(qualified) : qualified;
         }
         function paint() {
           if (!workCurrent(work)) return;
@@ -48671,7 +48677,7 @@
           return read
             .then(function (rows) {
               if (!Array.isArray(rows)) throw new Error('Checklist coverage is unavailable.');
-              return { ok: true, rows: rows };
+              return { ok: true, rows: rows, partial: !!rows._localHistoryPartial };
             }).catch(function (e) {
               if (e && e.queueCancelled) throw e;
               return { ok: false, rows: [] };
@@ -48731,7 +48737,7 @@
           if (!workCurrent(work)) throw queueCancelledError(null, 'Busy Patch context changed');
           state.failed = feeds.some(function (feed) { return !feed.ok; });
           feeds.forEach(function (feed) {
-            if (!feed.ok) state.partial = true;
+            if (!feed.ok || feed.partial) state.partial = true;
             all.push.apply(all, feed.rows);
             var depth = busyChecklistCoverage(feed.rows, now);
             if (feed.rows.length && (!depth.ordered || (feed.rows.length >= 1200 && !depth.current))) {
@@ -48765,7 +48771,8 @@
               if (eligibleOwned.length !== owned.length) state.partial = true;
               var depth = busyChecklistCoverage(eligibleOwned, now);
               coverage[candidate.locId] = {
-                references: depth.references, completeDays: depth.completeDays
+                references: depth.references && !feed.partial,
+                completeDays: depth.completeDays && !feed.partial
               };
               if (!coverage[candidate.locId].references) state.partial = true;
               all.push.apply(all, owned);
@@ -48947,6 +48954,7 @@
       }
       function runHotspotScan(opts) {
         opts = opts || {};
+        if (getReport().isRarityTracker) return runLocalHistoryScan('hotBtn', opts);
         var hotSt = $('hotStatus'), coldSt = quickOrigin === 'home' ? $('coldStatus') : null;
         if (_busyRendered && !hotspotResultCurrent(_busyRendered)) renderHot(_busyRendered);
         if (_coldRendered && !hotspotResultCurrent(_coldRendered)) renderCold(_coldRendered);
@@ -49093,6 +49101,7 @@
       }
       function runColdPatchScan(opts) {
         opts = opts || {};
+        if (getReport().isRarityTracker) return runLocalHistoryScan('coldBtn', opts);
         var scope = activeScope(), home = anchorPoint(), status = $('coldStatus');
         if (!home) {
           $('coldResults').innerHTML = '';
@@ -49188,6 +49197,314 @@
             if (window.document && !_appUnloading && generation === _coldScanGeneration
                 && $('coldBtn')) $('coldBtn').disabled = false;
           });
+      }
+      var _localHistoryEntries = new Map();
+      function localHistoryOwnerKey(button) {
+        return localChecklistOwnerKey(button === 'coldBtn' ? 'recentBtn' : 'hotBtn')
+          + '::history:' + todayStr();
+      }
+      function localHistoryBaselineKnown(row) {
+        var stamp = String(row.latestObsDt || ''), at = BL.recTime({dateStr:stamp});
+        return Number.isInteger(row.numSpeciesAllTime) && row.numSpeciesAllTime >= 0
+          && /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?$/.test(stamp)
+          && isFinite(at) && at <= Date.now()
+          && new Date(stamp.slice(0,10) + 'T12:00:00Z').toISOString().slice(0,10) === stamp.slice(0,10);
+      }
+      function localHistorySource(button, work, force) {
+        var key = localHistoryOwnerKey(button), entry = _localHistoryEntries.get(key);
+        if (!force && entry && Date.now() - entry.at < CHASE_TTL_MS
+            && (entry.complete || entry.pending && workCurrent(entry.work))) return entry.promise;
+        entry = { at: Date.now(), work: work, complete: false, pending: true };
+        _localHistoryEntries.set(key, entry);
+        var anchor = button === 'coldBtn' ? anchorPoint() : activeSavedBase();
+        var radius = Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI);
+        var result = { state: 'unsupported', radius: radius, anchor: anchor,
+          counties: [], meta: [], recent: [], days: 0, attempted: 0, failed: 0, baselineUnknown: false };
+        function current() {
+          return _localHistoryEntries.get(key) === entry
+            && key === localHistoryOwnerKey(button) && workCurrent(work);
+        }
+        var sourceMemos = new Map();
+        function invalidate(path) {
+          if (!current()) return Promise.resolve();
+          path = ebirdObservationPath(path);
+          if (_ebCache[path] === sourceMemos.get(path)) delete _ebCache[path];
+          return EB_REF_RE.test(path)
+            ? _persistence.remove(EB_REF_NS + path, {shouldWrite:current}) : Promise.resolve();
+        }
+        function read(path, background) {
+          if (!current()) return Promise.reject(queueCancelledError(work));
+          var request = ebird(path, !!background, !!force, !!force, work);
+          sourceMemos.set(ebirdObservationPath(path),_ebCache[ebirdObservationPath(path)]);
+          return request.then(function (rows) {
+            if (!current()) throw queueCancelledError(work);
+            if (!Array.isArray(rows)) return invalidate(path).then(function () {
+              throw new Error('Invalid local history response');
+            });
+            return rows;
+          });
+        }
+        entry.promise = resolveLocalAcquisitionContext(anchor, radius, {key:key,current:current})
+          .then(function (context) {
+            if (!current()) throw queueCancelledError(work);
+            if (!context || !['ready','partial'].includes(context.state)) {
+              if (context && context.failedCountries && context.failedCountries.length) result.state = 'failed';
+              return;
+            }
+            result.scope = Object.assign({}, context.scope, {publicEvidence:true,localHistory:true});
+            return read('ref/hotspot/geo?lat=' + BL.round4(anchor.lat)
+              + '&lng=' + BL.round4(anchor.lng) + '&dist=' + radius * BL.CONST.KM_PER_MI
+              + '&back=30&fmt=json').then(function (places) {
+              var plan = localPublicCountyPlan(places, context);
+              result.counties = plan.counties;
+              result.state = context.state === 'partial' || plan.unresolved ? 'partial' : 'complete';
+              var dates = todDates(HOTSPOT_OWN_DAYS), loaded = 0;
+              return pool(plan.counties, 2, function (county) {
+                return read('ref/hotspot/' + county + '?fmt=json').then(function (registry) {
+                  loaded++;
+                  var meta = publicEvidenceFromSource(registry, result.scope, county).filter(function (row) {
+                    return publicEvidenceMembership(row, {effectiveRegion:county}).state === 'inside'
+                      && typeof row.locId === 'string' && /^L\d+$/.test(row.locId)
+                      && (!row.locID || row.locID === row.locId)
+                      && !megaLocationPrivate(row) && !sourceCoordinatesWithheld(row)
+                      && Number.isFinite(row.lat) && Number.isFinite(row.lng)
+                      && (row.latitude == null || row.latitude === row.lat)
+                      && (row.longitude == null || row.longitude === row.lng)
+                      && Math.abs(row.lat) <= 90 && Math.abs(row.lng) <= 180
+                      && haversineMi(anchor.lat,anchor.lng,row.lat,row.lng) <= radius;
+                  });
+                  var missing = false;
+                  plan.places.forEach(function (value, id) {
+                    if (value.code === county && !meta.some(function (row) {return row.locId === id;})) {
+                      result.state = 'partial'; missing = true;
+                    }
+                  });
+                  if (meta.some(function (row) {return !localHistoryBaselineKnown(row);})) {
+                    result.baselineUnknown = true; missing = true;
+                  }
+                  result.meta.push.apply(result.meta, meta);
+                  return dates.reduce(function (pending, date) {
+                    return pending.then(function () {
+                      result.attempted++;
+                      var day = easyDayKey(date);
+                      // Historic hotspot=true returned false empties in both live controls.
+                      var path = 'data/obs/' + county + '/historic/' + date.getFullYear()
+                        + '/' + (date.getMonth()+1) + '/' + date.getDate()
+                        + '?detail=full&maxResults=' + TOD_DAY_MAX;
+                      return read(path, true).then(function (rows) {
+                        if (rows.length >= TOD_DAY_MAX || rows.some(function (row) {
+                          return !row || String(row.obsDt || '').slice(0,10) !== day;
+                        })) {
+                          result.state = 'partial';
+                          return rows.length >= TOD_DAY_MAX ? null : invalidate(path);
+                        }
+                        result.days++;
+                        var byId = new Map(meta.map(function (row) { return [row.locId,row]; }));
+                        var publicRows = publicEvidenceFromSource(rows, result.scope, county).filter(function (row) {
+                          var place = byId.get(row.locId);
+                          return place && !megaLocationPrivate(row) && !sourceCoordinatesWithheld(row)
+                            && (!row.locID || row.locID === row.locId)
+                            && (row.lat == null || row.lat === place.lat)
+                            && (row.lng == null || row.lng === place.lng)
+                            && publicEvidenceMembership(row, {effectiveRegion:county}).state === 'inside';
+                        });
+                        result.recent.push.apply(result.recent, publicRows);
+                      }).catch(function (error) {
+                        if (!current() || error && error.queueCancelled) throw error;
+                        result.failed++;
+                        result.state = 'partial';
+                      });
+                    });
+                  }, missing ? invalidate('ref/hotspot/' + county + '?fmt=json') : Promise.resolve());
+                }).catch(function (error) {
+                  if (!current() || error && error.queueCancelled) throw error;
+                  result.state = 'partial';
+                });
+              }).then(function () {
+                if (plan.counties.length && !loaded) result.state = 'failed';
+                if (result.attempted && result.failed === result.attempted) result.state = 'failed';
+                var ids = new Map(), conflicts = new Set();
+                result.meta.forEach(function (row) {
+                  if (ids.has(row.locId) && JSON.stringify(ids.get(row.locId)) !== JSON.stringify(row)) {
+                    conflicts.add(row.locId);
+                  }
+                  ids.set(row.locId,row);
+                });
+                conflicts.forEach(function (id) { ids.delete(id); result.state = 'partial'; });
+                result.meta = Array.from(ids.values());
+              });
+            });
+          }).catch(function (error) {
+            if (!current() || error && error.queueCancelled) throw error;
+            result.state = 'failed';
+          }).then(function () {
+            if (!current()) throw queueCancelledError(work);
+            entry.complete = result.state === 'complete' && !result.baselineUnknown;
+            return result;
+          }).finally(function () {entry.pending = false;});
+        return entry.promise;
+      }
+      function runLocalHistoryScan(button, opts) {
+        var cold = button === 'coldBtn', host = $(cold ? 'coldResults' : 'hotResults');
+        var status = $(cold ? 'coldStatus' : 'hotStatus'), map = $(cold ? 'coldMap' : 'hotMap');
+        var anchor = cold ? anchorPoint() : activeSavedBase(), key = localHistoryOwnerKey(button);
+        var work = navWork('Bounded local patch history', button);
+        var navigation = work.navGeneration, cancellation = work.cancelGeneration;
+        work.current = function () {
+          return navigation === _navGeneration && cancellation === _workCancelGeneration
+            && key === localHistoryOwnerKey(button);
+        };
+        var old = cold ? _coldRendered : _busyRendered;
+        if (old && !hotspotResultCurrent(old)) {
+          if (cold) renderCold(old); else renderHot(old);
+        }
+        if (!anchor || !getKey()) {
+          host.innerHTML = ''; clearMap(map);
+          status.textContent = !anchor ? 'Choose an approved base before loading patch history.'
+            : 'Add your eBird API key in Settings first.';
+          return Promise.resolve(null);
+        }
+        $(button).disabled = true;
+        $(button)._localHistoryWork = work;
+        status.textContent = 'Loading bounded county history…';
+        var scope = Object.assign({}, activeScope(), {publicEvidence:true,localHistory:true});
+        var context = cold ? coldHotspotContext(scope) : hotspotContextKey(null,null,null,scope);
+        var cacheKey = 'bc_local_history_v1:' + button + ':' + context;
+        var retained = null;
+        function own(result) {
+          Object.defineProperties(result, {
+            _localHistoryKey:{configurable:true,value:key},
+            _localHistoryButton:{configurable:true,value:button}
+          });
+          return cold ? ownedColdHotspotResult(result, {patchScope:scope,context:context,home:anchor})
+            : ownedHotspotResult(result,scope,context);
+        }
+        function paint(result, source) {
+          if (!workCurrent(work)) return;
+          own(result);
+          if (cold) renderCold(result); else renderHot(result);
+          var state = source ? source.state : 'retained';
+          status.textContent = (cold ? result.cold.length + ' qualified Cold patches'
+            : busyPatchStatus(result)) + ' · bounded public-place county sample'
+            + (source ? ' · ' + source.days + '/' + source.counties.length * HOTSPOT_OWN_DAYS
+              + ' dated feeds · ' + source.radius.toFixed(1) + ' mi' : ' · retained result')
+            + (state !== 'complete' ? ' · ' + state + ' coverage; not a verified empty result' : '');
+          if (cold && !result.cold.length && state !== 'complete') {
+            host.innerHTML = '<div class="status">No qualified fresh Cold result; history or baseline coverage is '
+              + esc(state) + '. Missing evidence is not zero activity.</div>';
+          }
+        }
+        setSectionNote($(cold ? 'coldPanel' : 'hotPanel'), '<p>Major-region patch history uses the verified public-place county '
+          + 'footprint within 50 km and your chase radius, not every county in the listing area. Seven dated '
+          + 'species-representative feeds are samples, not exhaustive hotspot visits. Cold additionally requires '
+          + 'a dated all-time public-hotspot baseline; Busy independently checks matched 36-hour periods and four '
+          + 'weekly references. Missing coverage is unknown, not zero. Busy uses saved Home or Temp Home; Cold '
+          + 'also supports Here/Find. Listing area and Year/Life ownership remain unchanged.</p>'
+          + '<p>Geographic boundaries: U.S. Census Bureau TIGERweb and '
+          + '<a href="https://www.statcan.gc.ca/en/reference/licence" target="_blank" rel="noopener">'
+          + 'Statistics Canada, 2021 Census digital boundary files</a>.</p>',false);
+        return zcGet(cacheKey).then(function (cached) {
+          if (!workCurrent(work)) throw queueCancelledError(work);
+          if (cached && cached.kind === 'local-history-v1' && cached.at > 0 && cached.at <= Date.now()
+              && Array.isArray(cached.hot) && Array.isArray(cached.cold) && Array.isArray(cached.busy)
+              && cached.scope === scope.cacheIdentity) {
+            retained = own(cached); paint(retained);
+          }
+          return localHistorySource(button,work,opts.force);
+        }).then(function (source) {
+          if (!workCurrent(work)) throw queueCancelledError(work);
+          if (!source.scope || !source.counties.length) {
+            var empty = {hot:[],cold:[],busy:[],busyState:{at:Date.now(),partial:source.state!=='complete'}};
+            paint(retained || empty, source);
+            return retained || empty;
+          }
+          var known = source.meta.filter(localHistoryBaselineKnown);
+          var result = computeHotspots(source.recent,cold ? known : source.meta,anchor,[anchor],scope);
+          result.busy = []; result.busyState = {at:Date.now(),partial:source.state!=='complete'};
+          own(result);
+          if (cold) {
+            var coldSource = Object.assign({},source);
+            if (known.length !== source.meta.length && coldSource.state === 'complete') coldSource.state = 'partial';
+            if (coldSource.state !== 'complete') result = retained || Object.assign(result,{cold:[]});
+            paint(result,coldSource);
+            if (coldSource.state !== 'complete') return result;
+          } else {
+            var store = patchHotspotStore(scope);
+            var checklistIdentities = new Map(), invalidSubs = new Set();
+            store.cache = result;
+            if (retained) publishBusySnapshot(retained,context,null,scope);
+            return startBusyPatches({codes:source.counties,home:anchor,anchors:[anchor],context:context,
+              cacheKey:cacheKey + ':busy',reportSlug:getReportSlug(),force:!!opts.force,
+              sourcePartial:source.state!=='complete',meta:source.meta,patchScope:scope,ownerWork:work,
+              qualifyEvidence:function (rows) {
+                return rows.filter(function (row) {return !invalidSubs.has(row.subId);});
+              },
+              resourceAccess:function (id,params) {
+                if (id === 'busy-party-detail') return checklistView(params.sub,true,work);
+                var county = source.counties.includes(params.code);
+                return ebird('product/lists/' + encodeURIComponent(params.code) + '?maxResults=1200',
+                  !county,!!opts.force,!!opts.force,work).then(function (rows) {
+                  if (!workCurrent(work)) throw queueCancelledError(work);
+                  if (!Array.isArray(rows)) throw new Error('Checklist coverage unavailable');
+                  var depth = busyChecklistCoverage(rows,Date.now());
+                  var eligible = rows.filter(function (row) {
+                    var loc = row && row.loc, place = row && source.meta.find(function (p) {return p.locId===row.locId;});
+                    return place && loc && loc.isHotspot === true && !megaLocationPrivate(row)
+                      && !megaLocationPrivate(loc) && /^S\d+$/.test(row.subId || '')
+                      && (!row.subID || row.subID === row.subId)
+                      && loc.locId === row.locId && (!loc.locID || loc.locID === row.locId)
+                      && loc.latitude === place.lat && loc.longitude === place.lng
+                      && [row,loc].every(function (value) {
+                        return ['lat','latitude'].every(function (name) {return value[name] == null || value[name] === place.lat;})
+                          && ['lng','lon','longitude'].every(function (name) {return value[name] == null || value[name] === place.lng;});
+                      })
+                      && publicEvidenceMembership(Object.assign({},loc,row), {
+                        effectiveRegion:county ? params.code : place.subnational2Code
+                      }).state === 'inside'
+                      && (county || row.locId === params.code);
+                  });
+                  eligible.forEach(function (row) {
+                    var identity = JSON.stringify([row.locId,row.isoObsDate,row.userDisplayName,
+                      row.loc.latitude,row.loc.longitude,row.loc.subnational2Code]);
+                    if (checklistIdentities.has(row.subId) && checklistIdentities.get(row.subId) !== identity) {
+                      invalidSubs.add(row.subId);
+                    }
+                    checklistIdentities.set(row.subId,identity);
+                  });
+                  var admitted = eligible.filter(function (row) {return !invalidSubs.has(row.subId);});
+                  admitted._localHistoryPartial = invalidSubs.size > 0 || (county
+                    ? rows.length > 0 && (!depth.ordered || !depth.current)
+                      || rows.some(function (row) {
+                        return !row || !row.loc || row.loc.isHotspot !== false && !eligible.includes(row);
+                      })
+                    : admitted.length !== rows.length);
+                  return admitted;
+                });
+              }}).then(function (busy) {
+                if (!workCurrent(work)) throw queueCancelledError(work);
+                if (!busy) { paint(retained || result,Object.assign({},source,{state:'partial'})); return retained || result; }
+                result = own(busy);
+                paint(result,Object.assign({},source,{state:busy.busyState.partial?'partial':source.state}));
+                if (busy.busyState.partial) return result;
+                return save(result);
+              });
+          }
+          return save(result);
+          function save(value) {
+            var snapshot = {kind:'local-history-v1',scope:scope.cacheIdentity,at:Date.now(),
+              hot:value.hot,cold:value.cold,busy:value.busy,busyState:value.busyState};
+            return zcPut(cacheKey,snapshot,null,function () {return workCurrent(work);}).then(function () {return value;});
+          }
+        }).catch(function (error) {
+          if (!workCurrent(work) || error && error.queueCancelled) return null;
+          if (retained) paint(retained);
+          else { host.innerHTML = ''; clearMap(map); }
+          status.textContent = (retained ? 'Retained results shown; ' : '')
+            + 'Local history unavailable; not a verified empty result. ' + netErr(error);
+          return retained;
+        }).finally(function () {
+          if (window.document && $(button) && $(button)._localHistoryWork === work) $(button).disabled = false;
+        });
       }
       function loadHotspots() { return runHotspotScan({ force: takeForce(), redirect: true }); }
       function loadColdspots() { return runColdPatchScan({ force: takeForce(), redirect: true }); }
@@ -60173,13 +60490,13 @@
           wxBtn: 'At your approved Home; NOAA forecasts are US only',
           recentBtn: 'Bounded public county checklists near Home, Here or Find',
           cklBtn: 'Detail-qualified complete checklist sample near saved Home or Temp Home',
-          convoyBtn: 'Qualified local shared-party sequences; bounded sample, not area-wide'
+          convoyBtn: 'Qualified local shared-party sequences; bounded sample, not area-wide',
+          hotBtn: 'Matched local checklist activity and historical references near saved Home or Temp Home',
+          coldBtn: 'Dated public-hotspot baselines and bounded history near Home, Here or Find'
         };
         if (supported[item.at]) return { available: true, label: supported[item.at] };
         var unavailable = {
           excBtn: 'Day-trip reachability and matching county feeds',
-          coldBtn: 'Matching county history and baselines',
-          hotBtn: 'Matching county checklists and historical coverage',
           ppteBtn: 'Matching county checklist evidence',
           massBtn: 'Matching local flock acquisition coverage',
           foyBtn: 'Matching regional annual-first history',

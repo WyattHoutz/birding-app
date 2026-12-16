@@ -477,6 +477,46 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           'actual bounded checklist consumer fits: '+JSON.stringify(reading));
         out.push({...reading,localChecklistGeometry:{consumer:button,qualified:true}});
       }
+      const checklistFetch=window.fetch,now=window.Date.now,base=Date.now();
+      const stamp=date=>date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')
+        +'-'+String(date.getDate()).padStart(2,'0')+' '+String(date.getHours()).padStart(2,'0')
+        +':'+String(date.getMinutes()).padStart(2,'0');
+      const sites=[rows[0],rows[2]].map(row=>({...row.loc,locName:row.loc.name,
+        lat:row.loc.latitude,lng:row.loc.longitude,numSpeciesAllTime:200,latestObsDt:day+' 08:00'}));
+      const history=[0,7,14,21,28,35].flatMap((days,j)=>Array.from({length:days?1:6},(_,i)=>{
+        const date=new Date(base);date.setDate(date.getDate()-days);date.setMinutes(date.getMinutes()-i-5);
+        return {...rows[0],subId:'S173020'+j+i,subID:'S173020'+j+i,isoObsDate:stamp(date),
+          userDisplayName:'Representative independent observer '+j+' '+i,groupId:'G173020'+j+i,numObservers:1};
+      })).sort((a,b)=>b.isoObsDate.localeCompare(a.isoObsDate));
+      let clock=base;window.Date.now=()=>clock+=3000;
+      try{
+        window.fetch=function(request,options){
+          const url=String(request);let body;
+          const registry=url.match(/ref\/hotspot\/(US-WA-\d+)/);
+          const historic=url.match(/data\/obs\/(US-WA-\d+)\/historic\/(\d+)\/(\d+)\/(\d+)/);
+          const list=url.match(/product\/lists\/([^?]+)/);
+          if(registry) body=sites.filter(site=>site.subnational2Code===registry[1]);
+          else if(historic){
+            const site=sites.find(value=>value.subnational2Code===historic[1]);
+            body=[{...site,speciesCode:'fragul',comName:"Franklin's Gull",locationPrivate:false,
+              obsDt:stamp(new Date(+historic[2],+historic[3]-1,+historic[4],12)),subId:'S17302999'}];
+          }else if(list) body=[sites[0].subnational2Code,sites[0].locId].includes(list[1])?history:[];
+          else return checklistFetch.call(this,request,options);
+          return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}}));
+        };
+        A.clearChaseCache();A.fgWindowReset();A.fgSchedReset(clock);
+        for(const button of ['coldBtn','hotBtn']){
+          A.showSection(button==='coldBtn'?'coldPanel':'hotPanel',{load:false});
+          const result=await A.LOADERS[button].fn();
+          check(result&&(button==='coldBtn'?result.cold.length>0:result.busy.length===1),
+            'F1611/F1610 populated actual '+button+': '+document.getElementById(button==='coldBtn'?'coldStatus':'hotStatus').textContent);
+          const reading=scan('F1611 F1610 actual major-region '+button);
+          check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
+            &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
+            'actual history consumer fits: '+JSON.stringify(reading));
+          out.push({...reading,localHistoryGeometry:{consumer:button,qualified:true}});
+        }
+      }finally{window.Date.now=now;}
     }finally{A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');}
   }
   return out;
