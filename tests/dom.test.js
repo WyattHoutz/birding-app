@@ -93951,7 +93951,7 @@ async function majorHistoryFixture(options={}) {
     locId:'L173000'+i,locName:i?'Synthetic quiet history park':'Synthetic busy history park',
     lat:point.lat-i*.03,lng:point.lng,countryCode:county.slice(0,2),
     subnational1Code:county.split('-').slice(0,2).join('-'),subnational2Code:county,
-    numSpeciesAllTime:200,latestObsDt:recentObsStamp(i?10:0,8)
+    numSpeciesAllTime:200,latestObsDt:recentObsStamp(i?10:0,0)
   }));
   const now=options.now||Date.now();
   const history=[0,7,14,21,28,35].flatMap((days,j)=>Array.from({length:days?1:6},(_,i)=>{
