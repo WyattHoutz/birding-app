@@ -418,5 +418,66 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');
     }
   }
+  {
+    const fetch=window.fetch;
+    try {
+      A.cancelStalledWork();A.showMenu();A.resetTransientAnchor();A.setActiveReport('wa');A.setCountyView('');
+      await preparePersonalFixture(A,window,{yearList:[]},taxa);
+      const membership=await A.unpackJson(localStorage.getItem(A.bcReal(A.personalListKey(A.personalListOwner()))));
+      A.setActiveReport('aba');
+      const owner=A.personalListOwner(),point=A.activeSavedBase();
+      localStorage.setItem(A.bcReal(A.personalListKey(owner)),JSON.stringify({
+        ...membership,owner,source:A.personalListUrl(owner)
+      }));
+      const date=new Date();date.setDate(date.getDate()-1);
+      const day=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0');
+      const rows=Array.from({length:4},(_,i)=>{
+        const stop=Math.floor(i/2),id='L172900'+stop;
+        return {subId:'S172900'+i,subID:'S172900'+i,locId:id,
+          isoObsDate:day+' '+(stop?'09':'08')+':00',numSpecies:10+i,
+          userDisplayName:'Representative public observer '+i%2,
+          loc:{locId:id,locID:id,isHotspot:true,
+            name:'Representative long named wetland and wildlife observation boardwalk '+stop,
+            latitude:point.lat+.02*stop,longitude:point.lng,countryCode:'US',subnational1Code:'US-WA',
+            subnational2Code:stop?'US-WA-061':'US-WA-033'}};
+      });
+      window.fetch=function(request,options) {
+        const url=String(request);let body;
+        if(/tigerweb.+\/5\/query/.test(url)) body={type:'FeatureCollection',features:[{
+          type:'Feature',properties:{GEOID:'53033',BASENAME:'King',STATE:'53',COUNTY:'033'},
+          geometry:{type:'Polygon',coordinates:[[
+            [point.lng-.1,point.lat-.1],[point.lng+.1,point.lat-.1],
+            [point.lng+.1,point.lat+.1],[point.lng-.1,point.lat+.1],[point.lng-.1,point.lat-.1]
+          ]]}
+        }]};
+        else if(/statcan.+\/4\/query/.test(url)) body={type:'FeatureCollection',features:[]};
+        else if(/ref\/hotspot\/geo/.test(url)) body=[rows[0],rows[2]].map(row=>({
+          ...row.loc,lat:row.loc.latitude,lng:row.loc.longitude
+        }));
+        else if(/product\/lists\//.test(url)) body=rows.filter(row=>url.includes(row.loc.subnational2Code));
+        else if(/product\/checklist\/view\/S172900/.test(url)) {
+          const row=rows.find(row=>url.includes(row.subId));
+          body={subId:row.subId,locId:row.locId,obsDt:row.isoObsDate,userDisplayName:row.userDisplayName,
+            allObsReported:true,numSpecies:40+Number(row.subId.slice(-1)),
+            groupId:'G1729'+Math.floor(Number(row.subId.slice(-1))/2),numObservers:2,obs:[]};
+        }else if(/api\.ebird\.org/.test(url)) body=[];
+        else return fetch.call(this,new URL(request,location.href).href,options);
+        return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}}));
+      };
+      A.clearChaseCache();A.fgSchedReset(Date.now());
+      for(const button of ['recentBtn','cklBtn','convoyBtn']) {
+        A.showSection('sec-'+button,{load:false});await A.LOADERS[button].fn();
+        const result=document.getElementById({recentBtn:'recentResults',cklBtn:'cklResults',convoyBtn:'convoyResults'}[button]);
+        check(button==='convoyBtn'?/Convoy of 2/.test(result.textContent)
+          :result.querySelectorAll(button==='cklBtn'?'.bigdaycard':'[data-recent-sub]').length===(button==='cklBtn'?2:4),
+          'F1621/F1616/F1620 geometry requires populated actual '+button+': '+result.textContent);
+        const reading=scan('F1621 F1616 F1620 actual major-region '+button);
+        check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
+          &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
+          'actual bounded checklist consumer fits: '+JSON.stringify(reading));
+        out.push({...reading,localChecklistGeometry:{consumer:button,qualified:true}});
+      }
+    }finally{A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');}
+  }
   return out;
 };

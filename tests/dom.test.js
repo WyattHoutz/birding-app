@@ -93931,6 +93931,247 @@ async function localCountyControl(options={}) {
   return {app,point,state,rows};
 }
 
+async function majorChecklistFixture(options={}) {
+  const canadian=!!options.canadian, point=canadian?{lat:49.02,lng:-122.75}:{lat:45.62,lng:-122.66};
+  const counties=canadian?['CA-BC-GV','US-WA-073']:['US-WA-011','US-OR-051'];
+  const state={fail:false,hold:null,detailHold:null,invalid:false,incomplete:false,noParty:false,
+    empty:false,unsupported:false,boundaryFailed:false,partial:false,missingMember:false,
+    detailPrivate:false,detailMoved:false,extra:[]};
+  const rows=Array.from({length:4},(_,i)=>{
+    const stop=Math.floor(i/2),county=counties[stop];
+    return {subId:'S172900'+i,subID:'S172900'+i,locId:'L172900'+stop,
+      isoObsDate:recentObsStamp(1,8+stop),numSpecies:10+i,
+      userDisplayName:'Synthetic party '+(i%2),
+      loc:{locId:'L172900'+stop,locID:'L172900'+stop,isHotspot:true,
+        name:'Synthetic sequence park '+stop,latitude:point.lat-(stop?.03:0),
+        longitude:point.lng,countryCode:county.slice(0,2),
+        subnational1Code:county.split('-').slice(0,2).join('-'),subnational2Code:county}};
+  });
+  const directory=[rows[0],rows[2]].map(row=>({...row.loc,lat:row.loc.latitude,lng:row.loc.longitude}));
+  const boundary={type:'FeatureCollection',features:[{type:'Feature',
+    properties:canadian?{CDUID:'5915',CDNAME:'Greater Vancouver',PRUID:'59'}
+      :{GEOID:'53011',BASENAME:'Clark',STATE:'53',COUNTY:'011'},
+    geometry:{type:'Polygon',coordinates:[[
+      [point.lng-.15,point.lat-.15],[point.lng+.15,point.lat-.15],
+      [point.lng+.15,point.lat+.15],[point.lng-.15,point.lat+.15],
+      [point.lng-.15,point.lat-.15]
+    ]]}}]};
+  const app=await boot({report:options.report||'aba',sample:false,location:{...point,lat:point.lat+.1},
+    storage:{ebird_home_lat:String(point.lat),ebird_home_lng:String(point.lng)},
+    fetch:async url=>{
+      if(/(?:tigerweb|geo\.statcan).+\/query/.test(url)) {
+        if(state.boundaryFailed) return {__status:503};
+        return (canadian?/statcan.+\/4\/query/:/tigerweb.+\/5\/query/).test(url)
+          ?state.unsupported?{type:'FeatureCollection',features:[]}:boundary:{type:'FeatureCollection',features:[]};
+      }
+      if(/ref\/hotspot\/geo/.test(url)) return directory;
+      const feed=url.match(/product\/lists\/([^?]+)/);
+      if(feed) {
+        if(state.hold) await state.hold;
+        if(state.fail || state.partial && feed[1]===counties[1]) throw new Error('Synthetic checklist source failed');
+        return state.empty?[]:rows.filter(row=>row.loc.subnational2Code===feed[1])
+          .concat(feed[1]===counties[0]?state.extra:[]);
+      }
+      const detail=url.match(/product\/checklist\/view\/(S\d+)/);
+      if(detail) {
+        if(state.detailHold) await state.detailHold;
+        const row=rows.concat(state.extra).find(value=>value.subId===detail[1]);
+        return {subId:state.invalid?'S999999':row.subId,locId:row.locId,obsDt:row.isoObsDate,
+          userDisplayName:row.userDisplayName,allObsReported:!state.incomplete,numSpecies:40+Number(row.subId.slice(-1)),
+          groupId:state.noParty?'':'G1729'+Math.floor(Number(row.subId.slice(-1))/2),
+          numObservers:state.missingMember?3:2,obs:[],
+          ...(state.detailPrivate?{loc:{locId:row.locId,locationPrivate:true}}:{}),
+          ...(state.detailMoved?{loc:{locId:row.locId,latitude:row.loc.latitude+5,longitude:row.loc.longitude}}:{})};
+      }
+      return [];
+    }});
+  await seedSeen(app,[],[]);
+  return {app,state,rows,counties,point};
+}
+
+test('F1621/F1616/F1620 actual major-region county acquisition and qualified consumers preserve US Canada borders Year Life and warm reentry',async()=>{
+  for(const scenario of [{canadian:false,report:'aba',period:'current'},
+    {canadian:true,report:'aba',period:'all'},{canadian:false,report:'lower48',period:'all'},
+    {canadian:true,report:'lower48',period:'current'}]) {
+    const {app,counties}=await majorChecklistFixture(scenario),A=app.window.__app;
+    try {
+      await A.setPersonalPeriod(scenario.period);
+      const scope=A.activeScope().cacheIdentity,home=JSON.stringify(A.getHome());
+      const clipped=scenario.canadian&&scenario.report==='lower48';
+      for(const [button,host,selector,count] of [
+        ['recentBtn','recentResults','[data-recent-sub]',clipped?2:4],
+        ['cklBtn','cklResults','.bigdaycard',clipped?1:2],
+        ['convoyBtn','convoyResults','.convoy',clipped?0:1]]) {
+        A.showSection('sec-'+button,{load:false});
+        await A.LOADERS[button].fn();
+        if(button==='convoyBtn') {
+          if(clipped) assert.doesNotMatch(app.$(host).textContent,/Convoy of/);
+          else assert.match(app.$(host).textContent,/Convoy of 2/);
+        }
+        else assert.equal(app.$(host).querySelectorAll(selector).length,count,button+' '+JSON.stringify(scenario));
+        if(button==='cklBtn') {
+          assert.match(app.$(host).textContent,/43/,'detail-qualified total replaces stale summary total');
+          assert.doesNotMatch(app.$(host).textContent,/13species/);
+        }
+      }
+      A.showSection('sec-recentBtn',{load:false});
+      await A.loadRecentChecklists();
+      assert.equal(app.$('recentResults').querySelectorAll('[data-recent-sub]').length,clipped?2:4);
+      const feeds=app.state.fetches.filter(url=>/product\/lists\//.test(url));
+      assert.equal(feeds.length,clipped?1:2,'complete raw sample is shared across consumers and reentry');
+      assert.deepEqual(feeds.map(url=>url.match(/product\/lists\/([^?]+)/)[1]).sort(),
+        (clipped?counties.slice(1):counties.slice()).sort());
+      assert.ok(app.state.fetches.every(url=>!/product\/lists\/(?:aba|lower48|US|CA)\?/.test(url)));
+      assert.equal(A.activeScope().cacheIdentity,scope);
+      assert.equal(JSON.stringify(A.getHome()),home);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1621/F1616/F1620 actual local consumers distinguish failed empty incomplete identity and missing party evidence',async()=>{
+  for(const mode of ['fail','partial','unsupported','boundaryFailed','empty','invalid','detailPrivate',
+    'detailMoved','incomplete','noParty','missingMember']) {
+    const {app,state}=await majorChecklistFixture(),A=app.window.__app;
+    state[mode]=true;
+    try {
+      A.showSection('sec-cklBtn',{load:false});
+      await A.LOADERS.cklBtn.fn();
+      assert.equal(app.$('cklResults').querySelectorAll('.bigdaycard').length,
+        ['noParty','missingMember'].includes(mode)?2:mode==='partial'?1:0,mode);
+      if(['fail','invalid','partial','boundaryFailed','detailPrivate','detailMoved'].includes(mode)) assert.match(app.$('cklStatus').textContent,/incomplete|failed/);
+      if(mode==='unsupported') assert.match(app.$('cklStatus').textContent,/context unavailable/);
+      A.showSection('sec-convoyBtn',{load:false});
+      await A.LOADERS.convoyBtn.fn();
+      assert.doesNotMatch(app.$('convoyResults').textContent,/Convoy of/);
+      if(['noParty','missingMember','partial'].includes(mode)) assert.match(app.$('convoyStatus').textContent,/incomplete/);
+      if(mode==='empty') assert.doesNotMatch(app.$('convoyStatus').textContent,/incomplete|failed|unavailable/);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1621 actual public checklist admission rejects private distant contradictory and forged identities before retention',async()=>{
+  const {app,state,rows}=await majorChecklistFixture(),A=app.window.__app;
+  const clone=()=>JSON.parse(JSON.stringify(rows[0]));
+  state.extra=Array.from({length:7},(_,i)=>{
+    const row=clone();row.subId=row.subID='S172910'+i;row.locId=row.loc.locId=row.loc.locID='L172910'+i;
+    row.loc.name='Rejected checklist '+i;
+    if(i===0) row.loc.locationPrivate=true;
+    if(i===1) row.loc.latitude+=5;
+    if(i===2) row.subnational2Code='US-OR-051';
+    if(i===3) row.loc.locID='L9999';
+    if(i===4) row.subID='S9999';
+    if(i===5) row.loc.lat=row.loc.latitude+.1;
+    if(i===6) {
+      row.loc.subnational1Code='US-OR';row.loc.subnational2Code='US-OR-051';
+    }
+    return row;
+  });
+  try {
+    A.showSection('sec-recentBtn',{load:false});await A.loadRecentChecklists();
+    assert.equal(app.$('recentResults').querySelectorAll('[data-recent-sub]').length,4);
+    assert.doesNotMatch(app.$('recentResults').textContent,/Rejected checklist/);
+    const retained=await A.localChecklistRows(A.localChecklistWork('recentBtn'));
+    assert.deepEqual(arr(retained,row=>row.subId).sort(),rows.map(row=>row.subId).sort(),
+      'rejected identities must not enter the owned warm raw snapshot either');
+    assert.match(app.$('recentStatus').textContent,/partial coverage/);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
+});
+
+test('F1621 actual Recent acquires at its approved Here Find and Temp Home while Big days remains saved-base owned',async()=>{
+  for(const mode of ['here','find','temp']) {
+    const {app,point}=await majorChecklistFixture(),A=app.window.__app;
+    try {
+      const home=JSON.stringify(A.getHome()),scope=A.activeScope().cacheIdentity;
+      A.showSection('sec-recentBtn',{load:false});
+      if(mode==='here') {
+        app.click(app.document.querySelector('#sec-recentBtn [data-anchor="here"]'));
+        await waitFor(()=>A.anchorPoint()?.label==='your location','approved checklist Here');
+      }else if(mode==='find') A.useFoundAnchor({...point,lat:point.lat+.1},'Synthetic checklist Find');
+      else assert.equal(await A.saveTempHome({...point,lat:point.lat+.1,label:'Synthetic Temp Home'}),true);
+      await A.loadRecentChecklists();
+      assert.equal(app.$('recentResults').querySelectorAll('[data-recent-sub]').length,4,mode);
+      assert.match(app.$('recentStatus').textContent,new RegExp('mi of '+(mode==='temp'?'saved base':mode)));
+      const directories=()=>app.state.fetches.filter(url=>/ref\/hotspot\/geo/.test(url));
+      assert.equal(Number(new URL(directories().at(-1)).searchParams.get('lat')),
+        app.window.BirdLogic.round4(point.lat+.1),'actual acquisition follows the distinct approved anchor');
+      if(mode==='find') {
+        A.showSection('sec-cklBtn',{load:false});await A.LOADERS.cklBtn.fn();
+        assert.equal(Number(new URL(directories().at(-1)).searchParams.get('lat')),point.lat,
+          'Big days never silently substitutes transient Find for its saved base');
+      }
+      assert.equal(JSON.stringify(A.getHome()),home);
+      assert.equal(A.activeScope().cacheIdentity,scope);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1616 actual Big days bounds detail qualification and labels unchecked candidates rather than ranking raw totals',async()=>{
+  const {app,state,rows}=await majorChecklistFixture(),A=app.window.__app;
+  state.extra=Array.from({length:12},(_,i)=>{
+    const row=JSON.parse(JSON.stringify(rows[0]));
+    row.subId=row.subID='S17292'+String(i).padStart(2,'0');
+    row.locId=row.loc.locId=row.loc.locID='L17292'+i;
+    row.loc.name='Synthetic budgeted complete checklist '+i;
+    row.numSpecies=1000+i;return row;
+  });
+
+  try {
+    A.showSection('sec-cklBtn',{load:false});await A.LOADERS.cklBtn.fn();
+    assert.equal(app.$('cklResults').querySelectorAll('.bigdaycard').length,8);
+    assert.equal(app.state.fetches.filter(url=>/product\/checklist\/view\//.test(url)).length,8);
+    assert.match(app.$('cklStatus').textContent,/additional candidates not checked/);
+    assert.doesNotMatch(app.$('cklResults').textContent,/100\d|101\d/);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
+});
+
+test('F1621 actual concurrent Recent acquisition shares live owned work and keeps its completed snapshot reusable',async()=>{
+  const {app,state}=await majorChecklistFixture(),A=app.window.__app;
+  let release;
+  state.hold=new Promise(resolve=>{release=resolve;});
+  try {
+    A.showSection('sec-recentBtn',{load:false});
+    const pending=A.loadRecentChecklists();
+    await waitFor(()=>app.state.fetches.some(url=>/product\/lists\//.test(url)),'live shared county acquisition');
+    const joined=A.localChecklistRows(A.localChecklistWork('recentBtn'));
+    release();
+    const [,snapshot]=await Promise.all([pending,joined]);
+    assert.equal(snapshot.length,4);
+    assert.equal(app.$('recentResults').querySelectorAll('[data-recent-sub]').length,4);
+    assert.equal(app.state.fetches.filter(url=>/product\/lists\//.test(url)).length,2);
+    assert.equal((await A.localChecklistRows(A.localChecklistWork('recentBtn'))).length,4);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{release();app.window.close();}
+});
+
+test('F1621/F1616/F1620 actual local checklist work rejects retired acquisition and detail after temporary base period and navigation changes',async()=>{
+  for(const change of ['period','navigation','temp']) {
+    for(const phase of ['hold','detailHold']) {
+      const {app,state,point}=await majorChecklistFixture(),A=app.window.__app;
+      let release;
+      state[phase]=new Promise(resolve=>{release=resolve;});
+      try {
+        A.showSection('sec-cklBtn',{load:false});
+        const pending=A.LOADERS.cklBtn.fn();
+        await waitFor(()=>app.state.fetches.some(url=>phase==='hold'?/product\/lists\//.test(url)
+          :/product\/checklist\/view\//.test(url)),'held '+phase);
+        if(change==='period') A.setPersonalPeriod('all');
+        else if(change==='navigation') A.showSection('sec-about',{load:false});
+        else await A.saveTempHome({...point,lat:point.lat+.2,label:'Synthetic temporary base'});
+        const before=app.$('cklResults').innerHTML;
+        release(); await pending;
+        assert.equal(app.$('cklResults').innerHTML,before,change+' '+phase);
+        assert.doesNotMatch(app.$('cklResults').textContent,/Synthetic sequence park/);
+        assert.deepEqual(app.state.errors,[]);
+      } finally {release();app.window.close();}
+    }
+  }
+});
+
 test('F1727/F1728 actual Today paints before county completion and distinguishes partial unavailable and complete empty sources', async()=>{
   for(const mode of ['complete','partial','unresolved','empty','unavailable']) {
     const {app,state,rows}=await localCountyControl({unresolved:mode==='unresolved'});
