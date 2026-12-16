@@ -22904,6 +22904,104 @@ test('F1711 production annual checklist searches 800 identities, bounds family p
   assert.equal(host.querySelectorAll('[data-scorecard-sort][aria-pressed="true"]').length,1);
 });
 
+test('F1712 actual Top 100 recovers the independent annual list through one native reader across repaint',async t=>{
+  const app=await boot({report:'aba',sample:false,fetch:url=>/\/bird-list\?/.test(url)
+    ?'<html>anubis_challenge</html>':/\/ebirders\/count/.test(url)?{value:987654}:[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,year=String(new Date().getFullYear()),handlers={},pages=[];
+  const fixture=new JSDOM(scorecardHtml(true).replaceAll('US-WA','aba'));
+  fixture.window.document.querySelectorAll('.BirdList-controls a').forEach(anchor=>{
+    anchor.href='https://ebird.org/region/aba/bird-list?yr=cur';
+  });
+  fixture.window.document.querySelectorAll('.Species-sci').forEach(node=>node.remove());
+  const html=fixture.window.document.documentElement.outerHTML;fixture.window.close();
+  let code='',opened=0,closed=0;
+  app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+    addListener(name,fn){handlers[name]=fn;return {remove(){}};},
+    openWebView(options){
+      opened++;assert.match(options.url,/\/region\/aba\/bird-list\?yr=cur&rank=mrec$/);
+      const id='rank-annual-owned-'+opened;
+      const browser=new JSDOM(html,{url:options.url,runScripts:'outside-only'});pages.push(browser);
+      browser.window.mobileApp={postMessage(message){
+        handlers.messageFromWebview({id,detail:message.detail});
+      }};
+      setTimeout(()=>handlers.browserPageLoaded({id}),0);
+      return Promise.resolve({id});
+    },
+    hide(){},show(){throw new Error('Quiet annual recovery must not reveal a browser');},
+    close(){closed++;return Promise.resolve();},
+    executeScript(options){code=options.code;return Promise.resolve();}
+  }}};
+  t.after(()=>pages.forEach(page=>page.window.close()));
+  const board={region:'aba',period:year,metric:'spp',
+    rows:[{rank:1,name:'Synthetic birder',species:2,checklists:10}]};
+  A.renderRankings(board,'aba','','');
+  await waitFor(()=>code,'actual Top 100 native annual recovery',1500);
+  assert.match(app.$('rankResults').querySelector('.rankcoverage-share').textContent,/Checking|Loading|loading/);
+  A.renderRankings(board,'aba','','');
+  assert.equal(opened,1,'ordinary board repaint joins the owned regional source');
+  pages[0].window.eval(code);
+  await waitFor(()=>/40.0% of 5 regional species/.test(app.$('rankResults').textContent),
+    'independent annual membership percentage');
+  assert.equal(closed,1);
+  assert.match(app.$('rankSummary').textContent,/987,654 participating eBird birders/);
+  A.setScorecardAnnual('aba',null);code='';
+  A.renderRankings(board,'aba','','');
+  await waitFor(()=>code && opened===2,'second owned annual source');
+  const retired=app.$('rankResults').querySelector('.rankcoverage-share'),pendingText=retired.textContent;
+  A.showSection('menuPanel',{load:false});
+  pages[1].window.eval(code);
+  await waitFor(()=>closed===2,'retired native source closes only its owned window');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(retired.textContent,pendingText,'retired native evidence cannot repaint the old board');
+  code='';A.renderRankings(board,'aba','','');
+  await waitFor(()=>code && opened===3,'new navigation must not reuse retired native evidence');
+  pages[2].window.eval(code);
+  await waitFor(()=>/40.0% of 5 regional species/.test(app.$('rankResults').textContent),'fresh owned annual retry');
+  assert.equal(closed,3);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1712 actual Top 100 explains access scope taxonomy and stale regional evidence with one shared read',async()=>{
+  for(const mode of ['access','scope','taxonomy','stale','membership']) {
+    let release,reads=0;
+    const app=await boot({sample:false,fetch:url=>/\/bird-list\?/.test(url)
+      ?new Promise(resolve=>{reads++;release=resolve;}):/\/ebirders\/count/.test(url)?{value:987654}:[]});
+    const A=app.window.__app,year=String(new Date().getFullYear());
+    try {
+      if(['scope','taxonomy','stale'].includes(mode)) {
+        const page=A.parseFirstYearBirdList(scorecardHtml(),true);
+        page.readAt=new Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
+        if(mode==='scope')page.source.region='US-OR';
+        if(mode==='taxonomy')page.taxonomyEdition='incompatible-edition';
+        if(mode==='stale')page.readAt='2000-01-01T00:00:00Z';
+        A.setScorecardAnnual('US-WA',page);
+      }
+      const board={region:'US-WA',period:year,metric:'spp',rows:[
+        {rank:1,name:'First synthetic birder',species:2,checklists:10},
+        {rank:2,name:'Second synthetic birder',species:1,checklists:8}]};
+      A.renderRankings(board,'US-WA','','');
+      await waitFor(()=>reads===1,'one independent annual read for all board rows');
+      const shares=()=>[...app.$('rankResults').querySelectorAll('.rankcoverage-share')];
+      assert.ok(shares().every(node=>/Checking regional annual species/.test(node.textContent)));
+      assert.ok(shares().every(node=>node.getAttribute('aria-busy')==='true'));
+      release(mode==='membership'?'<html><h1>This Year '+year+'</h1><p>957 Species</p></html>':
+        '<html>anubis_challenge</html>');
+      await waitFor(()=>shares().every(node=>node.getAttribute('aria-busy')==='false'),'settled annual reason');
+      const expected={access:/eBird website access is required/,scope:/does not match this region\/year/,
+        taxonomy:/Regional taxonomy does not match/,stale:/Regional annual source is stale/,
+        membership:/Regional annual source could not be verified/}[mode];
+      shares().forEach(node=>{
+        assert.match(node.textContent,expected,mode);
+        assert.doesNotMatch(node.textContent,/\d[\d.]*%/,'unqualified aggregate never supplies a percentage');
+      });
+      assert.equal(reads,1);
+      assert.match(app.$('rankResults').textContent,/First synthetic birder/,'useful board rows remain visible');
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
+});
+
 test('F1699 F1700 actual acquisition and leaderboard distinguish species percentages from scoped participant totals',async t=>{
   const app=await boot({sample:false,fetch:url=>/\/bird-list\?/.test(url)?scorecardHtml()
     :/\/ebirders\/count\?/.test(url)?{value:3180}:/\/recent\?back=30/.test(url)
@@ -22923,7 +23021,7 @@ test('F1699 F1700 actual acquisition and leaderboard distinguish species percent
   A.renderRankings(data,'US-WA','','');
   assert.deepEqual([...app.$('rankResults').querySelectorAll('.rankcoverage-share')].map(node=>node.textContent),
     ['75.0% of 4 regional species (published totals)','50.0% of 4 regional species (published totals)',
-      'Regional percentage unavailable']);
+      'Regional percentage unavailable \u00b7 Published species total unavailable']);
   await waitFor(()=>/3,180 participating eBird birders/.test(app.$('rankSummary').textContent),'board total without an owned standing');
   const heading=app.$('rankSummary').querySelector('.rankparticipants');
   assert.equal(heading.tagName,'H2');
@@ -22937,7 +23035,7 @@ test('F1699 F1700 actual acquisition and leaderboard distinguish species percent
   await new Promise(resolve=>setTimeout(resolve,30));
   assert.match(app.$('rankSummary').textContent,/Participating-birder total unavailable.*All time/s);
   assert.ok([...app.$('rankResults').querySelectorAll('.rankcoverage-share')]
-    .every(node=>node.textContent==='Regional percentage unavailable'));
+    .every(node=>/Regional percentage unavailable.*Current-year regional list required/.test(node.textContent)));
 });
 
 test('F1699 commonness counts distinct returned public site-days and excludes withheld, invalid and future rows',async t=>{
@@ -23002,9 +23100,11 @@ test('F1699 late annual coverage cannot repaint or seed a new navigation with an
   A.renderRankings(data,'US-WA','','');
   await waitFor(()=>reads===1,'one quiet annual coverage request');
   const old=app.$('rankResults').querySelector('.rankcoverage-share');
+  const pendingText=old.textContent;
+  assert.match(pendingText,/Checking regional annual species/);
   A.showSection('menuPanel',{load:false});
   finish(scorecardHtml());await new Promise(resolve=>setTimeout(resolve,100));
-  assert.equal(old.textContent,'Regional percentage unavailable');
+  assert.equal(old.textContent,pendingText,'retired coverage cannot repaint even its old detached row');
   A.renderRankings(data,'US-WA','','');
   await waitFor(()=>reads===2,'new navigation must acquire rather than reuse the obsolete read');
   await waitFor(()=>/50.0%/.test(app.$('rankResults').textContent),'fresh owned coverage repaint');
@@ -75219,12 +75319,12 @@ test('a forced refresh joins a running wave instead of racing it', async () => {
 test('F1700 regional counts coalesce and reuse verified daily totals without caching invalid responses', async () => {
   let value = null, reads = 0;
   const app = await boot({ sample: false, fetch: url => {
-    if (/\/ebirders\/count\?/.test(url)) { reads++; return { value }; }
+    if (/\/ebirders\/count\?/.test(url)) { reads++; return value==='stall'?new Promise(()=>{}):{ value }; }
     return [];
   } });
   try {
     const A = app.window.__app;
-    for (value of [null, '100', -1, 1.5]) {
+    for (value of [null, '100', -1, 1.5, Number.MAX_SAFE_INTEGER+1]) {
       const before = reads;
       assert.deepEqual(await Promise.all([A.ebirderCount('US-WA'), A.ebirderCount('US-WA')]), [null, null]);
       assert.equal(reads, before + 1, 'pending invalid reads coalesce but do not prevent the next retry');
@@ -75236,14 +75336,21 @@ test('F1700 regional counts coalesce and reuse verified daily totals without cac
     assert.equal(await A.ebirderCount('US-WA'), 0);
     assert.equal(reads, before, 'a verified daily result does not repeat the provider call');
     assert.equal(readPersistedFixture(app.window, 'ebird_ebirders_count_v1')['US-WA'].n, 0);
+    const realTimeout=app.window.setTimeout.bind(app.window);
+    let expire,delay;
+    app.window.setTimeout=function(fn,ms,...args){
+      if(ms===12000){expire=fn;delay=ms;return realTimeout(()=>{},60000);}
+      return realTimeout(fn,ms,...args);
+    };
+    value='stall';
+    const stalled=A.ebirderCount('US-OR');
+    assert.equal(delay,12000,'the direct attempt has a real 12-second deadline');
+    assert.equal(typeof expire,'function');
+    expire();
+    assert.equal(await Promise.race([stalled,new Promise((_,reject)=>
+      realTimeout(()=>reject(new Error('The expired count attempt did not settle')),1000))]),null);
+    assert.equal(A.cachedEbirderCount('US-OR'),null,'a timed-out source is not a cached zero');
   } finally { app.window.close(); }
-  const fn = HTML.slice(HTML.indexOf('function ebirderCount('),
-    HTML.indexOf('function rankNum('));
-
-  assert.match(fn, /Promise\.race\(/, 'the attempt is capped');
-  assert.match(fn, /setTimeout\(function \(\) \{ res\(null\); \}, 12000\)/,
-    'at 12 seconds — long enough for a page on a phone, short enough that a '
-    + 'stall does not hold the promise for the session');
 
   // The log line is honest about what it is.
   const dbg = HTML.slice(0, HTML.indexOf('</script>'));
@@ -93559,16 +93666,12 @@ test('F722 a county switch immediately replaces the parent standing with labelle
   app.window.close();
 });
 
-test('F1707 F1710 actual public-config provider distinguishes same-page annual and All-time cohorts',async()=>{
-  const html='<html><title>Region</title><script>window.__NUXT__={};window.__NUXT__.config='
-    +'{public:{baseUrl:"https://ebird.org",ebirdApiKey:"synthetic-runtime-key"},app:{baseURL:"/region/"}};</script></html>';
+test('F1707 F1710 actual authorized provider distinguishes annual and All-time cohorts without a website credential',async()=>{
   const reads=[];
-  const app=await boot({sample:false,fetch(url,init){
-    if(url==='https://ebird.org/region/US-WA')return html;
+  const app=await boot({sample:false,fetch(url){
     if(/\/ebirders\/count/.test(url)){
-      const website=init?.headers?.['X-eBirdApiToken']==='synthetic-runtime-key';
-      reads.push({url,website});
-      return website?{value:url.endsWith('?yr=cur')?17603:63896}:{__status:403};
+      reads.push(url);
+      return {value:url.endsWith('?yr=cur')?17603:63896};
     }
     return [];
   }});
@@ -93577,12 +93680,11 @@ test('F1707 F1710 actual public-config provider distinguishes same-page annual a
     const annual=A.ebirderCount('US-WA'),all=A.ebirderCount('US-WA','AAAA');
     assert.equal(A.ebirderCount('US-WA','AAAA'),all,'same cohort shares its pending acquisition');
     assert.deepEqual(await Promise.all([annual,all]),[17603,63896]);
-    assert.deepEqual(reads.filter(read=>read.website).map(read=>read.url).sort(),[
+    assert.deepEqual(reads.slice().sort(),[
       'https://api.ebird.org/v2/product/region/US-WA/ebirders/count',
       'https://api.ebird.org/v2/product/region/US-WA/ebirders/count?yr=cur'
     ]);
-    assert.equal(app.state.fetches.filter(url=>url==='https://ebird.org/region/US-WA').length,1,
-      'both cohorts reuse the website config acquisition');
+    assert.equal(app.state.fetches.filter(url=>url==='https://ebird.org/region/US-WA').length,0);
     assert.equal(A.cachedEbirderCount('US-WA'),17603);
     assert.equal(A.cachedEbirderCount('US-WA','AAAA'),63896);
     const before=reads.length;
@@ -93590,6 +93692,226 @@ test('F1707 F1710 actual public-config provider distinguishes same-page annual a
     assert.equal(reads.length,before,'unqualified historical-year parameters are never invented');
     assert.deepEqual(app.state.errors,[]);
   }finally{app.window.close();}
+});
+
+function participantCards(region,year,annual,all) {
+  function card(heading,value,current) {
+    return `<section><h2>${heading}</h2><div class="PlaceStats-stats">
+      <a class="StatsIcon${current?'':' StatsIcon--reverse'}" href="/region/${region}/ebirders${current?'??yr=cur':''}">
+      <span class="StatsIcon-stat-count">${value}</span><span class="StatsIcon-label">eBirders</span></a></div></section>`;
+  }
+  return card('Region Stats',all,false)+card('eBirding This Year '+year,annual,true);
+}
+
+test('F1733 actual scoped provider reads only exact published cohort counts without another API call',async()=>{
+  const year=String(new Date().getFullYear()),day=formatObsStamp(new Date()).slice(0,10);
+  for(const [period,expected] of [[year,321098],['AAAA',999876],[year,0]]) {
+    const app=await boot({report:'aba',sample:false,storage:{
+      ebird_ebirders_count_v1:JSON.stringify({aba:{date:day,n:1},'aba:AAAA':{date:day,n:2}})
+    },fetch:url=>/\/ebirders\/count/.test(url)?{__status:403}:
+      /https:\/\/ebird.org\/region\/US-WA/.test(url)?'<html>anubis_challenge</html>':[]});
+    const A=app.window.__app,handlers={},pages=[],messages=[],nativeReads=[];
+    let opened=0,closed=0;
+    try {
+      app.window.localStorage.removeItem('ebird_ebirders_count_v1');
+      app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+        addListener(name,fn){handlers[name]=fn;return {remove(){}};},
+        openWebView(options){
+          opened++;
+          const page=new JSDOM(participantCards('aba',year,expected===0?'0':'321,098','999,876'),
+          {url:options.url,runScripts:'outside-only'});
+          pages.push(page);
+          page.window.fetch=async url=>{nativeReads.push(url);};
+          page.window.mobileApp={postMessage(message){
+            messages.push(message);
+            handlers.messageFromWebview({id:'participant-owned',detail:message.detail});
+          }};
+          setTimeout(()=>handlers.browserPageLoaded({id:'participant-owned'}),0);
+          return Promise.resolve({id:'participant-owned'});
+        },
+        hide(){},show(){throw new Error('Public count recovery must not reveal an unprompted browser');},
+        close({id}){assert.equal(id,'participant-owned');closed++;return Promise.resolve();},
+        executeScript({code}){pages.at(-1).window.eval(code);pages.at(-1).window.eval(code);return Promise.resolve();}
+      }}};
+      const pending=A.ebirderCount('aba',period);
+      assert.equal(A.ebirderCount('aba',period),pending,'both consumers share the complete recovery operation');
+      assert.equal(await pending,expected);
+      assert.equal(opened,1);assert.equal(closed,1);
+      assert.deepEqual(nativeReads,[],'the overview reader only reads rendered statistics');
+      assert.equal(app.state.fetches.filter(url=>url.includes('/ebirders/count')).length,1);
+      assert.equal(app.state.fetches.filter(url=>url==='https://ebird.org/region/US-WA').length,0,
+        'a refused request never triggers website credential discovery');
+      assert.equal(A.cachedEbirderCount('aba',period),expected);
+      assert.equal(await A.ebirderCount('aba',period),expected);
+      assert.equal(opened,1,'qualified same-day reuse does not open another native source');
+      assert.doesNotMatch(JSON.stringify(messages),/synthetic-native-only-key|ebirdApiKey|X-eBirdApiToken/);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{pages.forEach(page=>page.window.close());app.window.close();}
+  }
+});
+
+test('F1733 F1712 actual Lower48 Home and Top 100 recover separate native sources without replacing their owners',async()=>{
+  const year=String(new Date().getFullYear()),day=formatObsStamp(new Date()).slice(0,10);
+  const app=await boot({report:'lower48',sample:false,storage:{ebird_display_name:'Synthetic Owner',
+    ebird_ebirders_count_v1:JSON.stringify({lower48:{date:day,n:1}})},
+  fetch:url=>/\/ebirders\/count/.test(url)?{__status:403}:
+    /https:\/\/ebird.org\/region\//.test(url)?'<html>anubis_challenge</html>':[]});
+  const A=app.window.__app,listeners=new Map(),pages=new Map(),scripts=new Map(),messages=[];
+  let physicalCounts=0,closed=0;
+  const emit=(name,event)=>[...(listeners.get(name)||[])].forEach(fn=>fn(event));
+  try {
+    app.window.localStorage.removeItem('ebird_ebirders_count_v1');
+    app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+      addListener(name,fn){
+        if(!listeners.has(name))listeners.set(name,new Set());
+        listeners.get(name).add(fn);return {remove(){listeners.get(name).delete(fn);}};
+      },
+      openWebView(options){
+        const id='independent-native-'+pages.size,annual=/\/bird-list\?/.test(options.url);
+        const page=new JSDOM(annual?scorecardHtml(true).replaceAll('US-WA','lower48'):
+          participantCards('lower48',year,'321,098','995K'),
+        {url:options.url,runScripts:'outside-only'});
+        pages.set(id,page);
+        page.window.fetch=async()=>{physicalCounts++;return {ok:true,json:async()=>({value:321098})};};
+        page.window.mobileApp={postMessage(message){
+          messages.push(message.detail);emit('messageFromWebview',{id,detail:message.detail});
+        }};
+        setTimeout(()=>emit('browserPageLoaded',{id}),0);return Promise.resolve({id});
+      },
+      hide(){},show(){throw new Error('Owned background evidence must not reveal a browser');},
+      close(){closed++;return Promise.resolve();},
+      executeScript({id,code}){scripts.set(id,code);return Promise.resolve();}
+    }}};
+    const owner=A.personalListOwner(),me={rank:2,name:'Synthetic Owner',species:2,checklists:10};
+    const board={region:'lower48',period:year,metric:'spp',profile:owner.profile,
+      ownerRevision:owner.identityRevision,rows:[me],me};
+    await A.rankCachePut('f1733-lower48',board);
+    A.headerIdentityRefresh();
+    assert.equal(app.$('hdrRankJump').textContent,'#2/—');
+    A.renderRankings(board,'lower48','','Synthetic Owner');
+    await waitFor(()=>scripts.size===2,'separate native participant and membership captures');
+    assert.equal(app.$('rankSummary').querySelector('.rankparticipants').getAttribute('aria-busy'),'true');
+    assert.equal(app.$('rankResults').querySelector('.rankcoverage-share').getAttribute('aria-busy'),'true');
+    A.renderRankings(board,'lower48','','Synthetic Owner');
+    assert.equal(pages.size,2,'repaint shares both independent sources rather than retiring or duplicating them');
+    for(const [id,code] of scripts)pages.get(id).window.eval(code);
+    await waitFor(()=>/40.0% of 5 regional species/.test(app.$('rankResults').textContent)
+      &&/321,098 participating eBird birders/.test(app.$('rankSummary').textContent),'independent denominators');
+    assert.equal(app.$('hdrRankJump').textContent,'#2/321.1K');
+    assert.match(app.$('hdrRankJump').getAttribute('aria-label'),/321,098/);
+    assert.equal(physicalCounts,0);assert.equal(closed,2);
+    assert.doesNotMatch(JSON.stringify(messages),/synthetic-native-only-key/);
+    assert.equal(app.$('rankSummary').querySelector('.rankparticipants').getAttribute('aria-busy'),'false');
+    assert.equal(app.$('rankResults').querySelector('.rankcoverage-share').getAttribute('aria-busy'),'false');
+    assert.deepEqual(app.state.errors,[]);
+  }finally{pages.forEach(page=>page.window.close());app.window.close();}
+});
+
+test('F1733 failed native counts respect the existing provider cooldown without caching unknown or blocking later zero recovery',async()=>{
+  const year=String(new Date().getFullYear()),day=formatObsStamp(new Date()).slice(0,10);
+  const app=await boot({report:'aba',sample:false,storage:{
+    ebird_ebirders_count_v1:JSON.stringify({aba:{date:day,n:1}})
+  },fetch:url=>/\/ebirders\/count/.test(url)?{__status:403}:
+    /https:\/\/ebird.org\/region\/US-WA/.test(url)?'<html>anubis_challenge</html>':[]});
+  const A=app.window.__app,clock=f1142Clock(app,new Date().toISOString()),handlers={};
+  let opened=0,recovered=false;
+  try {
+    app.window.localStorage.removeItem('ebird_ebirders_count_v1');
+    app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+      addListener(name,fn){handlers[name]=fn;return {remove(){}};},
+      openWebView(){
+        opened++;setTimeout(()=>handlers.browserPageLoaded({id:'cooldown-count'}),0);
+        return Promise.resolve({id:'cooldown-count'});
+      },
+      hide(){},show(){},close(){return Promise.resolve();},
+      executeScript(){
+        handlers.messageFromWebview({id:'cooldown-count',detail:{__ebird:true,kind:'regionCount',
+          ok:recovered,terminal:!recovered,data:{region:'aba',period:year,count:0,
+            source:'https://ebird.org/region/aba?yr=cur'}}});
+        return Promise.resolve();
+      }
+    }}};
+    assert.equal(await A.ebirderCount('aba',year),null);
+    assert.equal(await A.ebirderCount('aba',year),null);
+    assert.equal(opened,1,'ordinary repeated failure does not reopen a native browser inside the provider cooldown');
+    assert.equal(A.cachedEbirderCount('aba',year),null,'retry metadata is not a cached count or zero');
+    clock.now+=20000;recovered=true;
+    assert.equal(await A.ebirderCount('aba',year),0);
+    assert.equal(opened,2);
+    assert.equal(A.cachedEbirderCount('aba',year),0);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
+});
+
+test('F1733 rendered statistics reject rounded, malformed, ambiguous and unmatched card totals',async()=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  const A=app.window.__app,year=String(new Date().getFullYear());
+  try {
+    for(const mode of ['fractional','negative','unsafe','zero','rounded','wrong-origin','wrong-region','challenge','year','duplicate']) {
+      const messages=[];let reads=0;
+      const value={fractional:'321.1',negative:'-1',unsafe:'9007199254740992',rounded:'284.8K'}[mode]||'0';
+      const cards=participantCards('aba',mode==='year'?+year-1:year,value,'994,954');
+      const page=new JSDOM(mode==='challenge'?'<html>anubis_challenge</html>':mode==='duplicate'?cards+cards:cards,{
+        url:mode==='wrong-origin'?'https://example.invalid/region/aba':
+          mode==='wrong-region'?'https://ebird.org/region/US-WA':'https://ebird.org/region/aba?yr=cur',
+        runScripts:'outside-only'});
+      try {
+        page.window.mobileApp={postMessage:message=>messages.push(message)};
+        page.window.fetch=async()=>{reads++;};
+        const code=A.buildRegionCountInject('aba',year);
+        page.window.eval(code);page.window.eval(code);
+        await new Promise(resolve=>setImmediate(resolve));
+        if(['wrong-origin','wrong-region','challenge','year','duplicate'].includes(mode)) {
+          assert.equal(reads,0,mode);assert.equal(messages.length,0,mode);
+        }else{
+          assert.equal(reads,0,mode);
+          assert.equal(messages.length,2,mode+': both samples evaluate the same rendered evidence');
+          assert.equal(messages[0].detail.ok,mode==='zero',mode);
+          if(mode==='zero')assert.equal(messages[0].detail.data.count,0);
+          else assert.equal(messages[0].detail.terminal,true,mode);
+        }
+        assert.doesNotMatch(JSON.stringify(messages),/synthetic-native-only-key|ebirdApiKey|X-eBirdApiToken/);
+      }finally{page.window.close();}
+    }
+  }finally{app.window.close();}
+});
+
+test('F1733 owned native count bridge rejects unavailable mismatched and retired evidence without caching unknown',async()=>{
+  const year=String(new Date().getFullYear()),day=formatObsStamp(new Date()).slice(0,10);
+  for(const mode of ['wrong-region','wrong-period','wrong-source','noninteger','native403','retired']) {
+    const app=await boot({report:'aba',sample:false,storage:{
+      ebird_ebirders_count_v1:JSON.stringify({aba:{date:day,n:1}})
+    },fetch:url=>/\/ebirders\/count/.test(url)?{__status:403}:
+      /https:\/\/ebird.org\/region\/US-WA/.test(url)?'<html>anubis_challenge</html>':[]});
+    const A=app.window.__app,handlers={};let injected=false,closed=0;
+    try {
+      app.window.localStorage.removeItem('ebird_ebirders_count_v1');
+      app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+        addListener(name,fn){handlers[name]=fn;return {remove(){}};},
+        openWebView(){
+          setTimeout(()=>handlers.browserPageLoaded({id:'rejected-count'}),0);
+          return Promise.resolve({id:'rejected-count'});
+        },
+        hide(){},show(){},close(){closed++;return Promise.resolve();},
+        executeScript(){injected=true;return Promise.resolve();}
+      }}};
+      const pending=A.ebirderCount('aba',year);
+      await waitFor(()=>injected,'owned native rejected count');
+      if(mode==='retired')await A.setPersonalPeriod('all');
+      const data={region:'aba',period:year,count:321098,
+        source:'https://ebird.org/region/aba?yr=cur'};
+      if(mode==='wrong-region')data.region='US-WA';
+      if(mode==='wrong-period')data.period='AAAA';
+      if(mode==='wrong-source')data.source=data.source.replace('?yr=cur','');
+      if(mode==='noninteger')data.count=321.1;
+      handlers.messageFromWebview({id:'rejected-count',detail:{__ebird:true,kind:'regionCount',
+        ok:mode!=='native403',terminal:mode==='native403',data}});
+      assert.equal(await pending,null,mode);
+      assert.equal(A.cachedEbirderCount('aba',year),null,mode+': unknown is never a cached zero');
+      assert.equal(closed,1,mode+': owned capture closes on rejection or retirement');
+      assert.deepEqual(app.state.errors,[]);
+    }finally{app.window.close();}
+  }
 });
 
 test('F1707 F1710 actual consumers coalesce cohorts and reject retired period and region replies',async()=>{
@@ -93961,6 +94283,7 @@ async function majorHistoryFixture(options={}) {
       userDisplayName:'Synthetic independent party '+j+' '+i,groupId:'G1730'+j+''+i,numObservers:1,
       numSpecies:20,loc:{...place,isHotspot:true,locID:place.locId,latitude:place.lat,longitude:place.lng}};
   })).sort((a,b)=>b.isoObsDate.localeCompare(a.isoObsDate));
+  if(options.noGroups) history.forEach(row=>{delete row.groupId;});
   const boundary={type:'FeatureCollection',features:[{type:'Feature',
     properties:canadian?{CDUID:'5915',CDNAME:'Greater Vancouver',PRUID:'59'}
       :{GEOID:'53011',BASENAME:'Clark',STATE:'53',COUNTY:'011'},
@@ -93969,14 +94292,36 @@ async function majorHistoryFixture(options={}) {
   const app=await boot({report:options.report||'aba',sample:false,
     storage:{ebird_home_lat:String(point.lat),ebird_home_lng:String(point.lng),...options.storage},
     fetch:async url=>{
+      if(options.trip) {
+        if(url.includes('travel-zones.json')) return JSON.parse(fs.readFileSync(wwwFixture('travel-zones.json'),'utf8'));
+        if(url.includes('esriGeometryEnvelope')) {
+          if(state.travelHold) await state.travelHold;
+          if(state.travelFail) throw new Error('Synthetic unavailable envelope');
+          if(state.partialTravel&&/statcan/.test(url)) return {exceededTransferLimit:true,features:[]};
+          if(/statcan/.test(url)) return {features:canadian?[{attributes:{PRUID:'59'}}]:[]};
+          return {features:(canadian?['53']:['53','41']).map(GEOID=>({attributes:{GEOID}}))};
+        }
+        const travel=sites.map((place,i)=>({...place,lat:point.lat+(i?-.8:1),locationPrivate:false}));
+        const parent=url.match(/ref\/hotspot\/((?:CA|US)-[A-Z]{2})\?/);
+        if(parent) return travel.filter(p=>p.subnational1Code===parent[1]);
+        const source=url.match(/data\/obs\/([^/]+)\/recent/);
+        if(source) {
+          const stop=travel.find(p=>p.subnational2Code===source[1]);
+          if(!stop) return [];
+          const row={...stop,subId:'S'+stop.locId.slice(1),speciesCode:'historybird',
+            comName:'Synthetic historical bird',obsDt:recentObsStamp(0),obsValid:true,howMany:1};
+          return [row,{...row,subId:'S9900001',locationPrivate:true,comName:'Private leak',speciesCode:'privateleak'}];
+        }
+      }
       if(/(?:tigerweb|geo\.statcan).+\/query/.test(url)) {
         return (canadian?/statcan.+\/4\/query/:/tigerweb.+\/5\/query/).test(url)
           ?boundary:{type:'FeatureCollection',features:[]};
       }
+      if(options.solar&&url.includes('/recent/notable')) return state.noNotable?{}:[];
       if(/ref\/hotspot\/geo/.test(url)) return state.empty?[]:sites;
       const registry=url.match(/ref\/hotspot\/((?:US|CA)-[^?]+)/);
       if(registry) return state.missingRegistry?[]:sites.filter(site=>site.subnational2Code===registry[1])
-        .map(site=>({...site,...(state.unknown?{latestObsDt:''}:{}),
+        .map(site=>({...site,...(state.unknown||state.mixed&&site===sites[0]?{latestObsDt:''}:{}),
           ...(state.forged?{locID:'L999999'}:{})}));
       const historic=url.match(/data\/obs\/([^/]+)\/historic\/(\d+)\/(\d+)\/(\d+)/);
       if(historic) {
@@ -93984,6 +94329,15 @@ async function majorHistoryFixture(options={}) {
         if(state.failed) throw new Error('Synthetic history unavailable');
         if(state.badShape) return {};
         const site=sites.find(place=>place.subnational2Code===historic[1]);
+        if(options.solar) {
+          const day=[historic[2],historic[3].padStart(2,'0'),historic[4].padStart(2,'0')].join('-');
+          if(state.badPair && url.includes('rank=create')) return {};
+          if(state.partialPair && url.includes('rank=create') && !state.failedDay) {
+            state.failedDay=day;return {};
+          }
+          return [{...site,speciesCode:'historybird',comName:'Synthetic historical bird',
+            obsDt:day+' 22:30',subId:'S'+day.replaceAll('-',''),locationPrivate:false}];
+        }
         const row={...site,speciesCode:'historybird',comName:'Synthetic historical bird',
           obsDt:state.wrongDay?recentObsStamp(40):formatObsStamp(new Date(+historic[2],+historic[3]-1,+historic[4],12)),
           subId:'S1730999',locationPrivate:false};
@@ -93991,6 +94345,8 @@ async function majorHistoryFixture(options={}) {
       }
       const lists=url.match(/product\/lists\/([^?]+)/);
       if(lists) {
+        if(lists[1]===counties[0]&&state.currentHold) await state.currentHold;
+        if(lists[1]===sites[0].locId&&state.referenceHold) await state.referenceHold;
         if(lists[1]===counties[0]) return state.privateLists
           ?history.map(row=>({...row,loc:{...row.loc,locationPrivate:true}}))
           :state.aliasLists?history.map(row=>({...row,locID:'L999999'}))
@@ -94001,14 +94357,307 @@ async function majorHistoryFixture(options={}) {
         if(lists[1]===sites[0].locId) return state.shallow?history.slice(0,6):history;
         return [];
       }
+      const detail=url.match(/product\/checklist\/view\/(S\d+)/);
+      if(detail) {
+        if(state.detailHold) await state.detailHold;
+        const row=history.find(value=>value.subId===detail[1]);
+        return {...row,obsDt:row.isoObsDate,groupId:'G'+row.subId,obs:[]};
+      }
       return [];
     }});
   await seedSeen(app,[],[],[{code:'historybird',name:'Synthetic historical bird'}]);
   let clock=now;
-  app.window.Date.now=()=>clock+=3000;
+  app.window.Date.now=()=>clock+=1000;
   app.window.__app.fgWindowReset();app.window.__app.fgSchedReset(clock);
   return {app,state,sites,counties,point,now:()=>clock};
 }
+
+test('F1609 actual Day trips discover cross-border public counties beyond 50 km and retain only matching results',async()=>{
+  for (const canadian of [true,false]) {
+    const {app,state,counties}=await majorHistoryFixture({trip:true,canadian,report:canadian?'aba':'lower48'});
+    const A=app.window.__app,scope=A.scopeCode(),base=JSON.stringify(A.activeSavedBase());
+    try {
+      A.showSection('sec-excBtn',{load:false});
+      await A.setDayTripRange('from3to5');
+      const status=app.$('excStatus'),results=app.$('excResults');
+      assert.ok(results.querySelector('.hscard'),status.textContent+' '+results.textContent.slice(0,160));
+      for(const county of counties) {
+        const reads=app.state.fetches.filter(u=>u.includes('/data/obs/'+county+'/recent'));
+        assert.ok(reads.some(u=>u.includes('/recent?'))&&reads.some(u=>u.includes('/recent/notable')),county);
+      }
+      assert.doesNotMatch(results.textContent,/Private leak/);
+      assert.equal(A.scopeCode(),scope);
+      assert.equal(JSON.stringify(A.activeSavedBase()),base);
+      if(!canadian) {
+        state.partialTravel=true;
+        await A.loadExcursions();
+        assert.match(status.textContent,/Partial refresh.*retained/);
+        state.partialTravel=false;
+      }
+      state.travelFail=true;
+      await A.loadExcursions();
+      assert.match(status.textContent,/previous options retained/);
+      assert.ok(results.querySelector('.hscard'));
+      await A.setDayTripRange('from5to8');
+      assert.equal(results.querySelector('.hscard'),null);
+      assert.doesNotMatch(status.textContent,/retained/);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1609 Find supersedes held Home travel and an unbounded tier labels its bounded directory',async()=>{
+  const {app,state,point}=await majorHistoryFixture({trip:true}),A=app.window.__app;
+  let release;
+  try {
+    A.showSection('sec-excBtn',{load:false});
+    state.travelHold=new Promise(resolve=>{release=resolve;});
+    const pending=A.setDayTripRange('from3to5');
+    await waitFor(()=>app.state.fetches.some(url=>url.includes('esriGeometryEnvelope')),'held parent search');
+    A.useFoundAnchor({...point,lat:point.lat+.01},'Test Find');
+    app.$('excStatus').textContent='Retired Home';
+    release();await pending;
+    assert.equal(app.$('excStatus').textContent,'Retired Home');
+    assert.ok(!app.state.fetches.some(url=>/ref\/hotspot\/US-/.test(url)));
+    await A.setDayTripRange('from8plus');
+    assert.match(app.$('excStatus').textContent,/Test Find.*8h\+ limited/);
+    assert.equal(A.activeSavedBase().lat,point.lat);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release();app.window.close();}
+});
+
+test('F1609 Life travel uses Here without replacing saved Home or widening Lower 48 to Canadian sites',async()=>{
+  const {app,point}=await majorHistoryFixture({trip:true,canadian:true,report:'lower48'}),A=app.window.__app;
+  try {
+    await A.setPersonalPeriod('all');
+    await seedSeen(app,[],[],[{code:'historybird',name:'Synthetic historical bird'}]);
+    const base=JSON.stringify(A.activeSavedBase()),scope=A.activeScope().cacheIdentity;
+    A.showSection('sec-excBtn',{load:false});
+    await A.setDayTripRange('from3to5');
+    Object.defineProperty(app.window.navigator,'geolocation',{configurable:true,
+      value:{getCurrentPosition(ok){ok({coords:{latitude:point.lat+.01,longitude:point.lng}});}}});
+    const here=app.$('excBtn').closest('section').querySelector('[data-anchor="here"]');
+    assert.ok(here,'Day trip Here selection');
+    app.click(here);
+    await waitFor(()=>A.anchorPoint().lat===point.lat+.01,'Here selected');
+    await A.loadExcursions();
+    assert.ok(app.$('excResults').querySelector('.hscard'),app.$('excStatus').textContent);
+    assert.match(app.$('excStatus').textContent,/your location/);
+    assert.ok(!app.state.fetches.some(u=>/ref\/hotspot\/CA-BC|data\/obs\/CA-BC/.test(u)));
+    assert.equal(JSON.stringify(A.activeSavedBase()),base);
+    assert.equal(A.activeScope().cacheIdentity,scope);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1618 retries only missing pairs and keeps a complete sample through a failed notable refresh',async()=>{
+  const {app,state,point}=await majorHistoryFixture({solar:true}),A=app.window.__app;
+  app.window.Capacitor={Plugins:{FullReport:{baseTimeZone:async()=>({...point,country:'US',zone:'America/Los_Angeles'})}}};
+  try {
+    A.showSection('sec-todBtn',{load:false});
+    await A.LOADERS.todBtn.fn();
+    const button=app.$('todLocal'),status=app.$('todStatus');
+    async function sample(){
+      app.click(button);
+      await waitFor(()=>!button.disabled,'paired solar reload',15000);
+    }
+    state.partialPair=true;
+    await sample();
+    assert.match(status.textContent,/Partial sample · 20\/21/);
+    assert.match(app.$('todResults').textContent,/20 nights of 20 days/);
+    await sample();
+    assert.match(status.textContent,/Sampled · 21\/21/);
+    assert.equal(app.state.fetches.filter(u=>u.includes('/historic/')).length,44);
+    state.noNotable=true;
+    await sample();
+    assert.match(status.textContent,/notable feed unavailable.*previous sample retained/);
+    assert.match(app.$('todResults').textContent,/21 nights of 21 days/);
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1618 saved US and Canadian bases use local dates and paired public county evidence, not device dates',async()=>{
+  for(const canadian of [false,true]) {
+    const {app,state,point,counties}=await majorHistoryFixture({canadian,solar:true,report:canadian?'aba':'lower48',
+      now:Date.parse('2026-12-16T07:20:00Z')});
+    const A=app.window.__app;
+    let calls=0;
+    app.window.Capacitor={Plugins:{FullReport:{baseTimeZone:async ({lat,lng})=>{
+      calls++;assert.equal(lat,point.lat);assert.equal(lng,point.lng);
+      return {...point,country:canadian?'CA':'US',zone:canadian?'America/Vancouver':'America/Los_Angeles'};
+    }}}};
+    try {
+      A.showSection('sec-todBtn',{load:false});
+      await A.LOADERS.todBtn.fn();
+      assert.equal(calls,0);
+      assert.match(app.$('todStatus').textContent,/Apple/);
+      app.click(app.$('todLocal'));
+      await waitFor(()=>!app.$('todLocal').disabled,'actual local Dawn and dusk',15000);
+      const status=app.$('todStatus').textContent;
+      assert.match(status,/Sampled · 21\/21/,status);
+      const reads=app.state.fetches.filter(u=>u.includes('/historic/'));
+      assert.equal(reads.length,42);
+      assert.ok(reads.every(u=>u.includes('/'+counties[0]+'/')));
+      assert.equal(reads.filter(u=>u.includes('rank=create')).length,21);
+      assert.ok(reads[0].includes('/2026/12/'+(canadian?'15':'14')+'?'),reads[0]);
+      assert.ok(app.state.fetches.some(u=>u.includes('/'+counties[0]+'/recent/notable')));
+      assert.match(app.$('todResults').textContent,/21 nights of 21 days/);
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1618 unverified zones, broken pairs and retired reads cannot manufacture a night sample',async()=>{
+  const {app,state,point}=await majorHistoryFixture({solar:true});
+  const A=app.window.__app;
+  let place={...point,country:'CA',zone:'America/Vancouver'},release;
+  app.window.Capacitor={Plugins:{FullReport:{baseTimeZone:async()=>place}}};
+  try {
+    A.showSection('sec-todBtn',{load:false});
+    await A.LOADERS.todBtn.fn();
+    const button=app.$('todLocal');
+    app.click(button);
+    await waitFor(()=>!button.disabled,'zone rejection');
+    assert.match(app.$('todStatus').textContent,/time zone unavailable/);
+    assert.ok(!app.state.fetches.some(u=>u.includes('/historic/')));
+    place={...point,country:'US',zone:'America/Los_Angeles'};
+    state.badPair=true;
+    app.click(button);
+    await waitFor(()=>!button.disabled,'failed earliest reads',15000);
+    assert.match(app.$('todStatus').textContent,/failed · 0\/21/);
+    assert.equal(app.$('todResults').textContent,'');
+    state.badPair=false;
+    state.hold=new Promise(resolve=>{release=resolve;});
+    app.window.Capacitor.Plugins.FullReport.baseTimeZone=async()=>{await state.hold;return place;};
+    app.click(button);
+    await waitFor(()=>button.disabled,'held native resolver');
+    await A.saveTempHome({lat:45.63,lng:-122.65,label:'Test base'});
+    A.showSection('hotPanel',{load:false});
+    app.$('todStatus').textContent='Retired';
+    release();
+    await waitFor(()=>!button.disabled,'retired button');
+    assert.equal(app.$('todStatus').textContent,'Retired');
+    assert.deepEqual(app.state.errors,[]);
+  } finally {if(release)release();app.window.close();}
+});
+
+test('F1729 actual shared history refresh shows owned settled progress while requests are held',async()=>{
+  for(const button of ['coldBtn','hotBtn']) {
+    const {app,state}=await majorHistoryFixture(),A=app.window.__app;
+    let release;state.hold=new Promise(resolve=>{release=resolve;});
+    try {
+      const cold=button==='coldBtn',status=app.$(cold?'coldStatus':'hotStatus');
+      A.showSection(cold?'coldPanel':'hotPanel',{load:false});
+      const pending=A.LOADERS[button].fn();
+      await waitFor(()=>app.state.fetches.some(url=>/\/historic\//.test(url))
+        && /2 of 16/.test(status.textContent),'settled registries with held history');
+      assert.equal(app.$('loadBar').hidden,false);
+      assert.match(status.textContent,/County registries and dated history.*2 of 16/);
+      const track=app.$('loadBarTrack');
+      assert.match(track.getAttribute('aria-valuetext'),/Step 3 of 7.*County registries and dated history/);
+      assert.ok(Number(track.getAttribute('aria-valuenow'))<100,'later acquisition phases are still required');
+      const joined=A.LOADERS[button].fn();
+      release();await Promise.all([pending,joined]);
+      assert.equal(app.state.fetches.filter(url=>/\/historic\//.test(url)).length,14,
+        'same-owner pending work joins instead of restarting history');
+      assert.doesNotMatch(status.textContent,/Loading bounded county history|County registries and dated history/);
+      assert.deepEqual(app.state.errors,[]);
+    }finally{release();app.window.close();}
+  }
+});
+
+test('F1729 Busy progress distinguishes current and matched-reference phases and retires late callbacks',async()=>{
+  const {app,state}=await majorHistoryFixture(),A=app.window.__app;
+  let releaseCurrent,releaseReference;
+  state.currentHold=new Promise(resolve=>{releaseCurrent=resolve;});
+  state.referenceHold=new Promise(resolve=>{releaseReference=resolve;});
+  try {
+    A.showSection('hotPanel',{load:false});
+    const pending=A.LOADERS.hotBtn.fn();
+    await waitFor(()=>app.state.fetches.some(url=>/product\/lists\/US-WA/.test(url)),'held current checklist phase');
+    assert.match(app.$('loadBarTrack').getAttribute('aria-valuetext'),/Step 4 of 7.*Current county checklists/);
+    releaseCurrent();
+    await waitFor(()=>app.state.fetches.some(url=>/product\/lists\/L1730000/.test(url)),'held matched reference phase');
+    assert.match(app.$('loadBarTrack').getAttribute('aria-valuetext'),/Step 5 of 7.*Matched reference checklists.*0 of 1/);
+    A.showSection('sec-settings',{load:false});
+    const status=app.$('hotStatus').textContent;
+    releaseReference();await pending;
+    assert.equal(app.$('hotStatus').textContent,status,'retired progress must not repaint another section');
+    assert.equal(app.$('hotBtn').disabled,false);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{releaseCurrent();releaseReference();app.window.close();}
+});
+
+test('F1729 aggregate Busy completion and reentry do not enable the unsupported rarity producer',async()=>{
+  const {app}=await majorHistoryFixture(),A=app.window.__app;
+  try {
+    A.showSection('hotPanel',{load:false});
+    const result=await A.LOADERS.hotBtn.fn();
+    assert.equal(result.busy.length,1);
+    const rarity=await A.getChaseRarity(false,true);
+    assert.equal(rarity.capabilityUnavailable,true,'aggregate rarity remains independently unsupported');
+    assert.equal(app.state.fetches.some(url=>/data\/obs\/.*\/recent\/notable/.test(url)),false);
+    const again=await A.LOADERS.hotBtn.fn();
+    assert.equal(again.busy.length,1,'the completed primary lease still permits ordinary non-force reentry');
+    assert.equal(app.$('hotBtn').disabled,false);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
+});
+
+test('F1729 actual Busy detail qualification publishes its bounded planned and settled units',async()=>{
+  const {app,state}=await majorHistoryFixture({noGroups:true}),A=app.window.__app;
+  let release;state.detailHold=new Promise(resolve=>{release=resolve;});
+  try {
+    A.showSection('hotPanel',{load:false});
+    const pending=A.LOADERS.hotBtn.fn();
+    await waitFor(()=>app.state.fetches.some(url=>/product\/checklist\/view\//.test(url)),'held party detail');
+    assert.match(app.$('hotStatus').textContent,/Qualifying shared-party details.*0 of 6/);
+    assert.match(app.$('loadBarTrack').getAttribute('aria-valuetext'),/Step 6 of 7/);
+    release();await pending;
+    assert.doesNotMatch(app.$('hotStatus').textContent,/Qualifying shared-party details/);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{release();app.window.close();}
+});
+
+test('F1730 actual aggregate autoload owns Busy and Cold county status across personal refresh and reentry',async()=>{
+  for(const button of ['hotBtn','coldBtn']) {
+    const {app,state}=await majorHistoryFixture({canadian:button==='coldBtn',
+      storage:{bc_legacy_report_presets_v1:'off'}}),A=app.window.__app;
+    let release;
+    try {
+      A.applyCapturedIdentity({status:'ok',displayName:'Sample Observer'});
+      await seedSeen(app,[],[],[{code:'historybird',name:'Synthetic historical bird'}]);
+      const original=app.window.fetch,personalReads=[];
+      app.window.fetch=(url,options)=>{
+        if(!/\/lifelist\//.test(url))return original(url,options);
+        personalReads.push(url);
+        return Promise.resolve({ok:true,status:200,text:async()=>ownedPersonalListFixture({
+          region:'aba',count:0,codes:[]})});
+      };
+      const cold=button==='coldBtn',panel=app.$(cold?'coldPanel':'hotPanel');
+      A.showSection(panel.id,{load:false});
+      const first=await A.autoLoad(panel);
+      assert.ok(first,app.$(cold?'coldStatus':'hotStatus').textContent);
+      assert.match(app.$(cold?'coldStatus':'hotStatus').textContent,/bounded public-place county sample/);
+      state.hold=new Promise(resolve=>{release=resolve;});
+      const refresh=cold?A.runColdPatchScan({force:true}):A.runHotspotScan({force:true});
+      await waitFor(()=>app.state.fetches.filter(url=>/\/historic\//.test(url)).length>14,'held actual history refresh');
+      const visibility=personalReturnVisibility(app);
+      visibility(true);visibility(false);
+      await A.preparePersonalList(A.activeScope(),true,null,{quiet:true,allowBrowser:false});
+      assert.ok(personalReads.length,'personal refresh acquires real qualified fixture content');
+      assert.ok(personalReads.every(url=>/\/lifelist\/aba/.test(url)),'personal listing ownership remains ABA');
+      assert.doesNotMatch(app.$(cold?'coldStatus':'hotStatus').textContent,/supplied a county scope|County scope could not/);
+      release();await refresh;
+      A.showSection('sec-settings',{load:false});
+      A.showSection(panel.id);
+      await A.LOADERS[button].fn();
+      assert.doesNotMatch(app.$(cold?'coldStatus':'hotStatus').textContent,/supplied a county scope|County scope could not/);
+      assert.equal(A.getReportSlug(),'aba');
+      assert.deepEqual(app.state.errors,[]);
+    }finally{if(release)release();app.window.close();}
+  }
+});
 
 test('F1611/F1610 actual history consumers share bounded samples and preserve US Canadian border and list ownership',async t=>{
   for(const scenario of [{canadian:false,period:'current'},{canadian:true,period:'all'},
@@ -94073,6 +94722,54 @@ test('F1611/F1610 failed capped mismatched and unknown sources never certify fre
       assert.deepEqual(app.state.errors,[]);
     }finally{app.window.close();}
   }
+});
+
+test('F1732 actual Busy and Cold headings identify the feature separately from local acquisition detail',async()=>{
+  const {app}=await majorHistoryFixture({storage:{bc_legacy_report_presets_v1:'off'}});
+  const A=app.window.__app;
+  try {
+    for(const [button,panel,title,subtitle] of [
+      ['hotBtn','hotPanel','Busy Patches','Local checklist surges'],
+      ['coldBtn','coldPanel','Cold patches','Quiet local hotspots']]) {
+      const tile=app.document.querySelector('#menuList [data-at="'+button+'"]');
+      assert.ok(tile);
+      assert.match(tile.textContent,new RegExp(subtitle));
+      A.showSection(panel,{load:false});
+      const heading=app.$(panel).querySelector('h2');
+      assert.ok(heading.textContent.includes(title),heading.textContent);
+      assert.doesNotMatch(heading.textContent,/bounded history|historical references|public-hotspot baselines/);
+      assert.ok(heading.querySelector('button'),'shared Info and refresh controls remain available');
+      await A.autoLoad(app.$(panel));
+      app.click(heading.querySelector('.docbtn'));
+      await waitFor(()=>/not every county|not area-wide/.test(app.$(panel).querySelector('.sectiondoc').textContent),
+        'owned coverage qualification remains in Info');
+    }
+    assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
+});
+
+test('F1731 actual autoload preserves independently dated Cold sites without certifying unknown baselines',async()=>{
+  const {app,state,sites}=await majorHistoryFixture({storage:{bc_legacy_report_presets_v1:'off'}});
+  const A=app.window.__app;
+  state.mixed=true;
+  try {
+    A.showSection('coldPanel',{load:false});
+    const result=await A.autoLoad(app.$('coldPanel'));
+    assert.ok(result);
+    assert.deepEqual(Array.from(result.cold,row=>row.locId),[sites[1].locId],app.$('coldStatus').textContent);
+    assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
+    assert.match(app.$('coldStatus').textContent,/14\/14 dated feeds.*1\/2 dated baselines.*1 unknown/);
+    assert.match(app.$('coldStatus').textContent,/partial coverage/);
+    assert.equal(Object.keys(app.window.localStorage).some(key=>key.includes('bc_local_history_v1:')),false);
+    A.showSection('hotPanel',{load:false});await A.autoLoad(app.$('hotPanel'));
+    A.showSection('coldPanel',{load:false});
+    state.mixed=false;
+    const recovered=await A.LOADERS.coldBtn.fn();
+    assert.equal(recovered.cold.length,2,'non-force retry heals unknown metadata after shared Busy acquisition');
+    assert.match(app.$('coldStatus').textContent,/2\/2 dated baselines/);
+    assert.doesNotMatch(app.$('coldStatus').textContent,/partial coverage/);
+    assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
 });
 
 test('F1610 actual cold starts with unknown or failed history never invent silence and recover without clearing healthy caches',async()=>{

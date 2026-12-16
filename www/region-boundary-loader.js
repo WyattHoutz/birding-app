@@ -279,7 +279,39 @@
       pointInflight[key] = pending;
       return pending;
     }
-    return { load: load, locate: locate };
+    async function travelParents(point, miles, current) {
+      var angle = miles * 1.609344 / 6371, degrees = 180 / Math.PI;
+      var north = point.lat + angle * degrees, south = point.lat - angle * degrees;
+      if (!(miles > 0) || north >= 90 || south <= -90) throw new Error('Travel envelope unavailable');
+      var width = Math.asin(Math.sin(angle) / Math.cos(point.lat / degrees)) * degrees;
+      var west = point.lng - width, east = point.lng + width;
+      var spans = west < -180 ? [[west + 360,180],[-180,east]]
+        : east > 180 ? [[west,180],[-180,east - 360]] : [[west,east]];
+      var parents = new Set(), failed = false;
+      await Promise.all(['US','CA'].map(async function (country) {
+        var ca = country === 'CA', ids = ca ? CA : US, field = ca ? 'PRUID' : 'GEOID';
+        for (var span of spans) {
+          if (!current()) return;
+          var query = new URLSearchParams({where:'1=1', geometry:[span[0],south,span[1],north].join(','),
+            geometryType:'esriGeometryEnvelope', inSR:'4326', spatialRel:'esriSpatialRelIntersects',
+            outFields:field, returnGeometry:'false', f:'json'});
+          try {
+            var doc = await download({url:(ca ? STATCAN + '/0' : CENSUS + '/4') + '/query?' + query});
+            if (!doc || doc.error || doc.exceededTransferLimit || !Array.isArray(doc.features)) {
+              throw new Error('Incomplete travel envelope');
+            }
+            doc.features.forEach(function (feature) {
+              var id = feature.attributes[field];
+              var abbr = Object.keys(ids).find(function (key) { return ids[key] === id; });
+              if (!abbr) throw new Error('Unknown travel parent');
+              parents.add(country + '-' + abbr);
+            });
+          } catch (error) { failed = true; }
+        }
+      }));
+      return current() ? {parents:Array.from(parents).sort(),failed:failed} : null;
+    }
+    return { load: load, locate: locate, travelParents: travelParents };
   }
 
   return { create: create, requestFor: requestFor, cacheKey: cacheKey };

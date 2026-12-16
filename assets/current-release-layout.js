@@ -240,7 +240,9 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   A.setScorecardAllYears('US-WA',allYears);
   document.querySelector('[data-scorecard-mode="year"]').click();await A.loadRegionScorecard(false);
   const owner=A.personalListOwner(),year=String(new Date().getFullYear());
-  const totalReadings=[];
+  const totalReadings=[],previousMockupMode=window.__BC_MOCKUP_MODE__;
+  window.__BC_MOCKUP_MODE__=true;
+  try {
   for(const [period,total,compact] of [[year,250400,'250.4K'],['AAAA',63896,'63.9K']]){
     await A.setPersonalPeriod(period==='AAAA'?'all':'current');
     await A.rankCachePut('vnext-header-geometry-'+period,{
@@ -275,9 +277,73 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       'scoped totals fit actual narrow/enlarged header and leaderboard: '+JSON.stringify(totals));
     totalReadings.push(totals);
   }
+  const sourceStateReadings=[];
+  A.showSection('menuPanel',{load:false});
+  await A.setPersonalPeriod('current');
+  {
+    const savedFetch=window.fetch,held={};
+    window.fetch=function(url,options){
+      const target=String(url);
+      if(/product\/region\/US-WA\/ebirders\/count/.test(target))return held.countReleased
+        ?Promise.resolve(new Response('{}',{status:403})):new Promise(resolve=>{held.count=resolve;});
+      if(/ebird\.org\/region\/US-WA\/bird-list\?/.test(target))return new Promise(resolve=>{held.annual=resolve;});
+      if(target==='https://ebird.org/region/US-WA')return Promise.resolve(new Response('<html>anubis_challenge</html>'));
+      return savedFetch.call(this,url,options);
+    };
+    try {
+      localStorage.removeItem('ebird_ebirders_count_v1');
+      A.setScorecardAnnual('US-WA',null);
+      A.showSection('sec-rankBtn',{load:false});
+      A.renderRankings({region:'US-WA',period:year,metric:'spp',rows:[
+        {rank:1,name:'Representative public leader',species:3,checklists:400}
+      ]},'US-WA','','');
+      for(let attempt=0;attempt<80 && (!held.count||!held.annual);attempt++)await new Promise(resolve=>setTimeout(resolve,25));
+      check(held.count&&held.annual,'F1733 F1712 actual scoped requests are held');
+      function sourceReading(state){
+        const participant=document.querySelector('.rankparticipants'),share=document.querySelector('.rankcoverage-share');
+        check(participant.getAttribute('aria-busy')===String(state==='pending')
+          && share.getAttribute('aria-busy')===String(state==='pending'),'F1733 F1712 accessible '+state+' source states');
+        const result=scan('F1733 F1712 actual scoped sources '+state);
+        check(result.over<=.5 && result.docScrollW<=innerWidth+.5
+          && !['items','small','clipped','midword','crushed'].some(key=>(result[key]||[]).length),
+          'F1733 F1712 '+state+' source messages fit: '+JSON.stringify(result));
+        if(state!=='known')check(parseFloat(getComputedStyle(participant.querySelector('.participant-value')).fontSize)
+          <=parseFloat(getComputedStyle(participant.querySelector('.participant-scope')).fontSize),
+        'F1733 unknown counts remain subordinate, not an oversized replacement statistic');
+        sourceStateReadings.push({...result,state});
+      }
+      sourceReading('pending');
+      held.countReleased=true;
+      held.count(new Response('{}',{status:403}));held.annual(new Response('<html>anubis_challenge</html>'));
+      function sourcesPending(){
+        const nodes=['.rankparticipants','.rankcoverage-share'].map(selector=>document.querySelector(selector));
+        check(nodes.every(Boolean),'F1733 F1712 pending consumers were replaced: '+JSON.stringify({
+          summary:document.getElementById('rankSummary').textContent.slice(0,300),
+          results:document.getElementById('rankResults').textContent.slice(0,500),
+          status:document.getElementById('rankStatus').textContent.slice(0,300)
+        }));
+        return nodes.some(node=>node.getAttribute('aria-busy')==='true');
+      }
+      for(let attempt=0;attempt<80 && sourcesPending();attempt++)
+        await new Promise(resolve=>setTimeout(resolve,25));
+      check(/eBird access\/read failed/.test(document.querySelector('.rankparticipants').textContent)
+        && /website access is required/.test(document.querySelector('.rankcoverage-share').textContent),
+      'F1733 F1712 failures explain their independent sources without replacing useful rows');
+      sourceReading('unavailable');
+      localStorage.setItem('ebird_ebirders_count_v1',JSON.stringify({'US-WA':{date:A.todayStr(),n:250400}}));
+      A.setScorecardAnnual('US-WA',page);
+      A.renderRankings({region:'US-WA',period:year,metric:'spp',rows:[
+        {rank:1,name:'Representative public leader',species:3,checklists:400}
+      ]},'US-WA','','');
+      check(/75.0% of 4 regional species/.test(document.querySelector('.rankcoverage-share').textContent),
+        'F1712 known species percentage is independent of participant total');
+      sourceReading('known');
+    }finally{window.fetch=savedFetch;}
+  }
   out.push({...totalReadings[1],scopedParticipantTotals:{
     compact:true,exactAccessible:true,prominent:true,periods:[year,'AAAA'],readings:totalReadings
-  }});
+  },regionalSourceStates:sourceStateReadings});
+  }finally{window.__BC_MOCKUP_MODE__=previousMockupMode;}
   await A.setPersonalPeriod('current');
   check(A.personalListOwner().period==='year:'+year,
     'the scoped-total fixture returns the annual context required by dependent consumers');
@@ -488,7 +554,8 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         return {...rows[0],subId:'S173020'+j+i,subID:'S173020'+j+i,isoObsDate:stamp(date),
           userDisplayName:'Representative independent observer '+j+' '+i,groupId:'G173020'+j+i,numObservers:1};
       })).sort((a,b)=>b.isoObsDate.localeCompare(a.isoObsDate));
-      let clock=base;window.Date.now=()=>clock+=3000;
+      let clock=base,heldHistory=null,releaseHistory=null,historyStarted=0;
+      window.Date.now=()=>clock+=1000;
       try{
         window.fetch=function(request,options){
           const url=String(request);let body;
@@ -497,26 +564,88 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           const list=url.match(/product\/lists\/([^?]+)/);
           if(registry) body=sites.filter(site=>site.subnational2Code===registry[1]);
           else if(historic){
+            historyStarted++;
             const site=sites.find(value=>value.subnational2Code===historic[1]);
             body=[{...site,speciesCode:'fragul',comName:"Franklin's Gull",locationPrivate:false,
               obsDt:stamp(new Date(+historic[2],+historic[3]-1,+historic[4],12)),subId:'S17302999'}];
           }else if(list) body=[sites[0].subnational2Code,sites[0].locId].includes(list[1])?history:[];
           else return checklistFetch.call(this,request,options);
-          return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}}));
+          const response=()=>new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}});
+          return historic&&heldHistory?heldHistory.then(response):Promise.resolve(response());
         };
         A.clearChaseCache();A.fgWindowReset();A.fgSchedReset(clock);
         for(const button of ['coldBtn','hotBtn']){
           A.showSection(button==='coldBtn'?'coldPanel':'hotPanel',{load:false});
-          const result=await A.LOADERS[button].fn();
+          const before=historyStarted;
+          heldHistory=new Promise(resolve=>{releaseHistory=resolve;});
+          const pending=button==='coldBtn'?A.runColdPatchScan({force:true}):A.runHotspotScan({force:true});
+          for(let attempt=0;attempt<400&&historyStarted===before;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,10));
+          }
+          const bar=document.getElementById('loadBar'),track=document.getElementById('loadBarTrack');
+          check(historyStarted>before&&!bar.hidden
+            &&/Step 3 of 7.*County registries and dated history/.test(track.getAttribute('aria-valuetext')),
+            'F1729 held actual '+button+' publishes accessible owned progress');
+          const loading=scan('F1729 held major-region '+button);
+          check(loading.over<=.5&&loading.docScrollW<=innerWidth+.5
+            &&!['items','small','clipped','midword','crushed'].some(key=>(loading[key]||[]).length),
+            'held history progress fits: '+JSON.stringify(loading));
+          releaseHistory();heldHistory=null;
+          const result=await pending;
           check(result&&(button==='coldBtn'?result.cold.length>0:result.busy.length===1),
             'F1611/F1610 populated actual '+button+': '+document.getElementById(button==='coldBtn'?'coldStatus':'hotStatus').textContent);
           const reading=scan('F1611 F1610 actual major-region '+button);
           check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
             &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
             'actual history consumer fits: '+JSON.stringify(reading));
-          out.push({...reading,localHistoryGeometry:{consumer:button,qualified:true}});
+          const panel=document.getElementById(button==='coldBtn'?'coldPanel':'hotPanel');
+          const heading=panel.querySelector('h2').textContent;
+          check(heading.includes(button==='coldBtn'?'Cold patches':'Busy Patches')
+            &&!/bounded history|historical references|public-hotspot baselines/.test(heading),
+            'F1732 concise authored history heading');
+          out.push({...reading,localHistoryGeometry:{consumer:button,qualified:true,loading}});
         }
-      }finally{window.Date.now=now;}
+        const native=window.Capacitor;
+        try {
+          window.Capacitor={...native,Plugins:{...native?.Plugins,FullReport:{
+            baseTimeZone:async()=>({...point,country:'US',zone:'America/Los_Angeles'})
+          }}};
+          A.showSection('sec-todBtn',{load:false});
+          await A.LOADERS.todBtn.fn();
+          const sample=document.getElementById('todLocal');
+          check(sample.getBoundingClientRect().width>0,'F1618 explicit sampling action is visible');
+          sample.click();
+          for(let i=0;i<800&&sample.disabled;i++) await new Promise(resolve=>setTimeout(resolve,10));
+          const status=document.getElementById('todStatus').textContent;
+          check(!sample.disabled&&/21\/21 county-days/.test(status),'F1618 paired sample: '+status);
+          const reading=scan('F1618 local solar report');
+          check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
+            &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
+            'local solar report fits: '+JSON.stringify(reading));
+          out[out.length-1].localSolar=reading;
+        } finally {window.Capacitor=native;}
+        const tripSite={locId:'L1609101',locName:'Representative long named public wetland and wildlife area',
+          lat:point.lat+1,lng:point.lng,countryCode:'US',subnational1Code:'US-WA',
+          subnational2Code:'US-WA-073',locationPrivate:false};
+        const solarFetch=window.fetch;
+        window.fetch=function(request,options){
+          const url=String(request);let body;
+          if(url.includes('esriGeometryEnvelope')) body={features:url.includes('tigerweb')?[{attributes:{GEOID:'53'}}]:[]};
+          else if(url.includes('ref/hotspot/US-WA?')) body=[tripSite];
+          else if(url.includes('data/obs/US-WA-073/recent')) body=[{...tripSite,obsDt:day+' 12:00',
+            speciesCode:'fragul',comName:"Franklin's Gull",subId:'S1609001',obsValid:true,howMany:1}];
+          else return solarFetch.call(this,request,options);
+          return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}}));
+        };
+        A.showSection('sec-excBtn',{load:false});
+        await A.setDayTripRange('from3to5');
+        check(document.querySelector('#excResults .hscard'),'F1609 populated trip: '+document.getElementById('excStatus').textContent);
+        const trip=scan('F1609 public travel sample');
+        check(trip.over<=.5&&trip.docScrollW<=innerWidth+.5
+          &&!['items','small','clipped','midword','crushed'].some(key=>(trip[key]||[]).length),
+          'local travel report fits: '+JSON.stringify(trip));
+        out[out.length-1].localTrip=trip;
+      }finally{if(releaseHistory)releaseHistory();window.Date.now=now;}
     }finally{A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');}
   }
   return out;

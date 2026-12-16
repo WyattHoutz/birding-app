@@ -2,6 +2,7 @@ import UIKit
 import WebKit
 import UniformTypeIdentifiers
 import Capacitor
+import CoreLocation
 
 class ViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
@@ -37,6 +38,7 @@ public final class FullReportPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "FullReportPlugin"
     public let jsName = "FullReport"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "baseTimeZone", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "copyReportImage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareReport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureDiagnosticScreenshot", returnType: CAPPluginReturnPromise),
@@ -44,6 +46,29 @@ public final class FullReportPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "sharePersonalLists", returnType: CAPPluginReturnPromise)
     ]
     private let maxClipboardImageHeight: CGFloat = 30_000
+
+    @objc public func baseTimeZone(_ call: CAPPluginCall) {
+        guard let lat = call.getDouble("lat"), let lng = call.getDouble("lng"),
+              CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: lat, longitude: lng)) else {
+            call.reject("Invalid base")
+            return
+        }
+        DispatchQueue.main.async {
+            let geocoder = CLGeocoder()
+            let point = CLLocation(latitude: lat, longitude: lng)
+            geocoder.reverseGeocodeLocation(point) { [geocoder] places, error in
+                defer { withExtendedLifetime(geocoder) {} }
+                guard error == nil, let places, places.count == 1,
+                      let place = places.first, let location = place.location,
+                      let country = place.isoCountryCode, let zone = place.timeZone else {
+                    call.reject("Base timezone unavailable")
+                    return
+                }
+                call.resolve(["zone": zone.identifier, "country": country,
+                              "lat": location.coordinate.latitude, "lng": location.coordinate.longitude])
+            }
+        }
+    }
 
     private func reportURL(_ requestedName: String?) -> URL {
         var name = requestedName ?? "Bird-Chaser-report.pdf"
