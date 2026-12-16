@@ -34153,7 +34153,8 @@ test('F879 native injection reports independent scope/order failures and final e
 
 test('F877 signed-in native capture parses region-suffixed links before owner-scoped cache/render', async () => {
   const period = String(new Date().getFullYear());
-  const app = await boot({sample:false,fetch:()=>[]});
+  const app = await boot({sample:false,fetch:url=>
+    /\/bird-list\?yr=cur&rank=mrec/.test(url) ? scorecardHtml(true) : []});
   const windows = [];
   try {
     const A = app.window.__app;

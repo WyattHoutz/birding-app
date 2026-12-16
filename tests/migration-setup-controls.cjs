@@ -790,7 +790,8 @@ module.exports = function registerMigrationSetupControls({
     try {
       const A = app.window.__app;
       let clock = Date.now();
-      app.window.Date.now = () => (clock += 3000);
+      // Keep this handoff inside the fresh window; the invalid-age control tests expiry.
+      app.window.Date.now = () => (clock += 1000);
       const timer = app.window.setTimeout.bind(app.window);
       app.window.setTimeout = (fn, ms, ...args) =>
         timer(fn, ms >= 20000 ? ms : Math.min(ms || 0, 1), ...args);
@@ -837,6 +838,7 @@ module.exports = function registerMigrationSetupControls({
       metrics.menuAcquiredStageMs = Math.round(performance.now() - start);
       const pagesBefore = pageCount(), historiesBefore = historyCount();
       const acquired = A.loadSurgeRetained().mass.acquiredAt;
+      assert.ok(clock >= acquired && clock - acquired < 30 * 60 * 1000, 'handoff requires fresh evidence');
       assert.equal(pagesBefore, metrics.coldPageRequests + 1, 'explicit refresh must reacquire exactly once');
       app.click(app.$('recentBirdGenOpen'));
       holdHistory = false;
