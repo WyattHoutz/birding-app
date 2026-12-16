@@ -27442,7 +27442,10 @@ test('region nav: switching region rewrites the menu and storage without moving 
   assert.equal(app.$('navRegion').value, 'lower48', 'both pickers stay in sync');
   assert.deepEqual(app.links().map(link=>link.getAttribute('data-at')),waLinks,
     'broader regions retain the authored destinations and navigation order');
-  assert.match(app.document.querySelector('[data-at="convoyBtn"] .tilesub').textContent,/Unavailable/);
+  assert.match(app.document.querySelector('[data-at="convoyBtn"] .tilesub').textContent,
+    /Qualified local shared-party sequences; bounded sample, not area-wide/);
+  assert.match(app.document.querySelector('[data-at="ppteBtn"] .tilesub').textContent,
+    /Unavailable/,'Patagonia remains unavailable without its independent corroboration adapter');
   assert.equal(A.getHome().lat,47.75,'selecting evidence elsewhere cannot move shared Home');
   assert.ok(app.links().some((a) => /Top 100/.test(a.textContent)),
     'sections the rarity report does emit stay');
