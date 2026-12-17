@@ -571,6 +571,16 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         await A.LOADERS[button].fn();
         const status=document.getElementById(button.replace('Btn','Status'));
         check(document.querySelector(selector),'F1615 F1619 actual '+button+' must populate: '+status.textContent);
+        if(button==='iconicBtn'){
+          const sort=document.querySelector('#iconicBirdSortRow .sortpick');
+          const savedWidth=sort.style.maxWidth;
+          try {
+            // Reproduce Linux's 8px shortage independently of installed fonts.
+            sort.style.maxWidth=(sort.scrollWidth-8)+'px';
+            check(sort.clientWidth>0 && sort.scrollWidth<=sort.clientWidth+1
+              && sort.scrollHeight<=sort.clientHeight+1,'F1619 both sort choices must fit');
+          } finally { sort.style.maxWidth=savedWidth; }
+        }
         const reading=scan('F1615 F1619 local '+button);
         check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
           &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
