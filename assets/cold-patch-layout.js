@@ -96,9 +96,11 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
     check(pill.getBoundingClientRect().bottom<=map.getBoundingClientRect().top+1
       && Math.abs(pill.getBoundingClientRect().left-coldSection.querySelector('.modeswitch').getBoundingClientRect().left)<2
       && rating.getBoundingClientRect().right<=miles.getBoundingClientRect().left
-      && Math.abs(rating.getBoundingClientRect().top+rating.offsetHeight/2
-        -miles.getBoundingClientRect().top-miles.offsetHeight/2)<2,
-    'F1744 left-aligned pill precedes map and snowflakes are centered beside miles');
+      && Math.abs(rating.getBoundingClientRect().top-miles.getBoundingClientRect().top)<2
+      && (innerWidth<375 || getComputedStyle(miles).fontSize!=='22px'
+        || (Math.abs(miles.getBoundingClientRect().top-coldSection.querySelector('.cold-place').getBoundingClientRect().top)<2
+          && coldSection.querySelector('.hsnum').offsetWidth<=24)),
+    'F1745 compact marker and top-aligned rating and miles beside the hotspot at phone width');
     check(coldMeasured.over<=.5 && coldMeasured.docScrollW<=innerWidth+.5
       && !['items','small','clipped','midword','crushed'].some(key=>(coldMeasured[key]||[]).length),
       'F1629 Cold controls/card must fit: '+JSON.stringify(coldMeasured));

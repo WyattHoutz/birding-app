@@ -59940,12 +59940,27 @@ test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching 
   }});
   const A=app.window.__app;
   t.after(()=>{A.cancelStalledWork();app.window.close();});
+  let clock=Date.now();
+  app.window.Date.now=()=>clock+=1000;
+  A.fgWindowReset();A.fgSchedReset(clock);
   A.showSection('coldPanel',{load:false});
   await A.runColdPatchScan();
   const list=app.$('coldResults'),sort=app.$('coldSort');
   const ids=()=>[...list.querySelectorAll('[data-hsloc]')].map(node=>node.dataset.hsloc);
   const pins=()=>[...app.$('coldMap').querySelectorAll('[data-pin-place]')].map(node=>node.dataset.pinPlace);
-  assert.equal(ids().length,25,app.$('coldStatus').textContent);
+  const assertRated=count=>{
+    assert.equal(ids().length,count,app.$('coldStatus').textContent);
+    assert.equal(list.querySelectorAll('.cold-rating[role=img]').length,count);
+    for(const node of list.querySelectorAll('[data-hsloc]')){
+      const rating=node.querySelector('.cold-rating');
+      const n=rating.textContent.match(/❄/g)?.length;
+      assert.ok(n>=1&&n<=3);
+      assert.match(rating.getAttribute('aria-label'),new RegExp(n+' out of 3'));
+    }
+    assert.deepEqual(pins(),ids());
+  };
+  assertRated(8);
+  assert.match(list.textContent,/Coldest · 30\+ days/);
   assert.deepEqual(pins(),ids());
   assert.equal(sort.previousElementSibling.dataset.modes,'anchor');
   assert.equal(sort.nextElementSibling.id,'coldMap');
@@ -59956,12 +59971,23 @@ test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching 
     const row=list.querySelector('[data-hsloc="'+sites[i].locId+'"]');
     assert.ok(row,'distinct dates qualify '+label+' at the inclusive cutoff');
     assert.equal(row.querySelector('.hslink').dataset.loc,sites[i].locId);
-    assert.equal(row.querySelector('.cold-rating').getAttribute('aria-label'),label);
+    assert.equal(row.querySelector('.cold-rating').getAttribute('aria-label'),label+', '+(i+1)+' out of 3');
     assert.equal(row.querySelector('.cold-rating').textContent.match(/❄/g).length,i+1);
   }
   assert.match(list.textContent,/500 species · Cold 14 days/);
   assert.ok(!ids().includes(sites[3].locId)&&!ids().includes(sites[4].locId));
   assert.equal(app.state.fetches.filter(url=>url.includes('product/lists/L')).length,10);
+  await app.$('coldMore').onclick();
+  assertRated(18);
+  await app.$('coldMore').onclick();
+  assertRated(25);
+  assert.equal(app.$('coldMore'),null);
+  const checks=app.state.fetches.filter(url=>url.includes('product/lists/L'));
+  assert.equal(checks.length,29);
+  assert.equal(new Set(checks).size,29);
+  await A.runColdPatchScan();
+  assertRated(25);
+  assert.equal(app.state.fetches.filter(url=>url.includes('product/lists/L')).length,29);
   const rank=ids(),reads=app.state.fetches.length;
   app.click(sort.querySelector('[data-cold-sort=distance]'));
   assert.deepEqual(ids(),rank.slice().sort().reverse());
@@ -59969,6 +59995,23 @@ test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching 
   app.click(sort.querySelector('[data-cold-sort=rank]'));
   assert.deepEqual(ids(),rank);
   assert.equal(app.state.fetches.length,reads);
+});
+
+test('F1746 empty and mismatched checklists never earn snowflakes or pins',async t=>{
+  const app=await boot({sample:false,fetch(url){
+    if(url.includes('ref/hotspot/US-WA-033'))return ['LEMPTY','LWRONG','LKNOWN'].map(locId=>({
+      locId,locName:locId,lat:47.75,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
+      numSpeciesAllTime:160,latestObsDt:recentObsStamp(42)}));
+    if(/product\/lists\/L(WRONG|KNOWN)/.test(url))return [{locId:'LKNOWN',subId:'S77',isoObsDate:recentObsStamp(42)}];
+    return [];
+  }});
+  const A=app.window.__app;
+  t.after(()=>{A.cancelStalledWork();app.window.close();});
+  A.showSection('coldPanel',{load:false});
+  await A.runColdPatchScan();
+  assert.deepEqual([...app.$('coldResults').querySelectorAll('[data-hsloc]')].map(n=>n.dataset.hsloc),['LKNOWN']);
+  assert.deepEqual([...app.$('coldMap').querySelectorAll('[data-pin-place]')].map(n=>n.dataset.pinPlace),['LKNOWN']);
+  assert.equal(app.$('coldMore'),null);
 });
 
 test('F1734 F1735 F1736 F1738 Cold checks matched visits before ranking rich distant sites and survives reentry', async t => {
@@ -60033,7 +60076,9 @@ test('F1629 Cold Patches Here Home and Find own ranking map and saved-base isola
         lat:47.8,lng:-122.16,label:'Saved trip'})} : {},
       fetch(url) {
         const county = /ref\/hotspot\/(US-WA-\d+)/.exec(url)?.[1];
-        if (county) return meta.filter(row=>row.subnational2Code===county);
+        if (county) return meta.filter(row=>row.subnational2Code===county).map(row=>({...row,latestObsDt:recentObsStamp(40)}));
+        const id=/product\/lists\/(LF1629\w+)/.exec(url)?.[1];
+        if(id)return [{locId:id,subId:'S1629',isoObsDate:recentObsStamp(40)}];
         if (/api\.ebird/.test(url)) return [];
         return null;
       }});
@@ -60178,7 +60223,7 @@ test('F1629 Cold-only retained cache is origin-owned and survives offline withou
     await A.ensurePatchScope(scope);
     const key=A.coldHotspotCacheKey(scope);
     const row={locId:'LCOLDCACHE',name:'Retained Cold marsh',lat:47.75,lng:-122.16,
-      dist:0,birds:[],allTime:200};
+      dist:0,birds:[],allTime:200,coldLevel:3,silent:40};
     await A.zcPut(key,{kind:'cold-anchor-v1',patchScope:scope.cacheIdentity,
       t:Date.now(),hot:[],cold:[row],total:1});
     let clock=Date.now();
@@ -60254,7 +60299,8 @@ test('F1629 custom-region Cold acquisition cannot change Busy saved-base county 
     if (/ref\/region\/list\/subnational2\/US-MI/.test(url)) return [{code:'US-MI-115',name:'Monroe'}];
     if (/ref\/hotspot\//.test(url)) return [{locId:'LMICOLD',locName:'Michigan Cold marsh',
       lat:41.95,lng:-83.45,subnational2Code:'US-MI-115',
-      subnational1Code:'US-MI',numSpeciesAllTime:200}];
+      subnational1Code:'US-MI',numSpeciesAllTime:200,latestObsDt:recentObsStamp(40)}];
+    if (/product\/lists\/LMICOLD/.test(url)) return [{locId:'LMICOLD',subId:'S1629',isoObsDate:recentObsStamp(40)}];
     return /api\.ebird|api\.gbif/.test(url) ? [] : null;
   }});
   try {
@@ -60269,8 +60315,9 @@ test('F1629 custom-region Cold acquisition cannot change Busy saved-base county 
     assert.equal(JSON.stringify([A.getCounties(),A.chaseAcquisitionProfile(),A.activeScope(),A.getHome()]),before);
     assert.equal(app.$('hotResults').children.length,0);
     assert.ok(app.state.fetches.some(url=>/ref\/hotspot\/US-MI-115/.test(url)));
-    assert.ok(!app.state.fetches.some(url=>/product\/lists\//.test(url)),
-      'Cold does not launch Busy checklist/history acquisition');
+    assert.deepEqual(app.state.fetches.filter(url=>/product\/lists\//.test(url))
+      .map(url=>url.split('product/lists/')[1].split('?')[0]),['LMICOLD'],
+      'Cold checks only the selected hotspot, never Busy county history');
     A.cancelStalledWork();
   } finally {app.window.close();}
 });
