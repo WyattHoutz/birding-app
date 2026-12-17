@@ -49399,8 +49399,15 @@
       // The split itself lives in splitHotspotBirds, and the layout in
       // HotspotCards.medium, so this section can no longer drift from the rest.
       var _coldSort='rank';
-      function coldCloud(level) {
-        var ice=['','#ddf6ff','#8ed8f6','#329bda'];
+      function coldCloud(pct) {
+        var level=coldCloudLevel(pct);
+        var stops=[[0,245,251,255],[50,182,228,255],[84,18,97,161],[100,0,53,99]];
+        var stop=1;
+        while (pct>stops[stop][0]) stop++;
+        var from=stops[stop-1], to=stops[stop], fraction=(pct-from[0])/(to[0]-from[0]);
+        var ice='#'+from.slice(1).map(function (channel,index) {
+          return Math.round(channel+(to[index+1]-channel)*fraction).toString(16).padStart(2,'0');
+        }).join('');
         var flakes='';
         for (var i=0;i<level;i++) {
           var x=20+(i-(level-1)/2)*12;
@@ -49408,15 +49415,25 @@
         }
         return '<svg class="cold-cloud" aria-hidden="true" focusable="false" viewBox="0 0 40 32"'
           +' stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none">'
-          +'<path fill="'+ice[level]+'" d="M9 18a6 6 0 1 1 1-12A10 10 0 0 1 29 8a5.5 5.5 0 1 1 2 10Z"/>'
+          +'<path fill="'+ice+'" d="M9 18a6 6 0 1 1 1-12A10 10 0 0 1 29 8a5.5 5.5 0 1 1 2 10Z"/>'
           +flakes+'</svg>';
+      }
+      function coldCloudLevel(pct) {
+        return pct>=67 ? 3 : pct>=34 ? 2 : 1;
       }
       function ratedColdRows(r) {
         return r.cold.filter(function (h) { return h.coldLevel>=1 && h.coldLevel<=3; });
       }
+      function coldRowScore(h) {
+        if (Number.isFinite(h.score)) return h.score;
+        // Older retained rows may only have the two ranking inputs.
+        var species=h.alltime || h.allTime;
+        return Number.isFinite(species) && Number.isFinite(h.silent)
+          ? species*species*Math.sqrt(1+Math.min(h.silent,COLD_SILENT_CAP_DAYS)) : 0;
+      }
       function renderColdList(r, el) {
         var rated=ratedColdRows(r), limit=r.coldLimit || 25;
-        var best=rated.reduce(function (max,h) {return Number.isFinite(h.score) ? Math.max(max,h.score) : max;},0);
+        var best=rated.reduce(function (max,h) {return Math.max(max,coldRowScore(h));},0);
         var top=rated.slice(0,limit);
         if (_coldSort==='distance') top.sort(function (a,b) {
           return (a.dist==null ? Infinity : a.dist)-(b.dist==null ? Infinity : b.dist);
@@ -49424,21 +49441,22 @@
         var levels=['','Cold','Colder','Coldest'];
         var input=r._ownershipInput, scan=input && input.coldScan;
         var more=rated.length>limit && (!scan || !scan.loading && workCurrent(input.ownerWork));
-        el.innerHTML=top.length ? '<div class="cold-scale">Less recent reporting means more snowflakes.<br>'
-          +'<span>'+coldCloud(1)+'Cold</span><span>'+coldCloud(2)+'Colder</span><span>'+coldCloud(3)+'Coldest · 30+ days</span>'
+        el.innerHTML=top.length ? '<div class="cold-scale">'
+          +'<span>'+coldCloud(17)+'Cold 0–33%</span><span>'+coldCloud(50)+'Colder 34–66%</span><span>'+coldCloud(84)+'Coldest 67–100%</span>'
           +'<br>Cold % combines species richness and quiet days. Top score = 100%.</div>'
           +'<ol class="cold-list">'+top.map(function (h,i) {
-          var level=h.coldLevel;
-          var percent=best && Number.isFinite(h.score) ? Math.round(100*h.score/best)+'%' : '';
+          var score=coldRowScore(h);
+          var pct=score>0 ? Math.round(100*score/best) : null;
+          var level=coldCloudLevel(pct);
           var age=h.silent==null ? 'Last report unknown' : 'Cold '+h.silent+(h.silent===1 ? ' day' : ' days');
           return '<li data-hsloc="'+esc(h.locId)+'"><span class="hsnum">'+(i+1)+'</span>'
             +'<span class="cold-place">'+stakeHotspotLink(h.locId,h.name,true)
             +'<span class="cold-detail">'+esc(h.alltime || h.allTime || '—')+' species · '+age
             +'</span></span>'
-            +'<span class="cold-rating" role="img" aria-label="'+levels[level]+', '+level+' out of 3'
-            +(percent ? ', Cold score '+percent+' of the top score' : '')+'">'
-            +coldCloud(level)
-            +(percent ? '<span class="cold-percent">'+percent+'</span>' : '')+'</span>'
+            +(pct==null ? '<span class="cold-rating">—</span>'
+              : '<span class="cold-rating" role="img" aria-label="'+levels[level]+', '+level+' out of 3'
+                +', Cold score '+pct+'% of the top score">'+coldCloud(pct)
+                +'<span class="cold-percent">'+pct+'%</span></span>')
             +'<span class="cold-miles">'+(Number.isFinite(h.dist) ? h.dist.toFixed(1) : '—')+'<small>mi</small></span></li>';
         }).join('')+'</ol>' : '<div class="status">No hotspots with enough evidence for a Cold rating in this sample.</div>';
         if (more) {

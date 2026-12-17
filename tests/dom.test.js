@@ -59924,6 +59924,43 @@ test('a checklist headline cannot widen the card, however long the name', () => 
   });
   assert.ok(/\u2026/.test(long), 'and a very long name is truncated with an ellipsis');
 });
+function coldFill(icon) {
+  const rgb=icon.querySelector('path[fill]').getAttribute('fill').slice(1).match(/../g).map(x=>parseInt(x,16)/255);
+  const [r,g,b]=rgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+  assert.ok(b>g&&g>r,'ice blue');
+  return {light:.2126*r+.7152*g+.0722*b,saturation:1-rgb[0]/rgb[2]};
+}
+test('F1748 each higher displayed Cold percent is darker and more saturated',async t=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  A.showSection('coldPanel',{load:false});
+  const cold=Array.from({length:101},(_,i)=>({
+    locId:'L1748'+i,name:'Marsh '+i,lat:47.75,lng:-122.16,dist:i,allTime:200,
+    coldLevel:2,silent:23,score:Math.max(1,(100-i)*10),birds:[]
+  }));
+  A.renderCold({_coldOnly:true,hot:[],cold,coldLimit:cold.length,total:cold.length});
+  const fills=[...app.$('coldResults').querySelectorAll('.cold-rating .cold-cloud')].map(coldFill);
+  assert.equal(fills.length,101);
+  for(let i=1;i<fills.length;i++){
+    assert.ok(fills[i].light>fills[i-1].light && fills[i].saturation<fills[i-1].saturation,
+      'distinct ordered blues at '+(100-i)+'% and '+(101-i)+'%');
+  }
+});
+test('F1747 Cold clouds follow rounded score boundaries, not reporting tiers',async t=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  A.showSection('coldPanel',{load:false});
+  const cold=[1000,665,664,460,410,335,334].map((score,i)=>({
+    locId:'L1747'+i,name:'Marsh '+i,lat:47.75,lng:-122.16,dist:i,allTime:200,
+    coldLevel:3,silent:42,score,birds:[]
+  }));
+  A.renderCold({_coldOnly:true,hot:[],cold,total:cold.length});
+  const ratings=[...app.$('coldResults').querySelectorAll('.cold-rating')];
+  assert.deepEqual(ratings.map(r=>[r.textContent,r.querySelectorAll('.cold-flake').length]),
+    [['100%',3],['67%',3],['66%',2],['46%',2],['41%',2],['34%',2],['33%',1]]);
+});
 test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on demand and sorts matching pins',async t=>{
   const sites=Array.from({length:29},(_,i)=>({locId:'L'+(174400+i),locName:'Wetland '+i,
     lat:47.75+(29-i)*.003,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
@@ -59967,29 +60004,31 @@ test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on deman
       const gap=site===sites[0]?14:site===sites[1]?15:site===sites[2]?30:31;
       const expected=Math.round(100*(site.numSpeciesAllTime/480)**2*Math.sqrt((1+Math.min(30,gap))/31))+'%';
       assert.equal(rating.querySelector('.cold-percent').textContent,expected);
+      assert.equal(n,parseInt(expected)<=33?1:parseInt(expected)<=66?2:3);
+      assert.ok(rating.getAttribute('aria-label').startsWith(['','Cold','Colder','Coldest'][n]+', '));
       assert.ok(rating.getAttribute('aria-label').includes('Cold score '+expected));
     }
     assert.deepEqual(pins(),ids());
   };
   assert.equal(paints[0],10);
   assertRated(25);
-  assert.match(list.textContent,/Coldest · 30\+ days/);
+  assert.match(list.textContent,/Cold 0–33%.*Colder 34–66%.*Coldest 67–100%/);
   const clouds=[...list.querySelectorAll('.cold-scale .cold-cloud')];
   assert.deepEqual(clouds.map(icon=>icon.querySelectorAll('.cold-flake').length),[1,2,3]);
-  assert.equal(new Set(clouds.map(icon=>icon.querySelector('path[fill]').getAttribute('fill'))).size,3);
+  const fills=clouds.map(coldFill);
+  const [light,medium,heavy]=fills;
+  assert.ok(light.light>medium.light && (medium.light+.05)/(heavy.light+.05)>=4,'F1748 distinct medium and heavy clouds');
+  assert.ok(light.saturation<medium.saturation && medium.saturation<heavy.saturation);
   assert.deepEqual(pins(),ids());
   assert.equal(sort.previousElementSibling.dataset.modes,'anchor');
   assert.equal(sort.nextElementSibling.id,'coldMap');
   assert.equal(sort.querySelector('[aria-pressed=true]').textContent,'Rank');
   assert.equal(app.$('coldStatus').textContent,'');
   assert.equal(list.querySelector('table,thead,.hslists'),null);
-  for(const [i,label] of ['Cold','Colder','Coldest'].entries()) {
+  for(const i of [0,1,2]) {
     const row=list.querySelector('[data-hsloc="'+sites[i].locId+'"]');
-    assert.ok(row,'distinct dates qualify '+label+' at the inclusive cutoff');
+    assert.ok(row,'distinct dates qualify site '+i+' at the inclusive cutoff');
     assert.equal(row.querySelector('.hslink').dataset.loc,sites[i].locId);
-    assert.ok(row.querySelector('.cold-rating').getAttribute('aria-label').startsWith(label+', '+(i+1)+' out of 3'));
-    assert.equal(row.querySelectorAll('.cold-rating .cold-flake').length,i+1);
-    assert.ok(row.querySelector('.cold-rating .cold-cloud').isEqualNode(clouds[i]));
   }
   assert.match(list.textContent,/500 species · Cold 14 days/);
   assert.ok(!ids().includes(sites[3].locId)&&!ids().includes(sites[4].locId));
@@ -60275,6 +60314,7 @@ test('F1629 Cold-only retained cache is origin-owned and survives offline withou
     app.window.fetch=()=>Promise.reject(new Error('offline control'));
     await A.runColdPatchScan();
     assert.match(app.$('coldResults').textContent,/Retained Cold marsh/);
+    assert.equal(app.$('coldResults').querySelector('.cold-percent').textContent,'100%');
     assert.match(app.$('coldStatus').textContent,/cached/i);
     assert.equal(app.$('hotResults').children.length,0,'no Busy completion evidence is invented');
     A.useFoundAnchor({lat:48.8,lng:-122.3},'Other place');
