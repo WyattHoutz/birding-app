@@ -79,7 +79,7 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
     A.cancelStalledWork(); A.setActiveReport('wa'); A.setCountyView('');
     A.resetTransientAnchor();
     A.showSection('coldPanel',{load:false});
-    A.renderCold({_coldOnly:true,hot:[],cold:[{locId:'L1629GEOMETRY',coldLevel:3,silent:45,
+    A.renderCold({_coldOnly:true,hot:[],cold:[{locId:'L1629GEOMETRY',coldLevel:3,silent:45,score:200*200*Math.sqrt(31),
       name:'Representative wetland and wildlife observation boardwalk',
       lat:47.75,lng:-122.16,dist:12.3,allTime:200,birds:[]}],total:1});
     const coldSection=document.getElementById('coldPanel');
@@ -93,6 +93,10 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
     const coldMeasured=scan('F1629 Cold origin controls and long patch name');
     const pill=document.getElementById('coldSort'),map=document.getElementById('coldMap');
     const rating=coldSection.querySelector('.cold-rating'),miles=coldSection.querySelector('.cold-miles');
+    const percent=rating.querySelector('.cold-percent');
+    check(percent && percent.textContent==='100%'
+      && percent.getBoundingClientRect().top>=rating.firstElementChild.getBoundingClientRect().bottom-1
+      && percent.scrollWidth<=percent.clientWidth+1,'F1746 whole Cold percent below flakes');
     check(pill.getBoundingClientRect().bottom<=map.getBoundingClientRect().top+1
       && Math.abs(pill.getBoundingClientRect().left-coldSection.querySelector('.modeswitch').getBoundingClientRect().left)<2
       && rating.getBoundingClientRect().right<=miles.getBoundingClientRect().left

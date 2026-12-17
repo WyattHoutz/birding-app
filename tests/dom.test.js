@@ -59924,7 +59924,7 @@ test('a checklist headline cannot widen the card, however long the name', () => 
   });
   assert.ok(/\u2026/.test(long), 'and a very long name is truncated with an ellipsis');
 });
-test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching pins without another read',async t=>{
+test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on demand and sorts matching pins',async t=>{
   const sites=Array.from({length:29},(_,i)=>({locId:'L'+(174400+i),locName:'Wetland '+i,
     lat:47.75+(29-i)*.003,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
     numSpeciesAllTime:500-i*10,latestObsDt:recentObsStamp(i===0?14:i===1?15:31)}));
@@ -59944,7 +59944,14 @@ test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching 
   app.window.Date.now=()=>clock+=1000;
   A.fgWindowReset();A.fgSchedReset(clock);
   A.showSection('coldPanel',{load:false});
+  const paints=[];
+  const observer=new app.window.MutationObserver(()=>{
+    const size=app.$('coldResults').querySelectorAll('[data-hsloc]').length;
+    if(size)paints.push(size);
+  });
+  observer.observe(app.$('coldResults'),{childList:true});
   await A.runColdPatchScan();
+  observer.disconnect();
   const list=app.$('coldResults'),sort=app.$('coldSort');
   const ids=()=>[...list.querySelectorAll('[data-hsloc]')].map(node=>node.dataset.hsloc);
   const pins=()=>[...app.$('coldMap').querySelectorAll('[data-pin-place]')].map(node=>node.dataset.pinPlace);
@@ -59956,10 +59963,16 @@ test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching 
       const n=rating.textContent.match(/❄/g)?.length;
       assert.ok(n>=1&&n<=3);
       assert.match(rating.getAttribute('aria-label'),new RegExp(n+' out of 3'));
+      const site=sites.find(s=>s.locId===node.dataset.hsloc);
+      const gap=site===sites[0]?14:site===sites[1]?15:site===sites[2]?30:31;
+      const expected=Math.round(100*(site.numSpeciesAllTime/480)**2*Math.sqrt((1+Math.min(30,gap))/31))+'%';
+      assert.equal(rating.querySelector('.cold-percent').textContent,expected);
+      assert.ok(rating.getAttribute('aria-label').includes('Cold score '+expected));
     }
     assert.deepEqual(pins(),ids());
   };
-  assertRated(8);
+  assert.equal(paints[0],10);
+  assertRated(25);
   assert.match(list.textContent,/Coldest · 30\+ days/);
   assert.deepEqual(pins(),ids());
   assert.equal(sort.previousElementSibling.dataset.modes,'anchor');
@@ -59971,30 +59984,56 @@ test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching 
     const row=list.querySelector('[data-hsloc="'+sites[i].locId+'"]');
     assert.ok(row,'distinct dates qualify '+label+' at the inclusive cutoff');
     assert.equal(row.querySelector('.hslink').dataset.loc,sites[i].locId);
-    assert.equal(row.querySelector('.cold-rating').getAttribute('aria-label'),label+', '+(i+1)+' out of 3');
+    assert.ok(row.querySelector('.cold-rating').getAttribute('aria-label').startsWith(label+', '+(i+1)+' out of 3'));
     assert.equal(row.querySelector('.cold-rating').textContent.match(/❄/g).length,i+1);
   }
   assert.match(list.textContent,/500 species · Cold 14 days/);
   assert.ok(!ids().includes(sites[3].locId)&&!ids().includes(sites[4].locId));
-  assert.equal(app.state.fetches.filter(url=>url.includes('product/lists/L')).length,10);
+  assert.equal(app.state.fetches.filter(url=>url.includes('product/lists/L')).length,28);
+  assert.equal(app.$('coldMore').textContent,'Show more hotspots');
   await app.$('coldMore').onclick();
-  assertRated(18);
-  await app.$('coldMore').onclick();
-  assertRated(25);
+  assertRated(27);
   assert.equal(app.$('coldMore'),null);
   const checks=app.state.fetches.filter(url=>url.includes('product/lists/L'));
   assert.equal(checks.length,29);
   assert.equal(new Set(checks).size,29);
   await A.runColdPatchScan();
-  assertRated(25);
+  assertRated(27);
   assert.equal(app.state.fetches.filter(url=>url.includes('product/lists/L')).length,29);
   const rank=ids(),reads=app.state.fetches.length;
   app.click(sort.querySelector('[data-cold-sort=distance]'));
   assert.deepEqual(ids(),rank.slice().sort().reverse());
+  assertRated(27);
   assert.deepEqual(pins(),ids());
   app.click(sort.querySelector('[data-cold-sort=rank]'));
   assert.deepEqual(ids(),rank);
   assert.equal(app.state.fetches.length,reads);
+});
+
+test('F1746 late activity refills exactly 25 rated places without an empty Show more',async t=>{
+  const sites=Array.from({length:27},(_,i)=>({locId:'L'+(174600+i),locName:'Marsh '+i,
+    lat:47.75+i*.002,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
+    numSpeciesAllTime:200-i,latestObsDt:recentObsStamp(42)}));
+  const app=await boot({sample:false,fetch(url){
+    if(url.includes('ref/hotspot/US-WA-033'))return sites;
+    const id=url.match(/product\/lists\/(L\d+)\?/)?.[1];
+    if(id)return [{locId:id,subId:'S77',isoObsDate:recentObsStamp(42)}];
+    if(url.includes('US-WA-033/historic/'))return sites.slice(0,2).map((site,i)=>({...site,
+      speciesCode:i?'mallar3':'amerob',obsDt:recentObsStamp(1),subId:'S'+(547+i)}));
+    return [];
+  }});
+  const A=app.window.__app;
+  t.after(()=>{A.cancelStalledWork();app.window.close();});
+  let clock=Date.now();
+  app.window.Date.now=()=>clock+=1000;
+  A.fgWindowReset();A.fgSchedReset(clock);
+  A.showSection('coldPanel',{load:false});
+  await A.runColdPatchScan();
+  await waitFor(()=>app.$('coldResults').querySelector('[data-hsloc="L174626"]'),'refill after dated feeds',15000);
+  const ids=[...app.$('coldResults').querySelectorAll('[data-hsloc]')].map(n=>n.dataset.hsloc);
+  assert.deepEqual(ids,sites.slice(2).map(s=>s.locId));
+  assert.deepEqual([...app.$('coldMap').querySelectorAll('[data-pin-place]')].map(n=>n.dataset.pinPlace),ids);
+  assert.equal(app.$('coldMore'),null);
 });
 
 test('F1746 empty and mismatched checklists never earn snowflakes or pins',async t=>{

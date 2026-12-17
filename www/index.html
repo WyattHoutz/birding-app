@@ -1960,6 +1960,7 @@
     .cold-scale span { display: inline-block; color: var(--safe-blue); margin-right: 6px; }
     .cold-detail { display: block; font-size: calc(14px * var(--s)); color: var(--muted); }
     .cold-rating { color: var(--safe-blue); font-size: calc(17px * var(--s)); text-align: left; white-space: nowrap; }
+    .cold-percent { display: block; font-size: calc(14px * var(--s)); font-variant-numeric: tabular-nums; }
     .cold-miles { font-size: calc(22px * var(--s)); font-weight: 400; text-align: right; line-height: 1.1; }
     .cold-miles small { display: block; font-size: calc(13px * var(--s)); }
     @container (max-width: 18em) {
@@ -48707,7 +48708,7 @@
         var coldSt = r._coldOnly || quickOrigin === 'home' && !(_coldRendered && _coldRendered._coldOnly)
           ? $('coldStatus') : null;
         if (hotSt) hotSt.textContent = busyPatchStatus(r);
-        var count=r._coldOnly ? ratedColdRows(r).length : r.cold.length;
+        var count=r._coldOnly ? Math.min(r.coldLimit || 25,ratedColdRows(r).length) : r.cold.length;
         if (coldSt && r._coldOnly && quickOrigin==='home') {
           coldSt.textContent=sample.failed ? suffix : '';
         } else if (coldSt) coldSt.textContent = count + ' overlooked gem'
@@ -49397,38 +49398,44 @@
       // HotspotCards.medium, so this section can no longer drift from the rest.
       var _coldSort='rank';
       function ratedColdRows(r) {
-        return r.cold.filter(function (h) { return h.coldLevel>=1 && h.coldLevel<=3; }).slice(0,25);
+        return r.cold.filter(function (h) { return h.coldLevel>=1 && h.coldLevel<=3; });
       }
       function renderColdList(r, el) {
-        var top=ratedColdRows(r);
+        var rated=ratedColdRows(r), limit=r.coldLimit || 25;
+        var best=rated.reduce(function (max,h) {return Number.isFinite(h.score) ? Math.max(max,h.score) : max;},0);
+        var top=rated.slice(0,limit);
         if (_coldSort==='distance') top.sort(function (a,b) {
           return (a.dist==null ? Infinity : a.dist)-(b.dist==null ? Infinity : b.dist);
         });
         var levels=['','Cold','Colder','Coldest'];
         var input=r._ownershipInput, scan=input && input.coldScan;
-        var more=scan && !scan.incomplete && workCurrent(input.ownerWork) && top.length<25 && r.cold.some(function (h) {
-          return h.latest && !scan.checked.has(h.locId);
-        });
+        var more=rated.length>limit && (!scan || !scan.loading && workCurrent(input.ownerWork));
         el.innerHTML=top.length ? '<div class="cold-scale">Less recent reporting means more snowflakes.<br>'
-          +'<span>❄︎ Cold</span><span>❄︎❄︎ Colder</span><span>❄︎❄︎❄︎ Coldest · 30+ days</span></div>'
+          +'<span>❄︎ Cold</span><span>❄︎❄︎ Colder</span><span>❄︎❄︎❄︎ Coldest · 30+ days</span>'
+          +'<br>Cold % combines species richness and quiet days. Top score = 100%.</div>'
           +'<ol class="cold-list">'+top.map(function (h,i) {
           var level=h.coldLevel;
+          var percent=best && Number.isFinite(h.score) ? Math.round(100*h.score/best)+'%' : '';
           var age=h.silent==null ? 'Last report unknown' : 'Cold '+h.silent+(h.silent===1 ? ' day' : ' days');
           return '<li data-hsloc="'+esc(h.locId)+'"><span class="hsnum">'+(i+1)+'</span>'
             +'<span class="cold-place">'+stakeHotspotLink(h.locId,h.name,true)
             +'<span class="cold-detail">'+esc(h.alltime || h.allTime || '—')+' species · '+age
             +'</span></span>'
-            +'<span class="cold-rating" role="img" aria-label="'+levels[level]+', '+level+' out of 3">'
-            +'<span aria-hidden="true">'+ '❄︎'.repeat(level)+'</span></span>'
+            +'<span class="cold-rating" role="img" aria-label="'+levels[level]+', '+level+' out of 3'
+            +(percent ? ', Cold score '+percent+' of the top score' : '')+'">'
+            +'<span aria-hidden="true">'+ '❄︎'.repeat(level)+'</span>'
+            +(percent ? '<span class="cold-percent">'+percent+'</span>' : '')+'</span>'
             +'<span class="cold-miles">'+(Number.isFinite(h.dist) ? h.dist.toFixed(1) : '—')+'<small>mi</small></span></li>';
         }).join('')+'</ol>' : '<div class="status">No hotspots with enough evidence for a Cold rating in this sample.</div>';
         if (more) {
           var next=document.createElement('button');
-          next.type='button'; next.id='coldMore'; next.textContent='Check up to 10 more hotspots';
+          next.type='button'; next.id='coldMore'; next.textContent='Show more hotspots';
           next.onclick=function () {
-            if (next.disabled || _coldRendered!==r || !workCurrent(input.ownerWork)) return;
+            if (next.disabled || _coldRendered!==r || !hotspotResultCurrent(r)) return;
             next.disabled=true;
-            return runColdPatchScan({more:input});
+            if (scan) return runColdPatchScan({more:input});
+            r.coldLimit=limit+10;
+            renderColdList(r,el);
           };
           el.appendChild(next);
         }
@@ -49484,6 +49491,7 @@
       function patchHotspotResult(raw, input) {
         var scope = input.patchScope;
         var result = computeHotspots(raw.recent, raw.meta, input.home, input.anchors, scope, input.coldScan);
+        if (input.coldScan) result.coldLimit=input.coldScan.limit;
         var meta = patchEvidenceRows(raw.meta, scope);
         result.patchWithheld = raw.meta.length - meta.length
           + raw.recent.length - patchEvidenceAtPlaces(raw.recent, meta, scope).length;
@@ -49520,7 +49528,7 @@
           if (workCurrent(work) && $('coldStatus')) $('coldStatus').textContent =
             'Indexing recent hotspot history in ' + scope.label + '… ' + done + '/' + total;
         }, work)
-          .then(function (rows) {
+          .then(async function (rows) {
             if (!workCurrent(work)) return null;
             var sample = { days: HOTSPOT_OWN_DAYS, attempted: rows.attempted || 0,
               fetched: rows.fetched || 0, cacheHits: rows.cacheHits || 0,
@@ -49534,18 +49542,21 @@
               if (!seen[key]) { seen[key] = true; recent.push(row); }
             });
             store.raw = { recent: recent, meta: input.meta, failed: sample.failed || input.failed };
-            var enriched = patchHotspotResult(store.raw, input), previous = store.cache || {};
+            var enriched = input.coldOnly && !sample.failed
+              ? await checkColdActivity(store.raw,input) : patchHotspotResult(store.raw,input);
+            if (!workCurrent(work)) return null;
+            var previous = store.cache || {};
             enriched.busy = previous.busy; enriched.busyState = previous.busyState;
             enriched.rarityRows = previous.rarityRows; enriched.rarityState = previous.rarityState;
             store.cache = enriched;
             if (input.coldOnly) {
-              if (sample.failed) {
+              if (sample.failed || input.coldScan.failed) {
                 store.cache=previous;
                 enriched.cold=enriched.cold.filter(function (h) {
                   return previous.cold.some(function (old) {return old.locId===h.locId && old.coldLevel;});
                 });
               }
-              if (!sample.failed) coldHotspotCacheSave(enriched, input);
+              else coldHotspotCacheSave(enriched, input);
             }
             else {
               hotCacheSave(enriched, input.cacheKey, scope);
@@ -49553,6 +49564,7 @@
             }
             renderCold(enriched);
             hotspotOwnershipStatus(enriched, sample);
+            if (input.coldOnly && input.coldScan.failed) $('coldStatus').textContent='Checklist refresh incomplete.';
             return enriched;
           }).catch(function (error) {
             if (!(error && error.queueCancelled)) dbg('warn','Bounded hotspot history: '+netErr(error));
@@ -49697,7 +49709,7 @@
       function coldHotspotCacheSave(result, input) {
         var scan=input.coldScan;
         return zcPut(input.cacheKey, { kind: 'cold-anchor-v1', t: Date.now(),
-          evidence:{at:scan.at,visits:scan.visits,checked:Array.from(scan.checked)},
+          coldLimit:scan.limit,evidence:{at:scan.at,visits:scan.visits,checked:Array.from(scan.checked)},
           patchScope: input.patchScope.cacheIdentity, hot: result.hot,
           cold: result.cold, total: result.total, patchWithheld: result.patchWithheld || 0 });
       }
@@ -49713,17 +49725,17 @@
         return parent ? deriveCountyCandidates(home, chaseMaxMi(), parent, work)
           : Promise.resolve([]);
       }
-      async function checkColdActivity(raw, input) {
+      async function checkColdActivity(raw, input, paint) {
         var scan = input.coldScan, work = input.ownerWork;
-        var top = patchHotspotResult(raw, input).cold;
+        var result=patchHotspotResult(raw,input);
         scan.incomplete=!!raw.failed;
         var places = patchEvidenceRows(raw.meta, input.patchScope);
-        var dated = top.filter(function (h) { return h.latest && !scan.checked.has(h.locId); }).slice(0,10);
+        var pending = result.cold.filter(function (h) { return coldActivityDay(h.latest) && !scan.checked.has(h.locId); });
         var done = 0;
-        await pool(dated, LOC_SPECIES_CONC, async function (h) {
+        async function check(h) {
           if (!workCurrent(work)) return;
           scan.checked.add(h.locId);
-          // Spend the existing ten card reads on visits, not one representative per species.
+          // Count dated visits, not one representative per species.
           var path = 'product/lists/' + encodeURIComponent(h.locId) + '?maxResults=' + STAKE_HS_LISTS;
           try {
             var rows = await ebird(path, false, false, input.force, work);
@@ -49744,9 +49756,23 @@
             delete scan.visits[h.locId];
             scan.failed = true;
           }
-          if (workCurrent(work)) $('coldStatus').textContent = 'Checking recent visits · ' + (++done) + '/' + dated.length;
-        });
-        return patchHotspotResult(raw, input);
+          if (workCurrent(work)) $('coldStatus').textContent = 'Checking recent visits · ' + (++done) + ' checked';
+        }
+        // One extra qualified site proves Show more has something to reveal.
+        scan.loading=true;
+        var count=ratedColdRows(result).length;
+        if (paint && count>=10) paint(result);
+        while (pending.length && count<=scan.limit && !scan.incomplete && workCurrent(work)) {
+          var target=count<10 ? 10 : count<scan.limit ? scan.limit : scan.limit+1;
+          await pool(pending.splice(0,Math.min(10,target-count)),LOC_SPECIES_CONC,check);
+          if (!workCurrent(work)) break;
+          result=patchHotspotResult(raw,input);
+          count=ratedColdRows(result).length;
+          if (scan.failed) break;
+          if (paint && count>=10 && count<=scan.limit && pending.length) paint(result);
+        }
+        scan.loading=false;
+        return result;
       }
       function runColdPatchScan(opts) {
         opts = opts || {};
@@ -49777,7 +49803,8 @@
         };
         var store = coldHotspotStore(scope), cachedResult;
         var input = { coldOnly: true, home: home, anchors: getAnchors(), context: context,
-          coldScan: { radius: chaseMaxMi(), visits: Object.create(null), checked:new Set(), at:Date.now() },
+          coldScan: { radius: chaseMaxMi(), visits: Object.create(null), checked:new Set(), at:Date.now(),
+            limit:opts.more ? opts.more.coldScan.limit+10 : 25 },
           cacheKey: coldHotspotCacheKey(scope),
           reportSlug: getReportSlug(), force: !!opts.force, patchScope: scope, ownerWork: work };
         function paint(result) {
@@ -49785,7 +49812,7 @@
           ownedColdHotspotResult(result, input);
           renderCold(result);
           _coldPatchLocation = coldLocationIdentity();
-          var count=ratedColdRows(result).length;
+          var count=Math.min(result.coldLimit || 25,ratedColdRows(result).length);
           if (status) status.textContent = quickOrigin==='home' ? '' : count + ' overlooked gem'
             + (count === 1 ? '' : 's') + ' in ' + scope.label
             + ' within ' + input.coldScan.radius + ' mi · ranked by richness and days since last known activity'
@@ -49844,8 +49871,11 @@
                 input.coldScan.checked=new Set(evidence.checked);
                 input.coldScan.at=evidence.at;
               }
-              var result = !opts.more && input.coldScan.checked.size && !evidence.failed
-                ? patchHotspotResult(raw,input) : await checkColdActivity(raw, input);
+              if (!opts.more && !opts.force && cachedResult && input.coldScan.checked.size)
+                input.coldScan.limit=cachedResult.coldLimit || 25;
+              var result = await checkColdActivity(raw, input, function (partial) {
+                if (!cachedResult || ratedColdRows(partial).length>=ratedColdRows(cachedResult).length) paint(partial);
+              });
               if (!workCurrent(work)) return null;
               if (store.raw !== raw) store.rawAt = Date.now();
               store.raw = raw;

@@ -428,10 +428,11 @@
       ],
       "how": [
         "A hotspot needs at least 100 all-time species to qualify — an overlooked gem has to be a gem first.",
-        "Rank favors species richness, then weights days since the latest known report up to 30 days. Distance shows the nearest of the same up to 25 places first.",
+        "Rank favors species richness, then weights days since the latest known report up to 30 days. Distance shows the nearest of the same places first.",
+        "Cold % compares each score with the best rated hotspot in this scan (100%). Rank uses the unrounded score: all-time species squared times the square root of one plus quiet days, capped at 30 days. The percentage can change as more places qualify. It is not a probability.",
         "Each public reporting date counts once across sources: 1 point at 0–14 days, ½ point at 15–29 days, none earlier. A report less than seven days ago or more than 2½ points rules a place out.",
         "❄ Cold: 1½–2½ points. ❄❄ Colder: ½–1 point. ❄❄❄ Coldest: no known report for at least 30 days. More snowflakes mean less recent reporting, not more species.",
-        "Only rated hotspots appear. In a state or county, a directory date alone is not enough: we also need dated public checklists for that place. Check more hotspots to try another batch until 25 qualify or the candidates run out.",
+        "Only rated hotspots appear. In a state or county, we check dated public checklists in batches. The first 10 qualifying sites appear while the list grows automatically to 25. If fewer qualify, you see only those. Show more hotspots appears when another rated site is available.",
         "These are estimates of reporting, not visits, access or rarity odds. Public feeds can miss dates; the list does not assume a site is open."
       ],
       "limits": [
