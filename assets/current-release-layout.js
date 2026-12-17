@@ -573,13 +573,19 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         check(document.querySelector(selector),'F1615 F1619 actual '+button+' must populate: '+status.textContent);
         if(button==='iconicBtn'){
           const sort=document.querySelector('#iconicBirdSortRow .sortpick');
-          const savedWidth=sort.style.maxWidth;
+          const score=document.getElementById('iconicBirdByScore');
+          const savedWidth=sort.style.maxWidth, label=score.textContent;
           try {
-            // Reproduce Linux's 8px shortage independently of installed fonts.
-            sort.style.maxWidth=(sort.scrollWidth-8)+'px';
+            // Linux needed 8px more than available with the long label.
+            score.textContent='Iconic score';
+            const limit=sort.scrollWidth-8;
+            score.textContent=label;
+            sort.style.maxWidth=limit+'px';
             check(sort.clientWidth>0 && sort.scrollWidth<=sort.clientWidth+1
-              && sort.scrollHeight<=sort.clientHeight+1,'F1619 both sort choices must fit');
-          } finally { sort.style.maxWidth=savedWidth; }
+              && score.getBoundingClientRect().top===document.getElementById('iconicBirdByDistance').getBoundingClientRect().top
+              && sort.scrollHeight<=sort.offsetHeight,'F1619 both sort choices must fit: '
+                +[limit,sort.clientWidth,sort.scrollWidth,sort.clientHeight,sort.scrollHeight]);
+          } finally { score.textContent=label; sort.style.maxWidth=savedWidth; }
         }
         const reading=scan('F1615 F1619 local '+button);
         check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
