@@ -5157,6 +5157,98 @@ test('F1460 retired Favorite detail cannot replace a newer completed raw-detail 
   } finally { release([old]); app.window.__app.cancelStalledWork(); app.window.close(); }
 });
 
+test('F1749 interrupted Day trips retire before immediate re-entry and stay warm after completion', async t => {
+  let release, calls=0;
+  const app=await boot({sample:false,fetch:url=>{
+    if (!release && /US-WA-029\/recent\/notable/.test(url)) return new Promise(r=>{release=r;});
+    return [];
+  }});
+  const A=app.window.__app;
+  t.after(()=>{release?.([]); A.cancelStalledWork(); app.window.close();});
+  await seedSeen(app,[],[],[{code:'target',name:'Target'}]);
+  A.setCountySeed({
+    'US-WA-029':{name:'Island',bounds:{minX:-122.7,maxX:-122.3,minY:47.9,maxY:48.4}},
+    'US-WA-033':{name:'King',bounds:{minX:-122.4,maxX:-121.2,minY:47.2,maxY:47.8}}
+  });
+  const load=A.LOADERS.excBtn.fn;
+  A.LOADERS.excBtn.fn=function(...args){calls++;return load(...args);};
+  const open=()=>A.showSection('sec-excBtn');
+  open();
+  await waitFor(()=>release && app.$('dayTripProgress').value>0,'interrupted county progress',60000);
+  app.click(app.$('navBack'));
+  assert.ok(app.$('dayTripProgress').hidden && app.$('dayTripEstimate').hidden && !app.$('excBtn').disabled);
+  open();
+  await waitFor(()=>calls===2,'replacement owner',3000);
+  release([]);
+  await waitFor(()=>!app.$('excBtn').disabled && /No target-rich/.test(app.$('excStatus').textContent),'replacement settles',60000);
+  app.click(app.$('navBack'));open();await new Promise(setImmediate);
+  assert.equal(calls,2);
+  const before=app.state.fetches.length;
+  app.click(app.$('sec-excBtn').querySelector('.refreshbtn'));
+  await waitFor(()=>!app.$('excBtn').disabled,'state refresh');
+  const county=app.state.fetches.slice(before).filter(u=>/data\/obs\/US-WA-\d+\/recent/.test(u));
+  assert.equal(county.length,4);
+  assert.equal(new Set(county).size,4);
+});
+
+test('F1750 Day trips arrow and pull replace warm county evidence without restarting personal enrichment',async t=>{
+  let version='First', release, waves=0, loaders=0;
+  const row={subnational1Code:'US-WA',countryCode:'US',locationPrivate:false,obsValid:true,
+    obsDt:formatObsStamp(new Date(Date.now()-3600000)),howMany:1,userDisplayName:'Sample observer',
+    locId:'L1750',lat:48.2,lng:-122.12,subnational2Code:'US-WA-061',
+    speciesCode:'snotarget',comName:'Fixture bird',subId:'S1750'};
+  const app=await boot({sample:false,home:false,storage:{
+    'ebird_home_lat:shared-v1':'47.61','ebird_home_lng:shared-v1':'-122.33'
+  },fetch:url=>{
+    if (!/data\/obs\/US-WA-061\/recent/.test(url)) return [];
+    if (/\/recent\/notable/.test(url)) waves++;
+    if (/\/recent\/(?:snotarget|newtarget)/.test(url) && !release) return new Promise(r=>{release=r;});
+    if(version==='Failed')return {__status:403};
+    return [{...row,locName:version+' Arlington',...(version==='Reopened'
+      ?{speciesCode:'newtarget',comName:'New fixture bird',subId:'S1751'}:{})}];
+  }});
+  const A=app.window.__app;
+  t.after(()=>{release?.([]);A.cancelStalledWork();app.window.close();});
+  A.setCountyView('US-WA-061');await seedSeen(app,[],[],[row,{code:'newtarget',name:'New fixture bird'}]);
+  const load=A.LOADERS.excBtn.fn;
+  A.LOADERS.excBtn.fn=function(...args){loaders++;return load(...args);};
+  A.showSection('sec-excBtn');
+  await waitFor(()=>release,'held species enrichment');
+  A.recomputePersonalChase(A.activeScope()); await new Promise(setImmediate);
+  assert.equal(loaders,1);
+  assert.equal(app.$('excStatus').getAttribute('aria-busy'),'true');
+  release([]);
+  const settle=()=>waitFor(()=>!app.$('excBtn').disabled,'Day trip settlement '+version,60000);
+  await settle();
+  const text=()=>app.$('excResults').textContent;
+  assert.match(text(),/First Arlington/);
+  for(const next of ['Arrow','Pull','Failed']){
+    const before=waves, retained=text();
+    A.fgWindowReset();A.fgSchedReset(Date.now());
+    version=next;
+    if(next==='Pull')pullMenu(app);else app.click(app.$('sec-excBtn').querySelector('.refreshbtn'));
+    assert.equal(text(),retained);
+    await settle();
+    assert.equal(waves,before+1,next);
+    assert.ok(text().includes((next==='Failed'?'Pull':next)+' Arlington'));
+  }
+  assert.match(app.$('excStatus').textContent,/retained|cached/i);
+  assert.equal(loaders,1);
+  version='Reopened';
+  release=null;
+  A.fgWindowReset();A.fgSchedReset(Date.now());
+  app.click(app.$('sec-excBtn').querySelector('.refreshbtn'));
+  await waitFor(()=>release,'second held species pass');
+  const old=release;
+  app.click(app.$('navBack'));
+  assert.ok(app.$('dayTripProgress').hidden);
+  A.showSection('sec-excBtn');
+  old([]);
+  await waitFor(()=>loaders===2 && !app.$('excBtn').disabled,'reopened enrichment');
+  assert.match(text(),/Reopened Arlington/);
+  assert.doesNotMatch(app.$('excStatus').textContent,/incomplete|interrupted|enriching/i);
+});
+
 test('F1523 actual Day trip limits primary and species feeds to the selected county and separates retained contexts', async () => {
   const common = {subnational1Code:'US-WA',countryCode:'US',locationPrivate:false,obsValid:true,
     obsDt:formatObsStamp(new Date(Date.now()-3600000)),howMany:1,userDisplayName:'Sample observer'};
@@ -21469,8 +21561,10 @@ test('F1403 aggregate Bird Gen uses verified local evidence and owned TWITCH bas
       assert.deepEqual(readPersistedFixture(app.window, journalKey).known.sort(),
         slug==='aba'?['amecro','pacloo']:['pacloo'],'only proven aggregate members enter the baseline');
       assert.equal(box.querySelectorAll('[data-alert-kind="twitch"]').length,0,'first read silently establishes a baseline');
-      for (const key of ['Mega','Leaderboard','Hotspots','Mass','Ppte','Birdcast','Foy'])
+      for (const key of ['Mega','Leaderboard','Hotspots','Birdcast','Foy'])
         assert.equal(box.dataset['source'+key],'unavailable',key+' must not claim complete regional coverage');
+      await waitFor(()=>box.dataset.sourceMass==='failed' && box.dataset.sourcePpte==='failed',
+        'the unavailable boundary provider fails both local event plans before county reads');
       const requests=app.state.fetches.slice(before).filter(url=>/api\.ebird/.test(url));
       assert.equal(requests.length,3,'only two geographic observation feeds and their public directory');
       for(const url of requests)assert.match(url,/data\/obs\/geo\/recent|ref\/hotspot\/geo/);
@@ -30223,9 +30317,11 @@ test('F676 F1382 F1715 aggregate menus retain destinations with honest per-tool 
     assert.equal(aggregate.$('hotPanel').querySelector('[data-capability-hidden]'),null,
       'aggregate refusal does not hide the supported consumer; authored reload-row visibility is independent');
     aggregate.open(/Patagonia/);
-    await waitFor(()=>aggregate.document.querySelector('[data-aggregate-capability]'),'the capability explanation');
-    assert.match(aggregate.document.querySelector('[data-aggregate-capability]').textContent,/county checklist.*Choose an ordinary region/);
-    assert.ok(aggregate.$('ppteBtn').closest('[hidden]'),'unqualified unrelated acquisition stays hidden');
+    await waitFor(()=>!aggregate.$('sec-ppteBtn').hidden,'bounded Patagonia destination');
+    for(const at of ['ppteBtn','massBtn']){
+      assert.match(aggregate.document.querySelector(`[data-at="${at}"] .tilesub`).textContent,/saved base/);
+      assert.equal(aggregate.$('sec-'+at).querySelector('[data-aggregate-capability]'),null);
+    }
     assert.equal(aggregate.state.fetches.slice(before).some(url=>/data\/obs\/US\//.test(url)),false);
     aggregate.window.close();
   }
@@ -94637,6 +94733,13 @@ test('F1609 actual Day trips discover cross-border public counties beyond 50 km 
       assert.doesNotMatch(results.textContent,/Private leak/);
       assert.equal(A.scopeCode(),scope);
       assert.equal(JSON.stringify(A.activeSavedBase()),base);
+      const before=app.state.fetches.length;
+      A.fgWindowReset();A.fgSchedReset(Date.now());
+      app.click(app.$('sec-excBtn').querySelector('.refreshbtn'));
+      await waitFor(()=>!app.$('excBtn').disabled,'regional observation-only refresh');
+      const fresh=app.state.fetches.slice(before);
+      assert.equal(fresh.filter(u=>counties.some(c=>u.includes('/data/obs/'+c+'/recent'))).length,2*counties.length);
+      assert.ok(!fresh.some(u=>/ref\/hotspot\/(?:US|CA)-/.test(u)));
       if(!canadian) {
         state.partialTravel=true;
         await A.loadExcursions();
@@ -95186,6 +95289,128 @@ async function majorChecklistFixture(options={}) {
   await seedSeen(app,[],[]);
   return {app,state,rows,counties,point};
 }
+
+async function majorEventFixture(canadian,report) {
+  const observations=[],details=new Map();
+  const fixture=await majorChecklistFixture({canadian,report,async patchSource(url,state){
+    const sub=url.match(/checklist\/view\/(S\d+)/)?.[1];
+    if(sub) {
+      const detail=details.get(sub);
+      if(state.shared) return {...detail,groupId:'G1',numObservers:2};
+      if(state.forged) return {...detail,obs:[]};
+      return detail;
+    }
+    const feed=url.match(/data\/obs\/([^/]+)\/(recent\/notable|historic\/(\d+)\/(\d+)\/(\d+))/);
+    if(!feed || feed[1]==='geo')return [];
+    if(state.fail || state.partial && feed[1]===fixture.counties[1]
+        || state.noRarity && !feed[3])return {__status:403};
+    if(state.hold)await state.hold;
+    const day=feed[3] && feed.slice(3).map(n=>n.padStart(2,'0')).join('-');
+    return observations.filter(r=>r.subnational2Code===feed[1] &&
+      (day?r.obsDt.slice(0,10)===day && r.speciesCode==='snogoo':r.speciesCode!=='snogoo'));
+  }});
+  for(const [i,county] of fixture.counties.entries()){
+    const loc=fixture.rows[i*2].loc;
+    for(let n=0;n<4;n++){
+      const subId=`S175${i}${n}`,obsDt=recentObsStamp(n===3?2:1,8+n);
+      const detail={subId,locId:loc.locId,obsDt,subnational1Code:loc.subnational1Code,
+        userDisplayName:'Synthetic reporter '+n,numObservers:1,obs:[]};
+      details.set(subId,detail);
+      for(const [k,speciesCode] of ['verfly','swaspa','snogoo'].entries()){
+        if(k===1 && n>1 || k===2 && n!==0 && n!==3)continue;
+        const obsId=`OBS175${i}${n}${k}`;
+        detail.obs.push({obsId,speciesCode,present:false,howManyStr:'550'});
+        observations.push({...detail,obs:undefined,obsId,speciesCode,howMany:550,obsValid:true,
+          comName:['Vermilion Flycatcher','Swamp Sparrow','Snow Goose'][k],
+          countryCode:loc.countryCode,subnational2Code:county,lat:loc.latitude,lng:loc.longitude,
+          locationPrivate:false,locName:loc.name});
+      }
+    }
+  }
+  return {...fixture,observations};
+}
+
+test('F1612 F1613 bounded public party and daily count history respect selected area and saved base',async()=>{
+  for(const [canadian,report] of [[false,'aba'],[true,'aba'],[true,'lower48']]){
+    const {app,counties,point}=await majorEventFixture(canadian,report),A=app.window.__app;
+    try{
+      const expected=report==='aba'?counties:counties.slice(1);
+      for(const kind of ['ppte','mass']){
+        A.showSection('sec-'+kind+'Btn',{load:false});
+        A.fgWindowReset();A.fgSchedReset(Date.now());
+        const start=app.state.fetches.length;
+        const result=await A.loadEventFeed(kind);
+        const calls=app.state.fetches.slice(start);
+        assert.deepEqual([...new Set(result.evidenceRows?.map(r=>r.subnational2Code))].sort(),[...expected].sort(),
+          JSON.stringify([kind,result.state,result.coverage,calls.map(u=>new URL(u).pathname)]));
+        assert.ok(result.rows.length>0);
+        assert.match(app.$(kind+'Results').textContent,kind==='mass'?/550 birds/:/Vermilion Flycatcher/);
+        assert.match(app.$(kind+'Status').textContent,/Saved base/);
+        assert.ok(calls.filter(u=>/historic\/|checklist\/view/.test(u)).length<=8);
+        assert.ok(!calls.some(u=>/bird-list|data\/obs\/(aba|lower48)\//.test(u)));
+        if(report==='lower48')assert.ok(!calls.some(u=>u.includes('/CA-BC-GV/')));
+        await waitFor(()=>A.loadSurgeRetained()?.[kind]?.rows.length,'requalified retained '+kind);
+      }
+      assert.equal(await A.saveTempHome({...point,lat:point.lat+.1,label:'Synthetic moved base'}),true);
+      assert.ok(!A.loadSurgeRetained()?.mass && !A.loadSurgeRetained()?.ppte);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1612 F1613 reject shared copies, unmatched taxa, private, distant, withheld and uncounted evidence',async t=>{
+  const {app,state,observations}=await majorEventFixture(true,'aba'),A=app.window.__app;
+  t.after(()=>app.window.close());
+  const ppte=()=>A.loadPpteAlertSource(true,()=>true);
+  state.shared=true;
+  assert.equal((await ppte()).rows.length,0);
+  state.shared=false;state.forged=true;
+  A.fgWindowReset();A.fgSchedReset(Date.now());
+  assert.equal((await ppte()).evidenceRows.length,0);
+  const bad=[{locationPrivate:true},{obsSensitive:true},{coordinatesWithheld:true},{lat:20},
+    {subnational1Code:'US-HI'},{howMany:'X'},{howMany:null},{obsDt:'2026-02-30 08:00'}];
+  observations.filter(r=>r.speciesCode==='snogoo').forEach(r=>{
+    bad.forEach((patch,i)=>observations.push({...r,obsId:r.obsId+i,...patch}));
+    delete r.howMany;
+  });
+  A.fgWindowReset();A.fgSchedReset(Date.now());
+  const mass=await A.loadMassFlockAlertSource(true,A.activeScope());
+  assert.equal(mass.evidenceRows.length,0);
+  assert.equal(mass.rows.length,0);
+});
+
+for(const kind of ['mass','ppte']) test('F1612 F1613 a moved base retires held county '+kind+' before publication',async t=>{
+  const {app,state,point}=await majorEventFixture(true,'aba'),A=app.window.__app;
+  let release;
+  state.hold=new Promise(resolve=>{release=resolve;});
+  t.after(()=>{release();app.window.close();});
+  A.showSection('sec-'+kind+'Btn',{load:false});
+  const pending=A.loadEventFeed(kind);
+  await waitFor(()=>app.state.fetches.some(url=>url.includes('/data/obs/CA-BC-GV/')),'held Canadian evidence');
+  assert.equal(await A.saveTempHome({...point,lat:point.lat+.1,label:'Moved base'}),true);
+  release();
+  assert.equal((await pending).state,'cancelled');
+  assert.ok(!A.loadSurgeRetained()?.[kind]);
+  assert.ok(!app.state.fetches.some(url=>url.includes('product/checklist/view/')));
+});
+
+test('F1622 actual Bird Gen independently publishes local events and retains them through partial and failed sources',async t=>{
+  const {app,state}=await majorEventFixture(true,'aba'),A=app.window.__app;
+  t.after(()=>app.window.close());
+  A.showSection('sec-surgeBtn',{load:false});
+  const box=app.$('surgeResults');
+  for(const mode of ['initial','partial','noRarity']){
+    state.partial=mode==='partial';state.noRarity=mode==='noRarity';
+    A.fgWindowReset();A.fgSchedReset(Date.now());
+    await A.loadSurge(null,false,{fullRefresh:true});
+    assert.equal(box.dataset.sourceMass,'partial');
+    assert.equal(box.dataset.sourcePpte,mode==='initial'?'ok':mode==='partial'?'partial':'failed');
+    assert.ok(box.querySelector('[data-alert-kind="mass"]'),mode+' mass');
+    assert.ok(box.querySelector('[data-alert-kind="ppte"]'),mode+' ppte');
+    assert.equal(box.querySelector('[data-alert-kind="sensitive"]'),null);
+    assert.equal(box.dataset.sourceFoy,'unavailable');
+    assert.equal(box.dataset.sourceLeaderboard,'unavailable');
+  }
+});
 
 test('F1615 local Pro joins a single verified county board to exact public places, not cross-border names',async()=>{
   for(const [canadian,report,county] of [[false,'aba','US-OR-051'],[true,'aba','CA-BC-GV'],

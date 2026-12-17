@@ -8797,6 +8797,11 @@
           paintPersonalCoverage(repaint);
           Promise.resolve().then(function () {
             if (!scopeCurrent(scope) || visibleSectionId() !== openId) return;
+            if (repaint._at === 'excBtn' && _dayTierOwner && _dayTierOwner.current()) {
+              // The running species planner observes _chaseTargetGeneration itself.
+              _autoLoaded[repaint.id] = true;
+              return;
+            }
             if (repaint._at === 'surgeBtn' && _surgePersonalRepaint && _surgePersonalRepaint()) {
               _autoLoaded[repaint.id] = true;
               return;
@@ -14156,6 +14161,7 @@
           var qualifiedTime = Date.parse(qualifiedDay + 'T00:00:00Z');
           if (!rarity || rarity.code !== row.code || rarity.region !== row.ppteSourceRegion
               || !/^US-[A-Z]{2}(?:-\d{3})?$/.test(rarity.region || '')
+                && !(row.localParty && /^CA-[A-Z]{2}-[A-Z0-9]+$/.test(rarity.region))
               || !Number.isSafeInteger(rarity.at) || rarity.at < cutoff || rarity.at > Date.now()
               || !isFinite(qualifiedTime) || qualifiedTime < cutoff || qualifiedDay > today
               || new Date(qualifiedTime).toISOString().slice(0, 10) !== qualifiedDay) return;
@@ -14644,7 +14650,219 @@
         return run;
       }
 
+      function localEventRadius() {
+        return Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI);
+      }
+      function localEventPublic(row, county, scope, base) {
+        return row && base && /^L\d+$/.test(row.locId)
+          && /^(?:US-[A-Z]{2}-\d{3}|CA-[A-Z]{2}-[A-Z0-9]+)$/.test(county)
+          && (!row.locID || row.locID === row.locId)
+          && !megaLocationPrivate(row) && !sourceCoordinatesWithheld(row)
+          && Number.isFinite(row.lat) && Number.isFinite(row.lng)
+          && (row.latitude == null || row.latitude === row.lat)
+          && (row.longitude == null || row.longitude === row.lng)
+          && row.subnational2Code === county
+          && publicEvidenceMembership(row, {effectiveRegion:county}).state === 'inside'
+          && publicEvidenceMembership(row, scope).state === 'inside'
+          && haversineMi(base.lat,base.lng,row.lat,row.lng) <= localEventRadius();
+      }
+      function projectLocalEvents(kind, value, scope) {
+        var base = activeSavedBase(), sites = new Map(), parties = new Set(), ids = new Set();
+        var owner = surgeRetainedContext(), now = Date.now();
+        if (value.source !== 'local-' + kind || value.sourceOwner !== owner) {
+          return {state:'unavailable',rows:[]};
+        }
+        (Array.isArray(value.hotspots) ? value.hotspots : []).forEach(function (site) {
+          if (site && localEventPublic(site,site.subnational2Code,scope,base)
+              && BL.isPublicPlace(site.locName)) sites.set(site.locId,site);
+        });
+        var evidence = (Array.isArray(value.evidenceRows) ? value.evidenceRows : []).filter(function (row) {
+          if (!row) return false;
+          var site = sites.get(row.locId), stamp = surgeTimeValue(row.obsDt);
+          if (!site || row.lat !== site.lat || row.lng !== site.lng || row.locName !== site.locName
+              || !localEventPublic(row,site.subnational2Code,scope,base)
+              || !stamp || stamp > now || stamp < now - BL.CONST.FETCH_BACK * 86400000
+              || !/^S\d+$/.test(row.subId) || !/^OBS\d+$/.test(row.obsId)
+              || ids.has(row.obsId)) return false;
+          ids.add(row.obsId);
+          if (kind === 'mass') return Number.isSafeInteger(row.howMany)
+            && row.howMany >= MASS_ALERT_COUNT && row.historyDay === row.obsDt.slice(0,10);
+          if (!row.localParty || row.loc !== site.locName || row.ppteSourceRegion !== site.subnational2Code
+              || !row.ppteRarity || row.ppteRarity.observedAt !== row.obsDt
+              || row.dateStr !== row.obsDt || row.code !== row.speciesCode
+              || row.lon !== site.lng || !row.observer) return false;
+          var party = row.code + '|' + row.localParty;
+          var minute = [row.code,row.locId,row.obsDt.slice(0,16)].join('|');
+          if (parties.has(party) || parties.has(minute)) return false;
+          parties.add(party); parties.add(minute);
+          return true;
+        });
+        var hotspots = Array.from(sites.values());
+        var rows = kind === 'ppte' ? ppteEvents(evidence,{hotspots:hotspots})
+          : massFlockAlerts(evidence,{now:now,home:base,maxMi:localEventRadius(),localScope:scope});
+        return Object.assign({},value,{rows:rows,evidenceRows:evidence,hotspots:hotspots});
+      }
+      async function localEventSource(kind, force, current) {
+        var scope = activeScope(), base = activeSavedBase(), owner = surgeRetainedContext();
+        var identity = _identityGeneration, revision = identityRevision(), credential = getKey();
+        var work = navWork('Nearby ' + kind);
+        work.current = function () {
+          return current() && scopeCurrent(scope) && owner === surgeRetainedContext()
+            && identity === _identityGeneration && revision === identityRevision() && credential === getKey()
+            && work.cancelGeneration === _workCancelGeneration;
+        };
+        function check() { if (!workCurrent(work)) throw queueCancelledError(work); }
+        var result = {source:'local-' + kind,sourceOwner:owner,state:'unavailable',
+          evidenceRows:[],hotspots:[],rows:[],loadingErrors:[],
+          coverage:'Public county evidence near the saved base is unavailable.'};
+        if (!base) return result;
+        var radius = localEventRadius();
+        var context = await resolveLocalAcquisitionContext(base,radius,{key:owner,current:work.current});
+        check();
+        if (!context || !['ready','partial'].includes(context.state)) {
+          if (context && context.failedCountries && context.failedCountries.length) result.state = 'failed';
+          return result;
+        }
+        var directory = await ebird('ref/hotspot/geo?lat=' + BL.round4(base.lat)
+          + '&lng=' + BL.round4(base.lng) + '&dist=' + radius * BL.CONST.KM_PER_MI
+          + '&back=30&fmt=json',false,false,false,work);
+        check();
+        if (!Array.isArray(directory)) throw new Error('Public directory unavailable');
+        var plan = localPublicCountyPlan(directory,context);
+        if (!plan.counties.length) return result;
+        var partial = context.state === 'partial' || !!plan.unresolved;
+        var feeds = [], loaded = 0, candidates = new Map(), conflicts = new Set();
+        var rarity = kind === 'ppte';
+        for (var i = 0; i < (rarity ? 1 : MASS_WINDOW_DAYS); i++) {
+          var date = new Date();
+          date.setDate(date.getDate() - i);
+          var day = easyDayKey(date);
+          plan.counties.forEach(function (county) {
+            feeds.push({county:county,day:rarity ? null : day,path:'data/obs/' + county
+              + (rarity ? '/recent/notable?detail=full&back=' + BL.CONST.FETCH_BACK
+                : '/historic/' + day.split('-').map(Number).join('/') + '?rank=mrec&detail=full')
+              + '&maxResults=1000'});
+          });
+        }
+        if (feeds.length > CKL_EVID_MAX) partial = true;
+        await pool(feeds.slice(0,CKL_EVID_MAX),2,async function (feed) {
+          check();
+          try {
+            var rows = await ebird(feed.path,false,!!force,!!force,work);
+            check();
+            if (!Array.isArray(rows)) throw new Error('Missing observations');
+            loaded++;
+            if (rows.length >= 1000) partial = true;
+            rows.forEach(function (row) {
+              var site = row && plan.places.get(row.locId);
+              if (!row || !row.obsId || !row.speciesCode || !row.subId || !row.locId
+                  || !surgeTimeValue(row.obsDt) || feed.day && row.obsDt.slice(0,10) !== feed.day) {
+                partial = true; return;
+              }
+              if (!site || site.code !== feed.county || row.locationPrivate !== false
+                  || !localEventPublic(row,feed.county,scope,base)
+                  || !localEventPublic(site.place,feed.county,scope,base)
+                  || row.lat !== site.place.lat || row.lng !== site.place.lng
+                  || !BL.isPublicPlace(site.place.locName) || row.obsValid !== true
+                  || !/^S\d+$/.test(row.subId) || row.subID && row.subID !== row.subId
+                  || !/^OBS\d+$/.test(row.obsId) || !/^[a-z0-9]+$/.test(row.speciesCode || '')
+                  || !row.comName || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(row.obsDt)
+                  || surgeTimeValue(row.obsDt) > Date.now()
+                  || surgeTimeValue(row.obsDt) < Date.now() - BL.CONST.FETCH_BACK * 86400000
+                  || feed.day && (!Number.isSafeInteger(row.howMany) || row.howMany < MASS_ALERT_COUNT)) return;
+              if (candidates.has(row.obsId)
+                  && JSON.stringify(candidates.get(row.obsId)) !== JSON.stringify(row)) conflicts.add(row.obsId);
+              candidates.set(row.obsId,row);
+            });
+          } catch (error) {
+            check();
+            if (error.queueCancelled) throw error;
+            result.loadingErrors.push({stage:'acquisition',region:feed.county,day:feed.day,
+              reason:'County observations unavailable'});
+          }
+        });
+        check();
+        conflicts.forEach(function (id) { candidates.delete(id); partial = true; });
+        var sites = new Map();
+        function admit(row, party) {
+          var place = plan.places.get(row.locId).place;
+          var site = {locId:row.locId,locName:place.locName,lat:row.lat,lng:row.lng,
+            countryCode:row.countryCode,subnational1Code:row.subnational1Code,
+            subnational2Code:row.subnational2Code};
+          sites.set(site.locId,site);
+          var record = Object.assign({},site,{subId:row.subId,obsId:row.obsId,obsDt:row.obsDt,
+            speciesCode:row.speciesCode,comName:row.comName});
+          if (rarity) {
+            Object.assign(record,{kind:'Rarity',code:row.speciesCode,name:row.comName,
+              dateStr:row.obsDt,observer:row.userDisplayName,localParty:party,loc:place.locName,lon:row.lng});
+            record = ppteQualifiedRows([record],[row],row.subnational2Code,Date.now())[0];
+          } else {
+            record.howMany = row.howMany;
+            record.historyDay = row.obsDt.slice(0,10);
+          }
+          result.evidenceRows.push(record);
+        }
+        if (!rarity) candidates.forEach(function (row) { admit(row); });
+        else {
+          var taxa = new Map(), lists = new Map();
+          candidates.forEach(function (row) {
+            if (!taxa.has(row.locId)) taxa.set(row.locId,new Set());
+            taxa.get(row.locId).add(row.speciesCode);
+          });
+          candidates.forEach(function (row) {
+            if (taxa.get(row.locId).size < 2) return;
+            if (!lists.has(row.subId)) lists.set(row.subId,[]);
+            lists.get(row.subId).push(row);
+          });
+          var subs = Array.from(lists.keys()).sort(function (a,b) {
+            return lists.get(b).length - lists.get(a).length || a.localeCompare(b);
+          });
+          if (subs.length > CKL_EVID_MAX) partial = true;
+          await pool(subs.slice(0,CKL_EVID_MAX),CKL_EVID_CONC,async function (sub) {
+            check();
+            try {
+              var detail = await ebird('product/checklist/view/' + sub,false,!!force,!!force,work);
+              check();
+              if (!detail || detail.subId !== sub || detail.subID && detail.subID !== sub
+                  || megaLocationPrivate(detail) || sourceCoordinatesWithheld(detail)
+                  || !Number.isSafeInteger(detail.numObservers) || detail.numObservers < 1
+                  || !Array.isArray(detail.obs)) throw new Error('Missing party evidence');
+              var group = typeof detail.groupId === 'string' && detail.groupId.trim();
+              if (!group && detail.numObservers !== 1) throw new Error('Unknown party');
+              lists.get(sub).forEach(function (row) {
+                var loc = detail.loc;
+                if (detail.locId !== row.locId || detail.obsDt !== row.obsDt
+                    || detail.subnational1Code !== row.subnational1Code
+                    || !String(row.userDisplayName || '').trim() || detail.userDisplayName !== row.userDisplayName
+                    || loc && (megaLocationPrivate(loc) || sourceCoordinatesWithheld(loc)
+                      || loc.locId !== row.locId || loc.latitude !== row.lat || loc.longitude !== row.lng)
+                    || !detail.obs.some(function (obs) {
+                      return obs.obsId === row.obsId && obs.speciesCode === row.speciesCode
+                        && !sourceCoordinatesWithheld(obs) && (obs.present === true
+                          || /^[1-9]\d*$/.test(obs.howManyStr));
+                    })) { partial = true; return; }
+                admit(row,group ? 'group:' + group : 'solo:' + sub);
+              });
+            } catch (error) {
+              check();
+              if (error.queueCancelled) throw error;
+              result.loadingErrors.push({stage:'qualification',reason:'Public party detail unavailable'});
+            }
+          });
+        }
+        check();
+        result.hotspots = Array.from(sites.values());
+        result.evidenceRows.sort(function (a,b) { return a.obsId.localeCompare(b.obsId); });
+        result.state = !loaded ? 'failed' : partial || result.loadingErrors.length ? 'partial' : 'ok';
+        result.coverage = 'Saved base · ' + radius.toFixed(1) + ' mi · ' + loaded + '/' + feeds.length
+          + (rarity ? ' county notable feeds; up to ' + CKL_EVID_MAX + ' public checklist details.'
+            : ' county-days; latest per species, not maxima. Two counts of at least ' + MASS_ALERT_COUNT
+              + ' required. No arrival or Sensitive coverage.');
+        return projectLocalEvents(kind,result,scope);
+      }
+
       function loadPpteAlertSource(force, current, onResult, retryRegions, previous) {
+        if (getReport().isRarityTracker) return localEventSource('ppte',force,current);
         var scope = activeScope(), parent = String(getReport().stateCode || '');
         var owner = surgeRetainedContext();
         var retrying = Array.isArray(retryRegions) && previous && previous.sourceOwner === owner;
@@ -22714,6 +22932,7 @@
         }
         function waveCovers(promise) {
           return !!(promise && promise._fetchBaseKey === wantBaseKey
+            && (!promise._dayOwner || promise._dayOwner.current())
             && promise._geoNotableKm >= wantKm);
         }
         function joinWave(promise) {
@@ -23318,7 +23537,12 @@
                     + targetCodes.length + ' → ' + currentTargets.length + ' species');
                   return runTargetPlan(currentTargets, _chaseTargetGeneration);
                 }
-                finish(currentCodes, usingSnapshot && feedMeta.feedFailed);
+                var completed = finish(currentCodes, usingSnapshot && feedMeta.feedFailed);
+                if (workOverride && workOverride.dayTier) {
+                  completed.enrichmentIncomplete = Object.keys(attemptedSpecies).some(function (file) {
+                    return feedStates[file] !== 'ok';
+                  });
+                }
                 dbg('net', 'WAVE phase 2 done in '
                   + ((Date.now() - phaseTwoStarted) / 1000).toFixed(1)
                   + 's · whole wave ' + ((Date.now() - _t0) / 1000).toFixed(1) + 's');
@@ -23353,6 +23577,7 @@
                 .then(function () { throw e; });
             });
             _chasePhase2[slug]._fetchBaseKey = wantBaseKey;
+            _chasePhase2[slug]._dayOwner = workOverride && workOverride.dayTier ? workOverride : null;
             _chasePhase2[slug]._geoNotableKm = wantKm;
             _chasePhase2[slug]._acquisitionScope = profile.acquisitionScope;
             _chaseEnrichment.set(first, _chasePhase2[slug]);
@@ -23440,6 +23665,7 @@
             if (typeof onChasePartial === 'function') onChasePartial(slug);
           }).catch(function () { /* the snapshot is still on screen */ });
           bg._fetchBaseKey = wantBaseKey;
+          bg._dayOwner = workOverride && workOverride.dayTier ? workOverride : null;
           bg._geoNotableKm = wantKm;
           bg._acquisitionScope = profile.acquisitionScope;
           bg._subscribePartial=subscribePartial;
@@ -23450,6 +23676,7 @@
           return awaitDailySnapshot(shown);
         });
         run._fetchBaseKey = wantBaseKey;
+        run._dayOwner = workOverride && workOverride.dayTier ? workOverride : null;
         run._geoNotableKm = wantKm;
         run._acquisitionScope = profile.acquisitionScope;
         run._subscribePartial=subscribePartial;
@@ -23479,7 +23706,7 @@
         await pool(parents,2,async function (parent) {
           check();
           try {
-            var rows = await ebird('ref/hotspot/' + parent + '?fmt=json',false,!!force,!!force,work);
+            var rows = await ebird('ref/hotspot/' + parent + '?fmt=json',false,false,false,work);
             check();
             if (!Array.isArray(rows) || !rows.length) throw new Error('Missing public directory');
             rows.forEach(function (row) {
@@ -23557,6 +23784,7 @@
             return patchScope ? projectChaseResult(value, profile, profile.slug, patchScope) : value;
           }
           function acquireTier() {
+            if (work.dayTier) work.tierSlug = profile.slug;
             return getChaseAll(force, profile, work, onPartial && function (value, done, total, county, phase) {
               return onPartial(scopedResult(value), done, total, county, phase);
             }).then(scopedResult);
@@ -23565,7 +23793,7 @@
             profile.tierBaseRadiusMi = chaseMaxMi();
             return acquireTier();
           }
-          return getChaseAll(force, null, work).then(function (base) {
+          return getChaseAll(false, null, work).then(function (base) {
             if (!workCurrent(work)) throw queueCancelledError(work);
             if (patchScope && base) base = projectChaseResult(base, base.profile || chaseProfile(),
               profile.slug, patchScope);
@@ -29969,7 +30197,7 @@
         from8plus: { label: '8h+', min: 8, max: Infinity }
       };
       var _dayTripRange = 'under3';
-      var _dayTierGeneration = 0;
+      var _dayTierGeneration = 0, _dayTierOwner = null;
       function dayTripRangeRows(source, rangeId) {
         var range = DAY_TRIP_RANGES[rangeId] || DAY_TRIP_RANGES.under3;
         return (source || []).filter(function (row) {
@@ -29990,7 +30218,7 @@
         ].join('|');
       }
 
-      function loadDayTier(bandId, btnId, statusId, mapId, resultsId) {
+      function loadDayTier(bandId, btnId, statusId, mapId, resultsId, refresh) {
         var range = DAY_TRIP_RANGES[bandId] || DAY_TRIP_RANGES.under3;
         var label = range.label;
         if (!getKey()) {
@@ -30003,6 +30231,7 @@
         var contextKey = dayTierContextKey(bandId);
         var generation = ++_dayTierGeneration, scopeOwner = activeScope();
         var work = navWork('Day-trip ' + label, 'sec-excBtn');
+        work.dayTier = true;
         function current() {
           return generation === _dayTierGeneration && scopeCurrent(scopeOwner)
             && contextKey === dayTierContextKey(bandId)
@@ -30011,6 +30240,7 @@
         }
         work.current = current;
         fgCancelObsolete();
+        _dayTierOwner = work;
         var progress = $('dayTripProgress'), enrichmentPending = false;
         var estimateNode = $('dayTripEstimate'), estimateTimer = null;
         function renderEstimate() {
@@ -30031,9 +30261,26 @@
           work.setupEstimate.cancel();
           if (generation === _dayTierGeneration) estimateNode.hidden = true;
         }
+        var endLoading = patchLoadingHold(work, function (cancelled) {
+          stopEstimate();
+          if (_dayTierOwner !== work) return;
+          _dayTierOwner = null;
+          progress.hidden = true;
+          st.setAttribute('aria-busy', 'false');
+          btn.disabled = false;
+          if (cancelled) {
+            if (work.tierSlug && _chase[work.tierSlug]
+                && _chasePhase2[work.tierSlug] && _chasePhase2[work.tierSlug]._dayOwner === work) {
+              _chase[work.tierSlug].enrichmentDeferred = true;
+            }
+            _autoLoaded['sec-excBtn'] = false;
+            if (contextKey === dayTierContextKey(bandId))
+              st.textContent = 'Day trip interrupted. Refresh to retry.';
+          }
+        }, st, current);
         renderEstimate();
         estimateTimer = setInterval(function () {
-          if (!current()) stopEstimate();
+          if (!current()) endLoading(true);
           else renderEstimate();
         }, 1000);
         $('dayTripWarning').hidden = bandId !== 'from8plus' || scopeOwner.level === 'subregion';
@@ -30061,7 +30308,7 @@
           var signature = rows.map(function (row) {
             return String(row.locId || row.loc || '') + ':' + String(row.score || '');
           }).join('|');
-          if (rows.length && signature !== partialSignature) {
+          if (!preserve && rows.length && signature !== partialSignature) {
             renderDestinations(rows, map, results, true, false, scopeOwner);
             results.setAttribute('data-tier-context', contextKey);
             partialSignature = signature;
@@ -30080,7 +30327,7 @@
         }
         return ensurePatchScope(scopeOwner).then(function () {
           if (!current()) return null;
-          return getTierChase(bandId, takeForce() ? 'obs' : false,
+          return getTierChase(bandId, refresh ? 'obs' : false,
           function (done, total, county, phase) {
             if (!current()) return;
             progress.max = total || 1;
@@ -30101,15 +30348,15 @@
             + ' selected from Home';
           var partial = c.profile.countyScopeComplete ? ''
             : ' · ⚠️ some county bounds failed; refresh to retry';
-          var feedIssue = patchFeedIssue(c);
+          var feedIssue = patchFeedIssue(c) || c.enrichmentIncomplete;
           if (c.profile.majorTravel) {
             scope = scopeN + ' public-place count' + (scopeN === 1 ? 'y' : 'ies') + ' · estimated travel from ' + anchorLabel()
               + (bandId === 'from8plus' ? ' · 8h+ limited to states/provinces touching the 8h search box' : '');
             partial = c.profile.countyScopeComplete ? '' : ' · partial directory coverage';
-            if ((feedIssue || partial) && preserve) {
-              st.textContent = 'Partial refresh · previous options retained · ' + scope + partial;
-              return;
-            }
+          }
+          if ((feedIssue || partial) && preserve) {
+            st.textContent = 'Partial refresh · incomplete coverage · previous options retained · ' + scope + partial;
+            return;
           }
           function paint(finalRows, usedFallback) {
             if (!current()) return;
@@ -30138,31 +30385,32 @@
           }
           var currentFallback = [];
           if (c.profile.majorTravel || c.profile.stateCode !== 'US-HI' || rows.length >= minRows) {
-            paint(rows, false);
-            var enrichment = _chasePhase2[c.profile.slug];
+            var enrichment = _chaseEnrichment.get(c) || _chasePhase2[c.profile.slug];
+            if (!preserve || !enrichment) paint(rows, false);
+            else st.textContent = 'Refreshing · previous options retained';
             if (enrichment && !c.feedFailed) {
               enrichmentPending = true;
               progress.removeAttribute('value');
               progress.setAttribute('aria-label', 'Enriching species locations');
               st.textContent += ' · Still enriching species locations; these options remain usable.';
               Promise.resolve(enrichment).then(function (complete) {
-                if (!current() || !complete || !complete.cv) return;
+                if (!current()) return;
+                if (!complete || !complete.cv || patchFeedIssue(complete) || complete.enrichmentIncomplete) {
+                  st.textContent = 'Enrichment incomplete. Refresh to retry.';
+                  return;
+                }
                 complete = projectChaseResult(complete, c.profile, c.profile.slug, scopeOwner);
                 paint(rerankFromAnchor(dayTripRangeRows(
                   complete.cv.dayTrip || [], bandId).map(toDest)), false);
               }).catch(function (error) {
-                if (current()) st.textContent += ' · Enrichment incomplete: ' + netErr(error);
+                if (current()) st.textContent = 'Enrichment incomplete: ' + netErr(error);
               }).finally(function () {
-                stopEstimate();
-                if (!current()) return;
-                progress.hidden = true;
-                st.setAttribute('aria-busy', 'false');
-                btn.disabled = false;
+                endLoading(!current());
               });
             }
             return;
           }
-          renderDestinations(rows, map, results, true, false, scopeOwner);
+          if (!preserve) renderDestinations(rows, map, results, true, false, scopeOwner);
           results.setAttribute('data-tier-context', contextKey);
           st.textContent = (rows.length ? rows.length + ' fresh '
             + label.toLowerCase() + ' option'
@@ -30184,22 +30432,17 @@
           });
         }).catch(function (e) {
           if (!current()) return;
-          st.textContent = netErr(e) + (preserve && getReport().isRarityTracker ? ' · previous options retained' : '');
+          st.textContent = netErr(e) + (preserve ? ' · previous options retained' : '');
         }).finally(function () {
-          if (!enrichmentPending) stopEstimate();
-          if (!current()) return;
-          btn.disabled = enrichmentPending;
-          if (!enrichmentPending) {
-            progress.hidden = true;
-            st.setAttribute('aria-busy', 'false');
-          }
+          if (!enrichmentPending) endLoading(!current());
         });
       }
 
       function loadExcursions() {
+        var refresh = takeForce();
         if (!personalTargetsReady('excBtn')) return Promise.resolve(false);
         return loadDayTier(_dayTripRange, 'excBtn', 'excStatus', 'excMap',
-          'excResults');
+          'excResults', refresh === true);
       }
       function setDayTripRange(rangeId) {
         if (!DAY_TRIP_RANGES[rangeId]) return;
@@ -54690,12 +54933,17 @@
         if (!cache || cache.context !== surgeRetainedContext() || !cache.parts) return null;
         var now = Date.now(), scope = activeScope(), model = {};
         Object.keys(cache.parts).forEach(function (key) {
-          if (getReport().isRarityTracker && key !== 'observed' && key !== 'favorite') return;
+          if (getReport().isRarityTracker && !['observed','favorite','mass','ppte'].includes(key)) return;
           var part = cache.parts[key];
           if (!part || !(part.at > 0) || part.at > now) return;
           var value = part.value;
           if (!value || !Array.isArray(key === 'observed' ? value.merged : value.rows)) return;
           var next = Object.assign({}, value, { state: 'stale', retainedAt: part.at });
+          if (getReport().isRarityTracker && (key === 'mass' || key === 'ppte')) {
+            if (value.source === 'local-' + key && value.sourceOwner === cache.context)
+              model[key] = projectLocalEvents(key,next,scope);
+            return;
+          }
           if (key === 'observed') {
             next = Object.assign(surgeObservedResult({
               stale: true,
@@ -55134,6 +55382,8 @@
         var pending = !!(pendingSources && pendingSources[key === 'sensitive' ? 'mass' : key])
           || state === 'loading' || state === 'notLoaded';
         if (key === 'sensitive') {
+          if (getReport().isRarityTracker) return {pending:false,errors:[],unavailable:true,
+            detail:'Unavailable. Local daily counts are not a monthly Sensitive inventory.'};
           var inventory = source && (source.sensitiveSource || source);
           var month = birdcastIsoDate(birdcastLocalParts(new Date(), getReport())).slice(0, 7);
           var owned = inventory && inventory.sourceOwner === surgeRetainedContext()
@@ -56513,8 +56763,9 @@
           if (!row) return;
           var rowRegion = String(row.subnational1Code || '');
           var rowCounty = String(row.subnational2Code || row.county || '');
-          if ((rowRegion !== region && rowRegion.indexOf(region + '-') !== 0)
-              || (county && rowCounty !== county)) {
+          if (options.localScope ? publicEvidenceMembership(row,options.localScope).state !== 'inside'
+              : (rowRegion !== region && rowRegion.indexOf(region + '-') !== 0)
+                || (county && rowCounty !== county)) {
             reject('scope');
             return;
           }
@@ -57490,6 +57741,15 @@
 
       function mergeEventFeedResult(kind, previous, result) {
         if (!previous) return result;
+        if (getReport().isRarityTracker && previous.source === 'local-' + kind
+            && previous.sourceOwner === surgeRetainedContext() && previous.evidenceRows.length
+            && ['partial','failed','unavailable'].includes(result.state)) {
+          return projectLocalEvents(kind,Object.assign({},previous,result,{
+            evidenceRows:(result.evidenceRows || []).concat(previous.evidenceRows),
+            hotspots:(previous.hotspots || []).concat(result.hotspots || []),
+            retainedAt:previous.retainedAt || Date.now()
+          }),activeScope());
+        }
         if (result.state === 'failed') {
           return Object.assign({}, previous, result, { state: 'failed',
             rows: previous.rows, evidenceRows: previous.evidenceRows,
@@ -57541,6 +57801,7 @@
           + (source.retainedAt && (kind !== 'ppte' || incomplete) ? ' Earlier results retained.' : '')
           + ((source.coverage || source.retainedAt) && (kind !== 'ppte' || incomplete)
             ? ' Details in information.' : '');
+        if (source.source === 'local-' + kind) status.textContent += ' ' + source.coverage;
         setSectionNote(box.closest('section'),
           (source.coverage ? '<p>' + esc(source.coverage) + '</p>' : '')
           + (source.retainedAt ? '<p>Earlier results retained from '
@@ -57636,6 +57897,7 @@
           if (kind === 'mass') return loadMassFlockAlertSource(force, scope, publish, {
             section: 'sec-massBtn', current: current
           });
+          if (getReport().isRarityTracker) return loadPpteAlertSource(force,current);
           return ensureCountyAcquisitionScope(activeSavedBase(), chaseMaxMi()).then(function (counties) {
             if (!current()) throw queueCancelledError(work);
             if ((getReport().custom || getReport().generic) && !counties.length) {
@@ -57668,6 +57930,7 @@
             && context === surgeSourceContext(false);
         };
         var diagnostics = {}, started = Date.now(), pageRows = 0;
+        if (getReport().isRarityTracker) return localEventSource('mass',force,work.current);
         var directoryState = 'not needed', controller = null;
         var url = massHighCountPageUrl(scope.effectiveRegion);
         var acquiredInventory = null, inventoryRows = null, inventoryCoverage = null;
@@ -58247,7 +58510,8 @@
             + ' mi (ordinary sightings sampled within '
             + Math.min(chaseMaxMi(), 50 / 1.609344).toFixed(1)
             + ' mi). This is not area-wide coverage. Regional MEGA, leaderboard, annual-first, '
-            + 'county, migration and flock alert sources are unavailable; saved-patch alerts use their own reports.</div>'
+            + 'county convergence and migration are unavailable. Patagonia and flocks use bounded public '
+            + 'county samples near the saved base, not regional maxima or Sensitive data; saved-patch alerts use their own reports.</div>'
           : '';
       }
       function paintSurgeHtml(box, html) {
@@ -58979,6 +59243,10 @@
       }
       function projectBirdGenPart(key, value, scope) {
         scope = scope || activeScope();
+        if (getReport().isRarityTracker && (key === 'mass' || key === 'ppte') && value) {
+          if (value.source || value.rows && value.rows.length) return projectLocalEvents(key,value,scope);
+          return value;
+        }
         if (!value || key === 'observed' || !boundedPublicRegion(scope.effectiveRegion)) return value;
         var next = Object.assign({}, value), unknown = 0;
         function project(rows, region) {
@@ -59781,7 +60049,7 @@
           var previous = surgeModel[key];
           if (key === 'mass' || key === 'ppte') {
             result = mergeEventFeedResult(key, previous, result);
-            if (key === 'mass' && previous && /^(partial|loading)$/.test(result.state)) {
+            if (!aggregate && key === 'mass' && previous && /^(partial|loading)$/.test(result.state)) {
               result = Object.assign({}, result, {
                 evidenceRows:mergeBirdGenEvidence({mass:previous.evidenceRows || []},
                   {mass:result.evidenceRows || []}, {mass:'partial'}).mass,
@@ -60097,7 +60365,6 @@
         });
         var pMass = sourceTask(readySource, 'mass', function (retry) {
           if (!current()) return { state: 'cancelled', rows: [] };
-          if (aggregate) return { state: 'unavailable', rows: [] };
           if (retry && surgePersistenceFailed('mass') && !(surgeModel.mass.loadingErrors || []).length
               && !sensitiveHistoryStatus()) return saveSurgeRetainedPart('mass',surgeModel.mass).then(function () {
                 return surgeModel.mass;
@@ -60108,9 +60375,8 @@
             current: current, allowBrowser: !!retry || !autoload,
             retrySource: retry ? surgeModel.mass : null });
         });
-        var pPpte = sourceTask(countySource, 'ppte', function (retry) {
+        var pPpte = sourceTask(aggregate ? readySource : countySource, 'ppte', function (retry) {
           if (!current()) return { state: 'cancelled', rows: [] };
-          if (aggregate) return { state: 'unavailable', rows: [] };
           if (retry && surgePersistenceFailed('ppte') && !(surgeModel.ppte.loadingErrors || []).length) {
             return saveSurgeRetainedPart('ppte',surgeModel.ppte).then(function () { return surgeModel.ppte; });
           }
@@ -61360,6 +61626,8 @@
           easyBtn: 'Local public-hotspot targets near your base; not area-wide or seasonal',
           lastNewBtn: 'Published selected-area newest-tick notes; not all sightings',
           surgeBtn: 'Nearby public-hotspot alerts; not area-wide; some alert sources unavailable',
+          ppteBtn: 'Nearby notable history and public parties near the saved base; bounded sample',
+          massBtn: 'Nearby public count history near the saved base; not regional maxima',
           favResults: 'Your saved places; reports belong to each hotspot',
           refreshBtn: 'Selected-area rarity reports, not a complete sightings feed',
           abaBtn: 'Verified alert coverage; not a complete area-wide feed',
@@ -61376,8 +61644,6 @@
         };
         if (supported[item.at]) return { available: true, label: supported[item.at] };
         var unavailable = {
-          ppteBtn: 'Matching county checklist evidence',
-          massBtn: 'Matching local flock acquisition coverage',
           foyBtn: 'Matching regional annual-first history',
           bcBody: 'Matching regional migration baselines',
         };
@@ -61609,6 +61875,7 @@
         _partialDone[slug] = true;
         var tier = /-tier-(under3|from3to5|from5to8)$/.exec(slug);
         if (tier) {
+          if (_dayTierOwner && _dayTierOwner.current()) return;
           var at = 'excBtn';
           var tierSec = loadedSectionFor(at);
           if (!tierSec) return;
@@ -63156,6 +63423,10 @@
         btn.addEventListener('click', function () {
           _forceReload = false;
           if (load.id === 'refreshBtn') return refresh({ fetchLatest: true });
+          if (load.id === 'excBtn' || getReport().isRarityTracker && ['massBtn','ppteBtn'].includes(load.id)) {
+            _forceReload = true;
+            try { return load.click(); } finally { _forceReload = false; }
+          }
           load.click();
         });
         h2.appendChild(btn);
@@ -70931,6 +71202,7 @@
         loadFavoritePatchAlertSource: loadFavoritePatchAlertSource,
         loadDestinations: loadDestinations,
         loadExcursions: loadExcursions,
+        recomputePersonalChase: recomputePersonalChase,
         getRankScope: getRankScope, setRankScope: setRankScope,
         rankScopeOptions: rankScopeOptions, rankRegionName: rankRegionName,
         LOADERS: LOADERS,

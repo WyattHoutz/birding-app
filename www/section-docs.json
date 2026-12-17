@@ -43,9 +43,10 @@
     },
     "massBtn": {
       "introduction": "A mass flock is an unusually large gathering of one kind of bird. This menu shows reported flocks that meet the app's size and evidence rules, including flocks that do not appear in Bird Gen.",
-      "summary": "All qualifying high-count flocks in the active region, including those without a Bird Gen news qualifier.",
+      "summary": "Qualifying high-count flocks, including those without a Bird Gen news qualifier.",
       "inputs": [
-        "the same current-month regional High Count page, verified public-hotspot directory and retained Mass evidence used by Bird Gen"
+        "the same current-month regional High Count page, verified public-hotspot directory and retained Mass evidence used by Bird Gen",
+        "For ABA and Lower 48 instead: up to eight local county-days near the saved base, within the chase radius or 50 km, whichever is smaller. Daily latest reports are not maxima. Two visits with at least 500 counted birds each are required. Uncounted reports do not qualify. No arrival or Sensitive coverage."
       ],
       "how": [
         "Reuse Mass Flock count, recency, scope, independent-visit and public-location qualification. The current High Count source explicitly permits single-observation evidence.",
@@ -62,7 +63,8 @@
       "introduction": "When birders visit for one rare bird, they sometimes discover other unusual birds nearby. This is called the Patagonia Picnic Table Effect. This menu shows reported gatherings that match that pattern; the reports do not prove why the other birds were found.",
       "summary": "A dedicated feed of all qualified Patagonia Picnic Table Effect rarity gatherings.",
       "inputs": [
-        "the existing active-region/county RBA sources, matched public-hotspot identities and retained PPTE evidence"
+        "the existing active-region/county RBA sources, matched public-hotspot identities and retained PPTE evidence",
+        "For ABA and Lower 48 instead: seven-day notable reports from up to eight public-place counties near the saved base, within the chase radius or 50 km, whichever is smaller. Up to eight checklist details verify the species and parties. Shared copies count once. This is not an area-wide search."
       ],
       "how": [
         "Reuse the exact PPTE qualification: a celebrity-style rarity anchor followed by another rarity, with separate checklist and reporting-name corroboration and per-bird recency.",
