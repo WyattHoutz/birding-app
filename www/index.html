@@ -6353,7 +6353,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.40.0';
+      var APP_VERSION = '2.41.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -28377,10 +28377,11 @@
       // different decision from six this morning. The card validates this exact
       // shape and renders nothing for anything else, so the format lives here
       // and the card stays layout-only.
-      function fmtWhenShort(dateStr) {
+      function fmtWhenShort(dateStr, includeYear) {
         var d = dateStr ? BL.parseObsDt(dateStr) : null;
         if (!d || isNaN(d.getTime())) return '';
         var out = (d.getMonth() + 1) + '/' + d.getDate();
+        if (includeYear === true) out += '/' + d.getFullYear();
         // eBird dates arrive with or without a time. Midnight means "no time
         // given", not "seen at midnight", so it is left off rather than invented.
         if (/\d:\d/.test(String(dateStr))) {
@@ -29701,6 +29702,7 @@
           }).then(function (cfg) {
             return prioritizeCountyAcquisition(chaseAcquisitionProfile().counties, work).then(function (counties) {
               work.countyPriorityCodes = counties.map(function (county) { return county.code; });
+              var lastPartialRanking;
               return phaseTimed('patch.acquisition-wait', function () {
               return getChaseForScope(takeForce() ? 'obs' : false,
                 Object.assign({}, work, { deferEnrichment: true }), function (partial, done, total) {
@@ -29709,8 +29711,12 @@
                     Object.assign({}, partial.profile || chaseProfile(), { travelCfg: cfg }), getReport().slug, scope);
                   var destinations = projected && projected.cv && projected.cv.destinations;
                   if (!destinations || !destinations.length) return;
-                  renderDestinations(rerankFromAnchor(destinations.map(toDest)),
-                    map, results, true, false, scope);
+                  var ranking = rerankFromAnchor(destinations.map(toDest));
+                  var signature = JSON.stringify(ranking);
+                  if (signature !== lastPartialRanking) {
+                    renderDestinations(ranking, map, results, true, false, scope);
+                    lastPartialRanking = signature;
+                  }
                   results.setAttribute('data-patch-context', contextKey);
                   st.textContent = destinations.length + ' patches available · partial county coverage '
                     + done + '/' + total + ' sources; checking remaining counties…';
@@ -29832,19 +29838,24 @@
                   var batch = candidates.filter(function (h) {
                     return h.distMi <= round && completed.indexOf(h.locId) < 0;
                   });
+                  var pendingPaint;
+                  function paintPartial() {
+                    pendingPaint = null;
+                    if (!workCurrent(work) || !ownsStatus()) return;
+                    paintDirect(true);
+                    st.textContent = 'Partial — ' + completed.length + ' of '
+                      + candidates.length + ' hotspots checked · Loading more patch birds… · best first, not nearest';
+                  }
                   return Promise.all(batch.map(function (h) {
                     return locRecentSpecies(h.locId, directDays, work, scope, h).then(function (rows) {
                       if (!scopeCurrent(scope) || !workCurrent(work)
                           || !ownsStatus()) return;
                       directRows[h.locId] = rows;
                       completed.push(h.locId);
-                      if (!results.querySelector('.hscard')) {
-                        paintDirect(true);
-                        st.textContent = 'Partial — ' + completed.length + ' of '
-                          + candidates.length + ' hotspots checked · Loading more patch birds… · best first, not nearest';
-                      }
+                      if (!results.querySelector('.hscard')) paintPartial();
+                      else if (rows && rows.length && !pendingPaint) pendingPaint = setTimeout(paintPartial, 0);
                     });
-                  })).then(function () {
+                  })).finally(function () { clearTimeout(pendingPaint); }).then(function () {
                     if (!scopeCurrent(scope) || !workCurrent(work)
                         || !ownsStatus()) return false;
                     var cv = paintDirect(false);
@@ -48236,13 +48247,13 @@
           return out;
         }).catch(function () { return []; });
       }
-      function hotspotFeeds(codes, work) {
+      function hotspotFeeds(codes, work, refresh) {
         // Per-county recent-at-hotspots + hotspot metadata, merged — matches the
         // report's county scope (report._load_county_hotspots per county). locIds
         // are globally unique so a plain concat is safe (computeHotspots dedups).
         function source(path) {
           path = ebirdObservationPath(path);
-          var request = ebird(path, false, false, false, work), memo = _ebCache[path];
+          var request = ebird(path, false, !!refresh, !!refresh, work), memo = _ebCache[path];
           return request.then(function (rows) {
             if (!Array.isArray(rows)) {
               if (_ebCache[path] === memo) delete _ebCache[path];
@@ -48287,7 +48298,11 @@
           });
         });
       }
-      function computeHotspots(recent, meta, home, anchors, patchScope) {
+      function coldActivityDay(stamp) {
+        var day = String(stamp || '').slice(0, 10);
+        return scorecardDayValid(day) && day <= todayStr() ? day : '';
+      }
+      function computeHotspots(recent, meta, home, anchors, patchScope, coldScan) {
         recent = Array.isArray(recent) ? recent : []; meta = Array.isArray(meta) ? meta : [];
         if (patchScope) {
           meta = patchEvidenceRows(meta, patchScope);
@@ -48310,7 +48325,9 @@
           // per participant, so a couple birding together would otherwise look
           // like twice the coverage.
           if (o.subId) (subsPerLoc[lid] = subsPerLoc[lid] || {})[o.subId] = 1;
-          var dt = (o.obsDt || '').trim(); if (dt && dt > (lastPerLoc[lid] || '')) lastPerLoc[lid] = dt;
+          var dt = (o.obsDt || '').trim();
+          if (coldScan) dt = coldActivityDay(dt);
+          if (dt && dt > (lastPerLoc[lid] || '')) lastPerLoc[lid] = dt;
         });
         var today = new Date(); today.setHours(0, 0, 0, 0);
         function silentDays(lid, h) {
@@ -48360,15 +48377,22 @@
           // as one by the house.
           var na = BL.nearestAnchor(anchors, lat, lng);
           var dist = na ? na.dist : (home ? haversineMi(home.lat, home.lng, lat, lng) : null);
-          if (dist != null && dist > HOTSPOT_MAX_DIST_MI) return;
+          if (dist != null && dist > (coldScan ? coldScan.radius : HOTSPOT_MAX_DIST_MI)) return;
           var sd = silentDays(lid, h), silent = sd == null ? 365 : sd;
+          var latest = patchScope && patchScope.localHistory && h.latestObsDt > (lastPerLoc[lid] || '')
+            ? h.latestObsDt : lastPerLoc[lid] || h.latestObsDt || '';
+          if (coldScan) {
+            latest = [coldActivityDay(h.latestObsDt), coldActivityDay(lastPerLoc[lid]),
+              coldScan.visits[lid] || ''].sort().pop();
+            silent = latest ? Math.round((today - new Date(latest + 'T00:00:00')) / 86400000) : null;
+            if (silent !== null && silent < HOTSPOT_OWN_DAYS) return;
+          }
           var eff = Math.min(silent, COLD_SILENT_CAP_DAYS), factor = Math.sqrt(1 + eff);
           var d = dist == null ? 0 : dist;
           cold.push({ locId: lid, name: name, lat: lat, lng: lng, dist: dist, alltime: alltime,
             anchor: na ? na.name : null,
-            latest: patchScope && patchScope.localHistory && h.latestObsDt > (lastPerLoc[lid] || '')
-              ? h.latestObsDt : lastPerLoc[lid] || (h && h.latestObsDt) || '',
-            silent: silent, score: alltime * factor / (d + 5) });
+            latest: latest, silent: silent, score: coldScan
+              ? (latest ? alltime * alltime * factor : 0) : alltime * factor / (d + 5) });
         });
         cold.sort(function (a, b) { return (b.score - a.score) || ((a.dist == null ? 1e9 : a.dist) - (b.dist == null ? 1e9 : b.dist)); });
         return { hot: hot, cold: cold, total: total };
@@ -48557,7 +48581,7 @@
         if (hotSt) hotSt.textContent = busyPatchStatus(r);
         if (coldSt) coldSt.textContent = r.cold.length + ' overlooked gem'
           + (r.cold.length === 1 ? '' : 's') + ' within '
-          + HOTSPOT_MAX_DIST_MI + ' mi'
+          + (r._coldOnly ? chaseMaxMi() : HOTSPOT_MAX_DIST_MI) + ' mi'
           + (r._patchScope ? ' in ' + r._patchScope.label : '')
           + (r.patchWithheld ? ' · ' + r.patchWithheld
             + ' outside-region or unverified source rows withheld' : '')
@@ -49242,6 +49266,7 @@
       // HotspotCards.medium, so this section can no longer drift from the rest.
       function renderCold(r) {
         var el = $('coldResults'); if (!el) return;
+        if (!r._coldOnly && _coldRendered && _coldRendered._coldOnly && hotspotResultCurrent(_coldRendered)) return false;
         if (!r._coldOnly && quickOrigin !== 'home') {
           if (_coldRendered === r) {
             el.innerHTML = '';
@@ -49255,15 +49280,21 @@
         if (top.length) {
           html += '<ul class="obs dest">';
           top.forEach(function (h, i) {
-            var s = h.silent >= 365 ? '1y+' : h.silent + 'd';
-            var bits = (h.latest ? 'latest ' + esc(fmtDate(h.latest)) + ' · ' : '')
-              + h.alltime + ' all-time species · quiet ' + s + anchorNote(h.anchor);
+            var day = coldActivityDay(h.latest);
+            var bits = (day ? 'Latest known ' + esc(fmtDate(day)) + ', ' + day.slice(0,4)
+              + ' · ' + h.silent + 'd ago' : 'Last activity unknown')
+              + ' · ' + h.alltime + ' all-time species' + anchorNote(h.anchor);
+            if (r._coldOnly && !r._localHistoryKey && !h.checked) bits += ' · Checklists unverified';
             html += hotspotRow(h, bits, i + 1);
           });
           html += '</ul>';
-        } else html += '<div class="status">No overlooked high-diversity hotspots within ' + HOTSPOT_MAX_DIST_MI + ' mi.</div>';
+        } else html += '<div class="status">No qualifying hotspots in the checked sample.</div>';
         el.innerHTML = html;
         hydratePhotos(el);
+        if (r._coldOnly && !r._localHistoryKey) {
+          renderMap($('coldMap'), top, r._coldOrigin, false);
+          return;
+        }
         hydrateLocSpecies(el, null, r._patchScope).then(function (current) {
           if (current !== false && hotspotResultCurrent(r)) return hydrateHotspotChecklists(el, r._patchScope);
         })
@@ -49272,7 +49303,13 @@
       }
       function patchHotspotResult(raw, input) {
         var scope = input.patchScope;
-        var result = computeHotspots(raw.recent, raw.meta, input.home, input.anchors, scope);
+        var result = computeHotspots(raw.recent, raw.meta, input.home, input.anchors, scope, input.coldScan);
+        if (input.coldScan && input.coldScan.candidates) {
+          result.cold = result.cold.filter(function (h) {
+            h.checked = !!input.coldScan.visits[h.locId];
+            return input.coldScan.candidates.has(h.locId);
+          });
+        }
         var meta = patchEvidenceRows(raw.meta, scope);
         result.patchWithheld = raw.meta.length - meta.length
           + raw.recent.length - patchEvidenceAtPlaces(raw.recent, meta, scope).length;
@@ -49327,7 +49364,9 @@
             enriched.busy = previous.busy; enriched.busyState = previous.busyState;
             enriched.rarityRows = previous.rarityRows; enriched.rarityState = previous.rarityState;
             store.cache = enriched;
-            if (input.coldOnly) coldHotspotCacheSave(enriched, input);
+            if (input.coldOnly) {
+              if (!sample.failed) coldHotspotCacheSave(enriched, input);
+            }
             else {
               hotCacheSave(enriched, input.cacheKey, scope);
               renderHot(enriched);
@@ -49460,7 +49499,7 @@
         var codes = scope.level === 'subregion' ? [scope.effectiveRegion.toUpperCase()]
           : getReport().custom || getReport().generic ? [countyParentCode(getReport())] : baseCounties().map(function (c) { return c.code; });
         return hotspotContextKey(codes, anchorPoint(), getAnchors(), scope)
-          + '::cold-origin:' + coldLocationIdentity();
+          + '::cold-origin:' + coldLocationIdentity() + '::activity-v2:' + todayStr();
       }
       function coldHotspotStore(scope) {
         var context = coldHotspotContext(scope);
@@ -49484,11 +49523,42 @@
         return HOTCACHE_KEY + ':cold-anchor-v1:' + coldHotspotContext(scope);
       }
       function coldHotspotCounties(home, work) {
-        if (getCountyView()) return Promise.resolve(getCounties());
+        if (getCountyView()) return Promise.resolve(getCounties().filter(function (row) {
+          return row.code === getCountyView();
+        }));
         if (!getReport().custom && !getReport().generic) return Promise.resolve(baseCounties());
         var parent = countyParentCode(getReport());
         return parent ? deriveCountyCandidates(home, chaseMaxMi(), parent, work)
           : Promise.resolve([]);
+      }
+      async function checkColdActivity(raw, input) {
+        var scan = input.coldScan, work = input.ownerWork;
+        var top = patchHotspotResult(raw, input).cold.slice(0, 10);
+        scan.candidates = new Set(top.map(function (h) { return h.locId; }));
+        var places = patchEvidenceRows(raw.meta, input.patchScope);
+        var dated = top.filter(function (h) { return h.latest; });
+        var done = 0;
+        await pool(dated, LOC_SPECIES_CONC, async function (h) {
+          if (!workCurrent(work)) return;
+          // Spend the existing ten card reads on visits, not one representative per species.
+          var path = 'product/lists/' + encodeURIComponent(h.locId) + '?maxResults=' + STAKE_HS_LISTS;
+          try {
+            var rows = await ebird(path, false, false, input.force, work);
+            if (!workCurrent(work)) return;
+            if (!Array.isArray(rows)) throw new Error('Checklist coverage unavailable');
+            var place = places.find(function (p) { return p.locId === h.locId; });
+            patchChecklistEvidence(rows, [place], input.patchScope).forEach(function (row) {
+              if (row.locId !== h.locId || !(row.subId || row.subID)) return;
+              var day = coldActivityDay(stakeHsTimestamp(row));
+              if (day > (scan.visits[h.locId] || '')) scan.visits[h.locId] = day;
+            });
+          } catch (error) {
+            if (!workCurrent(work)) return;
+            scan.failed = true;
+          }
+          if (workCurrent(work)) $('coldStatus').textContent = 'Checking recent visits · ' + (++done) + '/' + dated.length;
+        });
+        return patchHotspotResult(raw, input);
       }
       function runColdPatchScan(opts) {
         opts = opts || {};
@@ -49517,6 +49587,7 @@
         };
         var store = coldHotspotStore(scope), cachedResult;
         var input = { coldOnly: true, home: home, anchors: getAnchors(), context: context,
+          coldScan: { radius: chaseMaxMi(), visits: Object.create(null) },
           cacheKey: coldHotspotCacheKey(scope),
           reportSlug: getReportSlug(), force: !!opts.force, patchScope: scope, ownerWork: work };
         function paint(result) {
@@ -49526,7 +49597,7 @@
           _coldPatchLocation = coldLocationIdentity();
           if (status) status.textContent = result.cold.length + ' overlooked gem'
             + (result.cold.length === 1 ? '' : 's') + ' in ' + scope.label
-            + ' within ' + HOTSPOT_MAX_DIST_MI + ' mi'
+            + ' within ' + input.coldScan.radius + ' mi · ranked by richness and days since last known activity'
             + (result.patchWithheld ? ' · ' + result.patchWithheld
               + ' outside-region or unverified source rows withheld' : '');
           return true;
@@ -49554,15 +49625,17 @@
                   && Array.isArray(cached.cold) && Array.isArray(cached.hot)) {
                 cachedResult = cached;
                 paint(cached);
+                if (status) status.textContent += ' · cached results; checking activity…';
               } else {
                 clearMap($('coldMap'), true);
                 $('coldResults').innerHTML = '';
               }
-              if (!opts.force && store.raw) return store.raw;
-              return hotspotFeeds(input.codes, work).then(function (feeds) {
+              if (!opts.force && store.raw && !store.raw.failed && Date.now() >= store.rawAt
+                  && Date.now() - store.rawAt < EB_CACHE_MS) return store.raw;
+              return hotspotFeeds(input.codes, work, opts.force).then(function (feeds) {
                 return { recent: feeds[0], meta: feeds[1], failed: feeds.failed };
               });
-            }).then(function (raw) {
+            }).then(async function (raw) {
               if (!raw || !workCurrent(work)) return null;
               if (raw.failed && cachedResult) {
                 paint(cachedResult);
@@ -49570,10 +49643,27 @@
                 return cachedResult;
               }
               input.recent = raw.recent; input.meta = raw.meta; input.failed = raw.failed;
-              var result = patchHotspotResult(raw, input);
-              store.raw = raw; store.cache = result; paint(result);
-              if (!raw.failed) coldHotspotCacheSave(result, input);
-              if (!raw.failed) startPatchHotspotOwnership(input);
+              var result = await checkColdActivity(raw, input);
+              if (!workCurrent(work)) return null;
+              if (store.raw !== raw) store.rawAt = Date.now();
+              store.raw = raw;
+              if (input.coldScan.failed && cachedResult) {
+                // Keep prior evidence for unverified sites, never resurrect a newly active site.
+                var retained = Object.assign({}, cachedResult, {
+                  cold: cachedResult.cold.filter(function (h) {
+                    return result.cold.some(function (current) { return current.locId === h.locId; });
+                  })
+                });
+                paint(retained);
+                if (status) status.textContent += ' · cached result; checklist refresh incomplete';
+                return retained;
+              }
+              paint(result);
+              if (!raw.failed && !input.coldScan.failed) {
+                store.cache = result;
+                coldHotspotCacheSave(result, input);
+                startPatchHotspotOwnership(input);
+              }
               else if (status) status.textContent += ' · partial live result; some feeds unavailable';
               return result;
             });
@@ -50928,7 +51018,7 @@
             var sub = r.subId || r.subID || '';
             var targets = stakeTargetsBySub[sub] || [];
             return ChecklistCards.small({
-              date: stakeHsTimestamp(r) ? fmtWhenShort(stakeHsTimestamp(r)) : 'Date unavailable',
+              date: stakeHsTimestamp(r) ? fmtWhenShort(stakeHsTimestamp(r), true) : 'Date unavailable',
               observedAt: stakeHsTimestamp(r),
               durationHrs: r.durationHrs,
               durationPending: !!r.subId && r.durationHrs == null,

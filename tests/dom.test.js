@@ -4598,21 +4598,24 @@ test('F1553 actual Today checkpoints preserve fresh classification but reuse unc
   }
 });
 
-test('F1532 cold provincial patches paint before a held direct scan without launching species enrichment', async () => {
+test('F1532 F1737 cold provincial patches paint before a held direct scan without launching species enrichment', async () => {
   let release;
-  const places = [1,2].map(n=>({locId:'L1532COLD'+n,locName:'Synthetic cold marsh '+n,
-    lat:48.45,lng:-123.4,subnational2Code:'CA-BC-CP',subnational1Code:'CA-BC',
+  const places = [1,2,3].map(n=>({locId:'L1532COLD'+n,locName:'Synthetic cold marsh '+n,
+    lat:48.45+(n-1)*.015,lng:-123.4,subnational2Code:'CA-BC-CP',subnational1Code:'CA-BC',
     countryCode:'CA',numSpeciesAllTime:200-n}));
   const bird = {speciesCode:'amerob',comName:'American Robin',locId:places[0].locId,
     lat:48.45,lng:-123.4,obsDt:recentObsStamp(),subId:'S1532COLD',howMany:1,
     locationPrivate:false};
+  let next;
+  const second = {...bird,...places[1],speciesCode:'mallar3',comName:'Mallard',subId:'S1737'};
   const app = await boot({sample:false,storage:{
     ebird_custom_regions:JSON.stringify([{slug:'u-bc',label:'British Columbia',
       lat:48.45,lng:-123.4,stateCode:'CA-BC',tzStdOffset:-8,tzObservesDst:true}]),
     ebird_report:'u-bc','ebird_home_lat:u-bc':'48.45','ebird_home_lng:u-bc':'-123.4',
   },fetch:url=>{
     if (/ref\/hotspot\/CA-BC/.test(url)) return places;
-    if (/data\/obs\/L1532COLD2\/recent/.test(url)) return new Promise(resolve=>{release=()=>resolve([]);});
+    if (/data\/obs\/L1532COLD2\/recent/.test(url)) return new Promise(resolve=>{next=()=>resolve([second]);});
+    if (/data\/obs\/L1532COLD3\/recent/.test(url)) return new Promise(resolve=>{release=()=>resolve([]);});
     if (/data\/obs\/L1532COLD1\/recent/.test(url)) return [bird];
     if (/data\/obs\//.test(url)) return [{...bird,...places[0],
       locId:'L1532PRIVATE',subId:'S1532PRIVATE',locationPrivate:true}];
@@ -4620,18 +4623,23 @@ test('F1532 cold provincial patches paint before a held direct scan without laun
   }});
   try {
     const A = app.window.__app;
-    await seedSeen(app,[],null,[bird]);
+    await seedSeen(app,[],null,[bird,second]);
     A.showSection('sec-destBtn',{load:false});
     A.fgSchedReset(Date.now());
     await A.loadDestinations();
-    await assert.doesNotReject(waitFor(()=>release && /American Robin/.test(app.$('destResults').textContent),
-      'useful provincial bird card before the second hotspot finishes'));
+    await waitFor(()=>next && /American Robin/.test(app.$('destResults').textContent),
+      'useful provincial bird card before the second hotspot finishes');
     assert.match(app.$('destStatus').textContent,/Partial/);
     assert.equal(app.$('destStatus').getAttribute('aria-busy'),'true',
       'useful early cards cannot mark a held direct scan complete');
     assert.match(app.$('destStatus').textContent,/Loading more patch birds/i);
+    next();next=null;
+    await waitFor(()=>release && app.$('destResults').querySelectorAll('.hscard').length===2,
+      'second patch updates the populated ranking before the last source settles');
+    assert.equal(app.$('destMap').querySelectorAll('.pinbubble:not(.home)').length,2);
+    assert.equal(app.$('destStatus').getAttribute('aria-busy'),'true');
     release();release=null;
-    await waitFor(()=>/1 of 10 target hotspots established/.test(app.$('destStatus').textContent),
+    await waitFor(()=>/2 of 10 target hotspots established/.test(app.$('destStatus').textContent),
       'bounded direct scan completion');
     await waitFor(()=>app.$('destResults').querySelector('[data-unseen-n]'),'completed evidence hydration');
     await waitFor(()=>app.$('destStatus').getAttribute('aria-busy')==='false','settled direct scan status');
@@ -4642,7 +4650,7 @@ test('F1532 cold provincial patches paint before a held direct scan without laun
       'direct cards reuse their seven-day source rather than buying a three-day read');
     assert.equal(app.$('destResults').querySelector('[data-hsdays]').getAttribute('data-hsdays'),'7');
     assert.deepEqual(app.state.errors,[]);
-  } finally {app.window.__app.cancelStalledWork();if(release)release();app.window.close();}
+  } finally {app.window.__app.cancelStalledWork();if(next)next();if(release)release();app.window.close();}
 });
 
 for (const count of [2,10]) test('F1606 populated Today '+count+' cards share the direct scan window without duplicate hotspot reads', async () => {
@@ -59905,6 +59913,55 @@ test('a checklist headline cannot widen the card, however long the name', () => 
   });
   assert.ok(/\u2026/.test(long), 'and a very long name is truncated with an ellipsis');
 });
+test('F1734 F1735 F1736 F1738 Cold checks matched visits before ranking rich distant sites and survives reentry', async t => {
+  const site=(id,lat,n,days)=>({locId:id,locName:id,lat,lng:-122.16,
+    subnational1Code:'US-WA',subnational2Code:'US-WA-033',numSpeciesAllTime:n,latestObsDt:recentObsStamp(days)});
+  const sites=[site('LCREEK',47.76,310,23),site('LREGISTRY',47.77,300,1),
+    site('LFAR',48.5,200,10),site('LNEAR',47.78,131,60),site('LOUT',49.1,400,120)];
+  let visit=5, failNear=false;
+  const app=await boot({sample:false,fetch(url){
+    if(url.includes('ref/hotspot/US-WA-033'))return sites;
+    if(url.includes('data/obs/US-WA-033/recent?'))return [{...sites[1],speciesCode:'mallar3',obsDt:recentObsStamp(23)}];
+    const match=/product\/lists\/(L\w+)\?/.exec(url);
+    if(failNear && match?.[1]==='LNEAR')return {unavailable:true};
+    if(match)return [{locId:match[1],subId:'S1',isoObsDate:recentObsStamp(match[1]==='LCREEK'?visit:60)},
+      {locId:'LOTHER',subId:'S2',isoObsDate:recentObsStamp(1)}];
+    return [];
+  }});
+  const A=app.window.__app;
+  t.after(()=>{A.cancelStalledWork();app.window.close();});
+  app.window.localStorage.setItem(A.chaseMiKey(),'75');
+  A.showSection('coldPanel',{load:false});
+  const ids=()=>Array.from(app.$('coldResults').querySelectorAll('[data-hsloc]'),e=>e.dataset.hsloc);
+  await A.runColdPatchScan();
+  assert.deepEqual(ids(),['LFAR','LNEAR']);
+  assert.match(app.$('coldResults').textContent,new RegExp(recentObsStamp(60).slice(0,4)));
+  assert.match(app.$('coldStatus').textContent,/75 mi/);
+  assert.equal(app.$('coldMap').querySelectorAll('.pinbubble:not(.home)').length,2);
+  const reads=()=>app.state.fetches.filter(url=>url.includes('product/lists/LCREEK')).length;
+  assert.equal(reads(),1);
+  await A.runColdPatchScan();
+  assert.deepEqual(ids(),['LFAR','LNEAR']);
+  assert.equal(reads(),1);
+  visit=20;
+  await A.runColdPatchScan({force:true});
+  assert.equal(ids()[0],'LCREEK');
+  assert.match(app.$('coldResults').textContent,/20d/);
+  assert.equal(reads(),2);
+  let clock=Date.now()+31*60000;
+  app.window.Date.now=()=>clock+=3000;
+  A.fgWindowReset();A.fgSchedReset(clock);
+  visit=1;failNear=true;
+  await A.runColdPatchScan();
+  assert.equal(reads(),3);
+  assert.deepEqual(ids(),['LFAR','LNEAR']);
+  assert.match(app.$('coldStatus').textContent,/cached result; checklist refresh incomplete/);
+  A.renderStakeHs('LNEAR','LNEAR',[{locId:'LNEAR',subId:'S3',isoObsDate:'2025-10-17 11:39'},
+    {locId:'LNEAR',subId:'S4',isoObsDate:'2024-01-01'}],[],sites[3],false,'loaded');
+  assert.match(app.$('stakeHsResults').textContent,/10\/17\/2025 11:39A/);
+  assert.match(app.$('stakeHsResults').textContent,/1\/1\/2024/);
+});
+
 test('F1629 Cold Patches Here Home and Find own ranking map and saved-base isolation', async () => {
   for (const temporary of [false, true]) {
     const meta = [
@@ -59924,6 +59981,8 @@ test('F1629 Cold Patches Here Home and Find own ranking map and saved-base isola
       }});
     try {
       const A=app.window.__app, section=app.$('coldBtn').closest('section');
+      // The Find origin is 41 miles from the northern fixture.
+      app.window.localStorage.setItem(A.chaseMiKey(),'45');
       const positions=new WeakMap(), originalMarker=app.window.L.marker;
       app.window.L.marker=function (...args) {
         const marker=originalMarker.apply(this,args);

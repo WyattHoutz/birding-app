@@ -419,19 +419,19 @@
     "coldBtn": {
       "introduction": "A cold patch is a promising hotspot receiving relatively little recent attention. This menu suggests quieter places to explore; few reports do not mean there are no birds.",
       "report": "## 🥶 Cold patches — Overlooked gems nobody watches",
-      "summary": "Good hotspots nobody is watching — where a find is yours to make.",
+      "summary": "Species-rich places with little recent reported activity.",
       "inputs": [
         "hotspot reference data",
-        "a 30-day recent-activity probe per hotspot",
-        "historic samples from up to 3 previous years"
+        "recent county sightings and a seven-day history index",
+        "recent public checklists for up to ten dated regional candidates"
       ],
       "how": [
         "A hotspot needs at least 100 all-time species to qualify — an overlooked gem has to be a gem first.",
-        "Scored on days of silence (with diminishing returns past 30) against its historic productivity for this time of year, sampled around the 5th, 15th and 25th of the month across up to 3 years.",
-        "A hotspot with no historic sample is reported as UNMEASURED, not as new: absence of a norm is not evidence of neglect."
+        "For state and county searches, reports in the last seven calendar days rule a place out. More all-time species matter most. Days since the latest known activity add weight up to 30 days. Distance breaks ties.",
+        "A missing date does not prove nobody visited. Checklists marked unverified could not be confirmed."
       ],
       "limits": [
-        "Bounded to about 40 mi from home by default.",
+        "State and county searches use your chase distance from Home, Here or Find. ABA and Lower 48 use a smaller local sample.",
         "If every live source is unavailable, the previous ranking remains visible and durable with an explicit cached-results message; a failed scan is never saved as an empty ranking."
       ]
     },
