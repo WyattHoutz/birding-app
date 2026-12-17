@@ -43839,7 +43839,7 @@ test('every section carries an info button that opens its calculation notes', as
   secs.forEach((s) => {
     const b = s.querySelector('.docbtn');
     assert.ok(b, s.id + ' has an info button');
-    if (['settingsPanel','sec-surgeBtn','sec-massBtn','sec-ppteBtn','sec-easyBtn','sec-destBtn'].includes(s.id)) {
+    if (['settingsPanel','sec-surgeBtn','sec-massBtn','sec-ppteBtn','sec-easyBtn','sec-destBtn','coldPanel'].includes(s.id)) {
       assert.equal(b.getAttribute('aria-haspopup'), 'dialog');
     }
     else assert.equal(b.getAttribute('aria-expanded'), 'false', s.id + ' starts collapsed');

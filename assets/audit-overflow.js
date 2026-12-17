@@ -6215,8 +6215,14 @@ server.listen(0, '127.0.0.1', () => {
     timer = setTimeout(onTimeout, TIMEOUT_MS);
   };
 
-  const onTimeout = () => {
+  const onTimeout = (finishing = false) => {
     if (auditStage) {
+      // Full 320/175% reached F1567 at 116s and completed at 124s. Allow
+      // one bounded finishing window, never a rolling progress deadline.
+      if (!finishing && !process.env.AUDIT_TIMEOUT_MS && !process.env.AUDIT_FOCUS) {
+        timer = setTimeout(onTimeout, 30000, true);
+        return;
+      }
       done([{label:'(audit timeout)',fixtureError:'Audit stalled after ' + auditStage}]);
       return;
     }
