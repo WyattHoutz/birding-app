@@ -204,6 +204,7 @@
       "report": "## 💪 Pro patches — Where the top 100 actually bird",
       "summary": "Separate personal repeat patches and shared 30-day destinations for a selectable current-region cohort; acquired public evidence is not complete personal history.",
       "inputs": [
+        "For ABA and Lower 48, use only the county with the most verified local public hotspots near saved Home or Temp Home, within 50 km and the chase radius. Its current-year board and recent public checklist sample replace the area-wide and dated-history inputs below. Unique displayed names are estimates, not verified identities.",
         "The verified current-year regional species leaderboard: first 100, 200 (default), 250, 500 or 1,000 displayed birders, not a rank-number cutoff",
         "Device-cached dated public checklist feeds over 30, 60 or 90 (default) complete dates, never before January 1. Cached recent evidence appears first, followed by older backfill; capped parent dates query every administrative child, never only Home counties",
         "eBird's ref/hotspot index, to tell a hotspot from a personal pin",
@@ -427,8 +428,10 @@
       ],
       "how": [
         "A hotspot needs at least 100 all-time species to qualify — an overlooked gem has to be a gem first.",
-        "For state and county searches, reports in the last seven calendar days rule a place out. More all-time species matter most. Days since the latest known activity add weight up to 30 days. Distance breaks ties.",
-        "A missing date does not prove nobody visited. Checklists marked unverified could not be confirmed."
+        "Rank favors species richness, then weights days since the latest known report up to 30 days. Distance shows the nearest of the same up to 25 places first.",
+        "Each public reporting date counts once across sources: 1 point at 0–14 days, ½ point at 15–29 days, none earlier. A report less than seven days ago or more than 2½ points rules a place out.",
+        "❄ Cold: 1½–2½ points. ❄❄ Colder: ½–1 point. ❄❄❄ Coldest: no known report for at least 30 days. Uncertain means insufficient evidence.",
+        "These are estimates of reporting, not visits, access or rarity odds. Public feeds can miss dates; the list does not assume a site is open."
       ],
       "limits": [
         "State and county searches use your chase distance from Home, Here or Find. ABA and Lower 48 use a smaller local sample.",
@@ -571,6 +574,7 @@
       "report": null,
       "summary": "Which places near you are unusually good for one particular bird — the signal eBird's own hotspot pages call Iconic Birds.",
       "inputs": [
+        "For ABA and Lower 48, sample the county with the most verified public places within 50 km and your chase radius. Use its matching species list and compare each hotspot against its local GBIF administrative area. These boundaries can differ.",
         "eBird ref/hotspot/{region}, the cached hotspot directory, for places within your chase radius",
         "GBIF occurrence facets over the eBird Observation Dataset — keyless, so this costs no eBird quota",
         "GBIF geocode/reverse, to resolve each hotspot to the county it sits in"

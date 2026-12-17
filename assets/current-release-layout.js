@@ -335,8 +335,13 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       A.renderRankings({region:'US-WA',period:year,metric:'spp',rows:[
         {rank:1,name:'Representative public leader',species:3,checklists:400}
       ]},'US-WA','','');
-      check(/75.0% of 4 regional species/.test(document.querySelector('.rankcoverage-share').textContent),
-        'F1712 known species percentage is independent of participant total');
+      const share=document.querySelector('.rank-checklists .rankcoverage-share');
+      check(share?.textContent==='75.0%' && /75.0% of 4 regional species/.test(share.getAttribute('aria-label'))
+        && share.getBoundingClientRect().top>=share.previousElementSibling.getBoundingClientRect().bottom-1
+        && getComputedStyle(share).fontSize===getComputedStyle(share.parentNode).fontSize,
+        'F1712 known species percentage is independent of participant total '+JSON.stringify(share && [
+          share.outerHTML,share.getBoundingClientRect(),share.previousElementSibling.getBoundingClientRect(),
+          getComputedStyle(share).fontSize,getComputedStyle(share.parentNode).fontSize]));
       sourceReading('known');
     }finally{window.fetch=savedFetch;}
   }
@@ -518,7 +523,7 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         }]};
         else if(/statcan.+\/4\/query/.test(url)) body={type:'FeatureCollection',features:[]};
         else if(/ref\/hotspot\/geo/.test(url)) body=[rows[0],rows[2]].map(row=>({
-          ...row.loc,lat:row.loc.latitude,lng:row.loc.longitude
+          ...row.loc,lat:row.loc.latitude,lng:row.loc.longitude,locName:row.loc.name,numSpeciesAllTime:210
         }));
         else if(/product\/lists\//.test(url)) body=rows.filter(row=>url.includes(row.loc.subnational2Code));
         else if(/product\/checklist\/view\/S172900/.test(url)) {
@@ -526,7 +531,24 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           body={subId:row.subId,locId:row.locId,obsDt:row.isoObsDate,userDisplayName:row.userDisplayName,
             allObsReported:true,numSpecies:40+Number(row.subId.slice(-1)),
             groupId:'G1729'+Math.floor(Number(row.subId.slice(-1))/2),numObservers:2,obs:[]};
-        }else if(/api\.ebird\.org/.test(url)) body=[];
+        }else if(url.includes('top100?') && url.includes('US-WA-033')) {
+          return Promise.resolve(new Response('<link rel="canonical" href="https://ebird.org/top100?locInfo.regionCode=US-WA-033">'
+            +'<select name="year"><option value="'+year+'" selected="selected">'+year+'</option></select>'
+            +rows.slice(0,2).map((row,i)=>'<div id="rank-'+(i+1)+'" class="ResultsStats-index">'+(i+1)+'.</div>'
+              +'<h5 id="'+row.userDisplayName+'" class="u-margin-none">'+row.userDisplayName+'</h5>'
+              +'<div class="StatsIcon StatsIcon--highlight StatsIcon--muted"><svg class="Icon Icon--checklist"></svg>'
+              +'<div class="StatsIcon-stat-count">50</div></div>'
+              +'<div class="StatsIcon StatsIcon--highlight"><svg class="Icon Icon--species"></svg>'
+              +'<div class="StatsIcon-stat-count">'+(200-i)+'</div></div>'
+              +'<span class="ResultsStats-details-detail"></span>').join('')));
+        }else if(url.includes('product/spplist/US-WA-033')) body=['fragul'];
+        else if(url.includes('ref/taxonomy/')) body=[{speciesCode:'fragul',comName:"Franklin's Gull",sciName:'Leucophaeus pipixcan'}];
+        else if(url.includes('geocode/reverse')) body=[{type:'GADM1',title:'Washington',id:'USA.48_1'},
+          {type:'GADM2',title:'King',id:'USA.48.17_1'}];
+        else if(url.includes('occurrence/search')) body={count:url.includes('geometry=')?500:10000,
+          facets:[{field:'SPECIES_KEY',counts:[{name:'42',count:100}]}]};
+        else if(url.includes('/species/42')) body={canonicalName:'Leucophaeus pipixcan'};
+        else if(/api\.ebird\.org/.test(url)) body=[];
         else return fetch.call(this,new URL(request,location.href).href,options);
         return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}}));
       };
@@ -543,12 +565,25 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           'actual bounded checklist consumer fits: '+JSON.stringify(reading));
         out.push({...reading,localChecklistGeometry:{consumer:button,qualified:true}});
       }
+      for(const [button,panel,selector] of [['patchBtn','sec-patchBtn','#patchResults [data-pro-shared]'],
+        ['iconicBtn','iconicPanel','#iconicResults .hslink']]) {
+        A.showSection(panel,{load:false});
+        await A.LOADERS[button].fn();
+        const status=document.getElementById(button.replace('Btn','Status'));
+        check(document.querySelector(selector),'F1615 F1619 actual '+button+' must populate: '+status.textContent);
+        const reading=scan('F1615 F1619 local '+button);
+        check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
+          &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
+          'local patch consumer fits: '+JSON.stringify(reading));
+        out.push({...reading,localPatchGeometry:{consumer:button}});
+      }
       const checklistFetch=window.fetch,now=window.Date.now,base=Date.now();
       const stamp=date=>date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')
         +'-'+String(date.getDate()).padStart(2,'0')+' '+String(date.getHours()).padStart(2,'0')
         +':'+String(date.getMinutes()).padStart(2,'0');
       const sites=[rows[0],rows[2]].map(row=>({...row.loc,locName:row.loc.name,
         lat:row.loc.latitude,lng:row.loc.longitude,numSpeciesAllTime:200,latestObsDt:day+' 08:00'}));
+      sites[1].latestObsDt=stamp(new Date(base-15*86400000));
       const history=[0,7,14,21,28,35].flatMap((days,j)=>Array.from({length:days?1:6},(_,i)=>{
         const date=new Date(base);date.setDate(date.getDate()-days);date.setMinutes(date.getMinutes()-i-5);
         return {...rows[0],subId:'S173020'+j+i,subID:'S173020'+j+i,isoObsDate:stamp(date),
@@ -566,7 +601,7 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           else if(historic){
             historyStarted++;
             const site=sites.find(value=>value.subnational2Code===historic[1]);
-            body=[{...site,speciesCode:'fragul',comName:"Franklin's Gull",locationPrivate:false,
+            body=site===sites[1]?[]:[{...site,speciesCode:'fragul',comName:"Franklin's Gull",locationPrivate:false,
               obsDt:stamp(new Date(+historic[2],+historic[3]-1,+historic[4],12)),subId:'S17302999'}];
           }else if(list) body=[sites[0].subnational2Code,sites[0].locId].includes(list[1])?history:[];
           else return checklistFetch.call(this,request,options);

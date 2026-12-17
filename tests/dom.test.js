@@ -8955,7 +8955,7 @@ test('F1292 ordinary Favorite Watch Target Birds and Busy headings reuse their a
       if (scanStatus) scanStatus.textContent = '';
       app.click(button);
       if (scanStatus) {
-        await waitFor(() => /overlooked gem/.test(scanStatus.textContent)
+        await waitFor(() => (at==='coldBtn' ? !scanStatus.textContent : /overlooked gem/.test(scanStatus.textContent))
           && !sourceButton.disabled, at + ': actual heading scan finishes');
       } else await loader.fn();
       await waitFor(() => !button.disabled && !sourceButton.disabled, at + ': normal heading settles');
@@ -22949,7 +22949,7 @@ test('F1712 actual Top 100 recovers the independent annual list through one nati
   A.renderRankings(board,'aba','','');
   assert.equal(opened,1,'ordinary board repaint joins the owned regional source');
   pages[0].window.eval(code);
-  await waitFor(()=>/40.0% of 5 regional species/.test(app.$('rankResults').textContent),
+  await waitFor(()=>app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share')?.textContent==='40.0%',
     'independent annual membership percentage');
   assert.equal(closed,1);
   assert.match(app.$('rankSummary').textContent,/987,654 participating eBird birders/);
@@ -22965,7 +22965,7 @@ test('F1712 actual Top 100 recovers the independent annual list through one nati
   code='';A.renderRankings(board,'aba','','');
   await waitFor(()=>code && opened===3,'new navigation must not reuse retired native evidence');
   pages[2].window.eval(code);
-  await waitFor(()=>/40.0% of 5 regional species/.test(app.$('rankResults').textContent),'fresh owned annual retry');
+  await waitFor(()=>app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share')?.textContent==='40.0%','fresh owned annual retry');
   assert.equal(closed,3);
   assert.deepEqual(app.state.errors,[]);
 });
@@ -23028,8 +23028,10 @@ test('F1699 F1700 actual acquisition and leaderboard distinguish species percent
   const data={region:'US-WA',period:year,metric:'spp',rows};
   A.renderRankings(data,'US-WA','','');
   assert.deepEqual([...app.$('rankResults').querySelectorAll('.rankcoverage-share')].map(node=>node.textContent),
-    ['75.0% of 4 regional species (published totals)','50.0% of 4 regional species (published totals)',
+    ['75.0%','50.0%',
       'Regional percentage unavailable \u00b7 Published species total unavailable']);
+  assert.equal(app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share').getAttribute('aria-label'),
+    '75.0% of 4 regional species (published totals)');
   await waitFor(()=>/3,180 participating eBird birders/.test(app.$('rankSummary').textContent),'board total without an owned standing');
   const heading=app.$('rankSummary').querySelector('.rankparticipants');
   assert.equal(heading.tagName,'H2');
@@ -23039,6 +23041,14 @@ test('F1699 F1700 actual acquisition and leaderboard distinguish species percent
   assert.equal(A.rankRegionalPercentage(5,page,'US-WA',year),'Regional percentage unavailable');
   const stale={...page,readAt:'2000-01-01T00:00:00Z'};
   assert.equal(A.rankRegionalPercentage(3,stale,'US-WA',year),'Regional percentage unavailable');
+  for(const metric of ['cl','spp']) {
+    A.renderRankings({...data,metric,rows:[{rank:1,name:'Full list',species:4,checklists:null}]},'US-WA','','');
+    const share=app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share');
+    assert.equal(share.textContent,'100.0%');
+    assert.match(share.previousElementSibling.textContent,/n\/acl\./);
+    assert.equal(share.parentNode.matches(':first-child'),metric==='cl');
+    assert.doesNotMatch(app.$('rankResults').textContent,/published totals/);
+  }
   A.renderRankings({...data,period:'AAAA'},'US-WA','','');
   await new Promise(resolve=>setTimeout(resolve,30));
   assert.match(app.$('rankSummary').textContent,/Participating-birder total unavailable.*All time/s);
@@ -26162,7 +26172,8 @@ test('hot and cold hotspots reuse pending and completed provider sources with in
     await A.runColdPatchScan();
     assert.ok(app.$('coldResults').querySelector('[data-hsloc="LSHARED"]'));
     assert.equal(sources().length,2,'the actual Cold consumer reuses completed provider bytes');
-    assert.match(app.$('coldStatus').textContent,/[Oo]verlooked/);
+    assert.equal(app.$('coldStatus').textContent,'');
+    assert.match(app.$('coldSubtitle').textContent,/[Oo]verlooked/);
     assert.equal(app.$('hotResults').textContent,'','Cold does not publish a Busy projection');
     A.cancelStalledWork();
   } finally {app.window.close();}
@@ -34278,7 +34289,7 @@ test('F811 dual boards validate source ownership, stable identities and cache-on
   assert.match(rows[0].textContent, /Same name/);
   assert.equal(rows[0].querySelector('.hsnum').textContent, '1');
   assert.deepEqual(arr(rows[0].querySelectorAll('.spmetric'), (el) => el.textContent), ['900cl.', '250sp.']);
-  assert.equal(rows[0].querySelector('.spmetric').getAttribute('aria-label'), 'checklists: 900');
+  assert.equal(rows[0].querySelector('.spmetric [aria-label]').getAttribute('aria-label'), 'checklists: 900');
   assert.equal(app.$('rankResults').querySelectorAll('.rankna').length, 0);
   const historyOwner = (metric) => ['US-WA','2026',metric,A.bcProfile(),A.identityRevision(),'Shared birder'].join('|');
   await A.drainRankingHistoryWrites();
@@ -59913,6 +59924,53 @@ test('a checklist headline cannot widen the card, however long the name', () => 
   });
   assert.ok(/\u2026/.test(long), 'and a very long name is truncated with an ellipsis');
 });
+test('F1744 F1739 Cold unions dates once, clips activity, and sorts 25 matching pins without another read',async t=>{
+  const sites=Array.from({length:29},(_,i)=>({locId:'L'+(174400+i),locName:'Wetland '+i,
+    lat:47.75+(29-i)*.003,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
+    numSpeciesAllTime:500-i*10,latestObsDt:recentObsStamp(i===0?14:i===1?15:31)}));
+  const days=[[14,14,15,16,29],[15,29],[30],[7,8,9],[6]];
+  const app=await boot({sample:false,fetch(url){
+    if(url.includes('ref/hotspot/US-WA-033')) return sites;
+    if(url.includes('data/obs/US-WA-033/recent?')) return [14,14].map((d,i)=>({...sites[0],
+      speciesCode:'sp'+i,obsDt:recentObsStamp(d)}));
+    const id=url.match(/product\/lists\/(L\d+)\?/)?.[1];
+    if(id) return (days[sites.findIndex(s=>s.locId===id)] || [45]).map((day,i)=>({
+      locId:id,subId:'S'+(1234+i),isoObsDate:recentObsStamp(day)}));
+    return [];
+  }});
+  const A=app.window.__app;
+  t.after(()=>{A.cancelStalledWork();app.window.close();});
+  A.showSection('coldPanel',{load:false});
+  await A.runColdPatchScan();
+  const list=app.$('coldResults'),sort=app.$('coldSort');
+  const ids=()=>[...list.querySelectorAll('[data-hsloc]')].map(node=>node.dataset.hsloc);
+  const pins=()=>[...app.$('coldMap').querySelectorAll('[data-pin-place]')].map(node=>node.dataset.pinPlace);
+  assert.equal(ids().length,25,app.$('coldStatus').textContent);
+  assert.deepEqual(pins(),ids());
+  assert.equal(sort.previousElementSibling.dataset.modes,'anchor');
+  assert.equal(sort.nextElementSibling.id,'coldMap');
+  assert.equal(sort.querySelector('[aria-pressed=true]').textContent,'Rank');
+  assert.equal(app.$('coldStatus').textContent,'');
+  assert.equal(list.querySelector('table,thead,.hslists'),null);
+  for(const [i,label] of ['Cold','Colder','Coldest'].entries()) {
+    const row=list.querySelector('[data-hsloc="'+sites[i].locId+'"]');
+    assert.ok(row,'distinct dates qualify '+label+' at the inclusive cutoff');
+    assert.equal(row.querySelector('.hslink').dataset.loc,sites[i].locId);
+    assert.equal(row.querySelector('.cold-rating').getAttribute('aria-label'),label);
+    assert.equal(row.querySelector('.cold-rating').textContent.match(/❄/g).length,i+1);
+  }
+  assert.match(list.textContent,/500 species · Cold 14 days/);
+  assert.ok(!ids().includes(sites[3].locId)&&!ids().includes(sites[4].locId));
+  assert.equal(app.state.fetches.filter(url=>url.includes('product/lists/L')).length,10);
+  const rank=ids(),reads=app.state.fetches.length;
+  app.click(sort.querySelector('[data-cold-sort=distance]'));
+  assert.deepEqual(ids(),rank.slice().sort().reverse());
+  assert.deepEqual(pins(),ids());
+  app.click(sort.querySelector('[data-cold-sort=rank]'));
+  assert.deepEqual(ids(),rank);
+  assert.equal(app.state.fetches.length,reads);
+});
+
 test('F1734 F1735 F1736 F1738 Cold checks matched visits before ranking rich distant sites and survives reentry', async t => {
   const site=(id,lat,n,days)=>({locId:id,locName:id,lat,lng:-122.16,
     subnational1Code:'US-WA',subnational2Code:'US-WA-033',numSpeciesAllTime:n,latestObsDt:recentObsStamp(days)});
@@ -59935,8 +59993,8 @@ test('F1734 F1735 F1736 F1738 Cold checks matched visits before ranking rich dis
   const ids=()=>Array.from(app.$('coldResults').querySelectorAll('[data-hsloc]'),e=>e.dataset.hsloc);
   await A.runColdPatchScan();
   assert.deepEqual(ids(),['LFAR','LNEAR']);
-  assert.match(app.$('coldResults').textContent,new RegExp(recentObsStamp(60).slice(0,4)));
-  assert.match(app.$('coldStatus').textContent,/75 mi/);
+  assert.match(app.$('coldResults').textContent,/131 species · Cold 60 days/);
+  assert.equal(app.$('coldStatus').textContent,'');
   assert.equal(app.$('coldMap').querySelectorAll('.pinbubble:not(.home)').length,2);
   const reads=()=>app.state.fetches.filter(url=>url.includes('product/lists/LCREEK')).length;
   assert.equal(reads(),1);
@@ -59946,7 +60004,7 @@ test('F1734 F1735 F1736 F1738 Cold checks matched visits before ranking rich dis
   visit=20;
   await A.runColdPatchScan({force:true});
   assert.equal(ids()[0],'LCREEK');
-  assert.match(app.$('coldResults').textContent,/20d/);
+  assert.match(app.$('coldResults').textContent,/Cold 20 days/);
   assert.equal(reads(),2);
   let clock=Date.now()+31*60000;
   app.window.Date.now=()=>clock+=3000;
@@ -60043,6 +60101,7 @@ test('F1629 Cold Patches Here Home and Find own ranking map and saved-base isola
       await settled('LF1629HOME');
       mapOrigin(temporary ? 47.8 : 47.75);
       assert.match(button('home').textContent,temporary ? /Temp home/ : /Home/);
+      assert.doesNotMatch(app.$('coldStatus').textContent,/Home|overlooked gem|sites|ranked by/);
       assert.equal(JSON.stringify([A.getHome(),A.tempHome(),A.activeScope()]),saved);
       A.cancelStalledWork();
     } finally { app.window.close(); }
@@ -93855,7 +93914,7 @@ test('F1733 F1712 actual Lower48 Home and Top 100 recover separate native source
     A.renderRankings(board,'lower48','','Synthetic Owner');
     assert.equal(pages.size,2,'repaint shares both independent sources rather than retiring or duplicating them');
     for(const [id,code] of scripts)pages.get(id).window.eval(code);
-    await waitFor(()=>/40.0% of 5 regional species/.test(app.$('rankResults').textContent)
+    await waitFor(()=>app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share')?.textContent==='40.0%'
       &&/321,098 participating eBird birders/.test(app.$('rankSummary').textContent),'independent denominators');
     assert.equal(app.$('hdrRankJump').textContent,'#2/321.1K');
     assert.match(app.$('hdrRankJump').getAttribute('aria-label'),/321,098/);
@@ -94401,7 +94460,7 @@ async function majorHistoryFixture(options={}) {
         const row={...site,speciesCode:'historybird',comName:'Synthetic historical bird',
           obsDt:state.wrongDay?recentObsStamp(40):formatObsStamp(new Date(+historic[2],+historic[3]-1,+historic[4],12)),
           subId:'S1730999',locationPrivate:false};
-        return state.capped?Array.from({length:2000},()=>({...row})):[row];
+        return state.capped?Array.from({length:2000},()=>({...row})):site===sites[1] ? [] : [row];
       }
       const lists=url.match(/product\/lists\/([^?]+)/);
       if(lists) {
@@ -94698,7 +94757,7 @@ test('F1730 actual aggregate autoload owns Busy and Cold county status across pe
       A.showSection(panel.id,{load:false});
       const first=await A.autoLoad(panel);
       assert.ok(first,app.$(cold?'coldStatus':'hotStatus').textContent);
-      assert.match(app.$(cold?'coldStatus':'hotStatus').textContent,/bounded public-place county sample/);
+      assert.match(cold?panel.querySelector('.sectiondoc').dataset.note:app.$('hotStatus').textContent,/bounded public-place county sample/);
       state.hold=new Promise(resolve=>{release=resolve;});
       const refresh=cold?A.runColdPatchScan({force:true}):A.runHotspotScan({force:true});
       await waitFor(()=>app.state.fetches.filter(url=>/\/historic\//.test(url)).length>14,'held actual history refresh');
@@ -94732,11 +94791,9 @@ test('F1611/F1610 actual history consumers share bounded samples and preserve US
       t.diagnostic('Cold '+JSON.stringify(scenario)+': '+app.$('coldStatus').textContent);
       assert.ok(cold,app.$('coldStatus').textContent);
       assert.ok(cold.cold.some(row=>row.locId===sites[1].locId),'dated baseline produces a qualified Cold row');
-      if(!clipped) assert.equal(cold.cold.find(row=>row.locId===sites[0].locId).latest,sites[0].latestObsDt,
-        'a newer dated registry baseline must not be replaced by an older collapsed day representative');
-      if(!clipped) assert.equal(cold.cold.find(row=>row.locId===sites[0].locId).silent,0,
-        'dated latest metadata also owns the silence score, not only its displayed date');
-      assert.match(app.$('coldStatus').textContent,/bounded public-place county sample/);
+      assert.ok(!cold.cold.some(row=>row.locId===sites[0].locId),'a reported site cannot be Cold');
+      assert.equal(app.$('coldStatus').textContent,'');
+      assert.match(app.$('coldPanel').querySelector('.sectiondoc').dataset.note,/bounded public-place county sample/);
       A.showSection('hotPanel',{load:false});
       const busy=await A.LOADERS.hotBtn.fn();
       t.diagnostic('Busy '+JSON.stringify(scenario)+': '+app.$('hotStatus').textContent);
@@ -94801,8 +94858,13 @@ test('F1732 actual Busy and Cold headings identify the feature separately from l
       assert.ok(heading.querySelector('button'),'shared Info and refresh controls remain available');
       await A.autoLoad(app.$(panel));
       app.click(heading.querySelector('.docbtn'));
-      await waitFor(()=>/not every county|not area-wide/.test(app.$(panel).querySelector('.sectiondoc').textContent),
+      const info=()=>button==='coldBtn'?app.$('appSheet'):app.$(panel).querySelector('.sectiondoc');
+      await waitFor(()=>/not every county|not area-wide/.test(info()?.textContent),
         'owned coverage qualification remains in Info');
+      if(button==='coldBtn') {
+        assert.match(info().textContent,/Cold:.*Colder:.*Coldest:/s);
+        assert.equal(app.$('coldSubtitle').textContent,subtitle);
+      }
     }
     assert.deepEqual(app.state.errors,[]);
   }finally{app.window.close();}
@@ -94825,8 +94887,8 @@ test('F1731 actual autoload preserves independently dated Cold sites without cer
     A.showSection('coldPanel',{load:false});
     state.mixed=false;
     const recovered=await A.LOADERS.coldBtn.fn();
-    assert.equal(recovered.cold.length,2,'non-force retry heals unknown metadata after shared Busy acquisition');
-    assert.match(app.$('coldStatus').textContent,/2\/2 dated baselines/);
+    assert.equal(recovered.cold.length,1,'non-force retry qualifies both baselines but vetoes the active site');
+    assert.match(app.$('coldPanel').querySelector('.sectiondoc').dataset.note,/2\/2 dated baselines/);
     assert.doesNotMatch(app.$('coldStatus').textContent,/partial coverage/);
     assert.deepEqual(app.state.errors,[]);
   }finally{app.window.close();}
@@ -94846,7 +94908,7 @@ test('F1610 actual cold starts with unknown or failed history never invent silen
       assert.equal(Object.keys(app.window.localStorage).some(key=>key.includes('bc_local_history_v1:')),false);
       state[mode]=false;
       const recovered=await A.LOADERS.coldBtn.fn();
-      assert.equal(recovered.cold.length,2,mode+': non-force retry heals rejected evidence');
+      assert.equal(recovered.cold.length,1,mode+': non-force retry heals rejected evidence and excludes recent activity');
       assert.doesNotMatch(app.$('coldStatus').textContent,/partial|failed|not a verified empty/);
       assert.deepEqual(app.state.errors,[]);
     }finally{app.window.close();}
@@ -94948,7 +95010,8 @@ async function majorChecklistFixture(options={}) {
         longitude:point.lng,countryCode:county.slice(0,2),
         subnational1Code:county.split('-').slice(0,2).join('-'),subnational2Code:county}};
   });
-  const directory=[rows[0],rows[2]].map(row=>({...row.loc,lat:row.loc.latitude,lng:row.loc.longitude}));
+  const directory=[rows[0],rows[2]].map(row=>({...row.loc,locName:row.loc.name,
+    numSpeciesAllTime:200,lat:row.loc.latitude,lng:row.loc.longitude}));
   const boundary={type:'FeatureCollection',features:[{type:'Feature',
     properties:canadian?{CDUID:'5915',CDNAME:'Greater Vancouver',PRUID:'59'}
       :{GEOID:'53011',BASENAME:'Clark',STATE:'53',COUNTY:'011'},
@@ -94965,7 +95028,11 @@ async function majorChecklistFixture(options={}) {
         return (canadian?/statcan.+\/4\/query/:/tigerweb.+\/5\/query/).test(url)
           ?state.unsupported?{type:'FeatureCollection',features:[]}:boundary:{type:'FeatureCollection',features:[]};
       }
-      if(/ref\/hotspot\/geo/.test(url)) return directory;
+      if(/ref\/hotspot\/geo/.test(url)) return state.directoryFailed ? {} : directory;
+      if(options.patchSource) {
+        const result=await options.patchSource(url,state);
+        if(result!==undefined) return result;
+      }
       const feed=url.match(/product\/lists\/([^?]+)/);
       if(feed) {
         if(state.hold) await state.hold;
@@ -94989,6 +95056,121 @@ async function majorChecklistFixture(options={}) {
   await seedSeen(app,[],[]);
   return {app,state,rows,counties,point};
 }
+
+test('F1615 local Pro joins a single verified county board to exact public places, not cross-border names',async()=>{
+  for(const [canadian,report,county] of [[false,'aba','US-OR-051'],[true,'aba','CA-BC-GV'],
+    [true,'lower48','US-WA-073']]) {
+    const {app,rows,state}=await majorChecklistFixture({canadian,report,patchSource(url){
+      if(url.includes('top100?')) return dualRankFixture('spp',[0,1].map(i=>({
+        rank:i+1,name:'Synthetic party '+i,species:200-i,checklists:40})),county,new Date().getFullYear());
+    }});
+    try {
+      const A=app.window.__app;
+      await A.setPersonalPeriod(canadian?'all':'current');
+      for(const row of rows.filter(r=>r.loc.subnational2Code===county && r.userDisplayName.endsWith('0'))) {
+        rows.push({...row,subId:'S1615000',subID:'S1615000',isoObsDate:recentObsStamp(2)});
+        rows.push({...row,subId:'S1615001',subID:'S1615001',loc:{...row.loc,latitude:row.loc.latitude+.01}});
+      }
+      A.showSection('sec-patchBtn',{load:false});
+      const data=await A.loadChoicePatches();
+      assert.equal(data?.grand,3,app.$('patchStatus').textContent);
+      assert.equal(data.counties.join(),county);
+      assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,1);
+      assert.equal(app.$('patchResults').querySelectorAll('[data-birder]').length,1);
+      assert.match(app.$('patchResults').textContent,/public-place county sample/);
+      assert.equal(app.state.fetches.filter(url=>url.includes('top100?')).length,1);
+      assert.ok(!app.state.fetches.some(url=>/ref\/hotspot\/(?:US|aba|lower48)\?/.test(url)));
+      if(!canadian) {
+        const before=app.$('patchResults').textContent;
+        state.partial=true;
+        const later=Date.now()+31*60000;
+        app.window.Date.now=()=>later;
+        await A.loadChoicePatches();
+        assert.match(app.$('patchStatus').textContent,/retained/);
+        assert.equal(app.$('patchResults').textContent,before);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1619 local Iconic keeps directory, taxonomy and both facets in the selected sample',async()=>{
+  for(const [canadian,report,county] of [[false,'aba','US-OR-051'],[true,'aba','CA-BC-GV'],
+    [true,'lower48','US-WA-073']]) {
+    const country=county.startsWith('CA')?'CAN':'USA',gid=country+'.2.14_1';
+    const {app,state}=await majorChecklistFixture({canadian,report,patchSource(url){
+      if(url.includes('product/spplist/')) return url.endsWith('/'+county)?['warvir']:[];
+      if(url.includes('ref/taxonomy/')) return [{speciesCode:'warvir',comName:'Warbling Vireo',sciName:'Vireo gilvus'}];
+      if(url.includes('geocode/reverse')) return [{type:'GADM1',title:'State',id:country+'.2_1'},
+        {type:'GADM2',title:'County',id:gid}];
+      if(url.includes('occurrence/search')) return {count:url.includes('geometry=')?500:10000,
+        facets:[{field:'SPECIES_KEY',counts:[{name:'42',count:100}]}]};
+      if(url.includes('/species/42')) return {canonicalName:'Vireo gilvus'};
+    }});
+    try {
+      const A=app.window.__app;
+      await A.setPersonalPeriod(canadian?'all':'current');
+      A.showSection('sec-iconicBtn',{load:false});
+      await A.LOADERS.iconicBtn.fn();
+      assert.match(app.$('iconicResults').textContent,/Warbling Vireo/,app.$('iconicStatus').textContent);
+      assert.ok(app.$('iconicStatus').textContent.includes(county));
+      const urls=app.state.fetches.filter(url=>url.includes('occurrence/search'));
+      assert.deepEqual(urls.map(url=>new URL(url).searchParams.get('gadmGid')),[gid,gid]);
+      assert.ok(!app.state.fetches.some(url=>/\/(?:spplist|hotspot)\/US(?:\?|$)/.test(url)));
+      if(canadian && report==='aba') {
+        const before=app.$('iconicResults').textContent;
+        state.directoryFailed=true;
+        const later=Date.now()+31*60000;
+        app.window.Date.now=()=>later;
+        await A.LOADERS.iconicBtn.fn();
+        assert.match(app.$('iconicStatus').textContent,/retained/);
+        assert.equal(app.$('iconicResults').textContent,before);
+      }
+      assert.deepEqual(app.state.errors,[]);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1615 F1619 reject wrong-year boards and mismatched taxonomy without a national fallback',async()=>{
+  const {app}=await majorChecklistFixture({patchSource(url){
+    if(url.includes('top100?')) return dualRankFixture('spp',[{rank:1,name:'Synthetic party 0',
+      species:100,checklists:40}],'US-OR-051',new Date().getFullYear()-1);
+    if(url.includes('product/spplist/')) return ['warvir'];
+    if(url.includes('ref/taxonomy/')) return [{speciesCode:'mallar3',comName:'Mallard',sciName:'Anas platyrhynchos'}];
+  }});
+  try {
+    const A=app.window.__app;
+    A.showSection('sec-patchBtn',{load:false});
+    assert.equal(await A.loadChoicePatches(),null);
+    assert.match(app.$('patchStatus').textContent,/unavailable/i);
+    assert.equal(app.$('patchResults').querySelector('[data-pro-shared]'),null);
+    A.showSection('iconicPanel',{load:false});
+    assert.equal(await A.LOADERS.iconicBtn.fn(),false);
+    assert.match(app.$('iconicStatus').textContent,/taxonomy|species unavailable/);
+    assert.ok(!app.state.fetches.some(url=>/geocode\/reverse|\/(?:spplist|hotspot)\/US(?:\?|$)/.test(url)));
+    assert.deepEqual(app.state.errors,[]);
+  } finally {app.window.close();}
+});
+
+test('F1615 F1619 retire local producers on temporary base changes before late responses',async()=>{
+  for(const button of ['patchBtn','iconicBtn']) {
+    let release,started=false;
+    const gate=new Promise(resolve=>{release=resolve;});
+    const {app,point}=await majorChecklistFixture({patchSource:async url=>{
+      if(/top100\?|product\/spplist\//.test(url)) {started=true;await gate;return [];}
+    }});
+    try {
+      const A=app.window.__app;
+      A.showSection('sec-'+button,{load:false});
+      const pending=A.LOADERS[button].fn();
+      await waitFor(()=>started,'held '+button);
+      await A.saveTempHome({...point,lat:point.lat+.2,label:'Synthetic temporary base'});
+      const host=app.$(button.replace('Btn','Results')),before=host.innerHTML;
+      release();await pending;
+      assert.equal(host.innerHTML,before);
+    } finally {release();app.window.close();}
+  }
+});
 
 test('F1621/F1616/F1620 actual major-region county acquisition and qualified consumers preserve US Canada borders Year Life and warm reentry',async()=>{
   for(const scenario of [{canadian:false,report:'aba',period:'current'},

@@ -6298,7 +6298,8 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'current-release') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===17 && report.some(r=>r.todayInfoGeometry) && report.some(r=>r.yearReadability)
+      process.exit(report.length===19 && report.some(r=>r.todayInfoGeometry) && report.some(r=>r.yearReadability)
+        && ['patchBtn','iconicBtn'].every(consumer=>report.some(r=>r.localPatchGeometry?.consumer===consumer))
         && ['recentBtn','cklBtn','convoyBtn'].every(consumer=>report.some(r=>r.localChecklistGeometry?.consumer===consumer))
         && ['coldBtn','hotBtn'].every(consumer=>report.some(r=>r.localHistoryGeometry?.consumer===consumer))
         && ['loading','complete'].every(state=>report.some(r=>r.localCountyGeometry?.state===state))

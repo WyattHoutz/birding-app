@@ -79,7 +79,7 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
     A.cancelStalledWork(); A.setActiveReport('wa'); A.setCountyView('');
     A.resetTransientAnchor();
     A.showSection('coldPanel',{load:false});
-    A.renderCold({hot:[],cold:[{locId:'L1629GEOMETRY',
+    A.renderCold({_coldOnly:true,hot:[],cold:[{locId:'L1629GEOMETRY',coldLevel:3,silent:45,
       name:'Representative wetland and wildlife observation boardwalk',
       lat:47.75,lng:-122.16,dist:12.3,allTime:200,birds:[]}],total:1});
     const coldSection=document.getElementById('coldPanel');
@@ -91,6 +91,14 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
     check(controls.every(({rect})=>rect.width>0 && rect.left>=0 && rect.right<=innerWidth+.5),
       'F1629 all origin buttons must fit the viewport');
     const coldMeasured=scan('F1629 Cold origin controls and long patch name');
+    const pill=document.getElementById('coldSort'),map=document.getElementById('coldMap');
+    const rating=coldSection.querySelector('.cold-rating'),miles=coldSection.querySelector('.cold-miles');
+    check(pill.getBoundingClientRect().bottom<=map.getBoundingClientRect().top+1
+      && Math.abs(pill.getBoundingClientRect().left-coldSection.querySelector('.modeswitch').getBoundingClientRect().left)<2
+      && rating.getBoundingClientRect().right<=miles.getBoundingClientRect().left
+      && Math.abs(rating.getBoundingClientRect().top+rating.offsetHeight/2
+        -miles.getBoundingClientRect().top-miles.offsetHeight/2)<2,
+    'F1744 left-aligned pill precedes map and snowflakes are centered beside miles');
     check(coldMeasured.over<=.5 && coldMeasured.docScrollW<=innerWidth+.5
       && !['items','small','clipped','midword','crushed'].some(key=>(coldMeasured[key]||[]).length),
       'F1629 Cold controls/card must fit: '+JSON.stringify(coldMeasured));
