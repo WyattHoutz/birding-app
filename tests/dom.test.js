@@ -88123,9 +88123,9 @@ test('F826/F827 mixed API dates sort chronologically, format consistently and ex
   const rows = () => [...app.$('stakeHsResults').querySelectorAll('.stakeHsChecklistCards > li')];
   assert.equal(rows().length, 21, '20 ordinary plus every supplemental row, not eager full hydration');
   assert.equal(rows()[0].dataset.evSub, 'S399608962', 'October 5 leads September despite display-string order');
-  assert.match(rows()[0].textContent, /10\/5 4:56P/);
+  assert.match(rows()[0].textContent, /10\/5\/2026 4:56P/);
   const hidden = rows().find((row) => row.dataset.evSub === 'S391622252');
-  assert.match(hidden.textContent, /9\/10 9:29A/);
+  assert.match(hidden.textContent, /9\/10\/2026 9:29A/);
   assert.doesNotMatch(hidden.textContent, /2026-09-10/);
   assert.equal(hidden.dataset.observedAt, '2026-09-10 09:29');
   assert.match(hidden.textContent, /HIDDEN/);
