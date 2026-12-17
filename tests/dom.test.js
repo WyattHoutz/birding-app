@@ -59960,7 +59960,7 @@ test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on deman
     assert.equal(list.querySelectorAll('.cold-rating[role=img]').length,count);
     for(const node of list.querySelectorAll('[data-hsloc]')){
       const rating=node.querySelector('.cold-rating');
-      const n=rating.textContent.match(/❄/g)?.length;
+      const n=rating.querySelectorAll('svg.cold-cloud .cold-flake').length;
       assert.ok(n>=1&&n<=3);
       assert.match(rating.getAttribute('aria-label'),new RegExp(n+' out of 3'));
       const site=sites.find(s=>s.locId===node.dataset.hsloc);
@@ -59974,6 +59974,9 @@ test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on deman
   assert.equal(paints[0],10);
   assertRated(25);
   assert.match(list.textContent,/Coldest · 30\+ days/);
+  const clouds=[...list.querySelectorAll('.cold-scale .cold-cloud')];
+  assert.deepEqual(clouds.map(icon=>icon.querySelectorAll('.cold-flake').length),[1,2,3]);
+  assert.equal(new Set(clouds.map(icon=>icon.querySelector('path[fill]').getAttribute('fill'))).size,3);
   assert.deepEqual(pins(),ids());
   assert.equal(sort.previousElementSibling.dataset.modes,'anchor');
   assert.equal(sort.nextElementSibling.id,'coldMap');
@@ -59985,7 +59988,8 @@ test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on deman
     assert.ok(row,'distinct dates qualify '+label+' at the inclusive cutoff');
     assert.equal(row.querySelector('.hslink').dataset.loc,sites[i].locId);
     assert.ok(row.querySelector('.cold-rating').getAttribute('aria-label').startsWith(label+', '+(i+1)+' out of 3'));
-    assert.equal(row.querySelector('.cold-rating').textContent.match(/❄/g).length,i+1);
+    assert.equal(row.querySelectorAll('.cold-rating .cold-flake').length,i+1);
+    assert.ok(row.querySelector('.cold-rating .cold-cloud').isEqualNode(clouds[i]));
   }
   assert.match(list.textContent,/500 species · Cold 14 days/);
   assert.ok(!ids().includes(sites[3].locId)&&!ids().includes(sites[4].locId));

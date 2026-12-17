@@ -1949,7 +1949,7 @@
     #coldStatus:empty { display: none; }
     #coldSort { display: inline-flex; width: fit-content; max-width: 100%; margin: 0 0 6px; }
     #coldSort .sortbtn { flex: none; padding: 5px 12px; font-size: calc(14px * var(--s)); }
-    .cold-list { list-style: none; padding: 0; margin: 0; container-type: inline-size; }
+    .cold-list { list-style: none; padding: 0; margin: 0; container-type: inline-size; font-size: calc(16px * var(--s)); }
     .cold-list li { display: grid; grid-template-columns: auto minmax(0,1fr) 3.5em 4em;
       align-items: start; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
     .cold-list .hslink { display: block; font-size: calc(19px * var(--s)); font-weight: 600; overflow-wrap: anywhere; }
@@ -1957,9 +1957,11 @@
       height: calc(24px * var(--s)); font-size: calc(12px * var(--s)); text-align: center; }
     #coldMap .pinbubble:not(.home) { --pin: var(--safe-blue-base); transform: scale(.9); }
     .cold-scale { font-size: calc(13px * var(--s)); color: var(--muted); margin: 8px 0; }
-    .cold-scale span { display: inline-block; color: var(--safe-blue); margin-right: 6px; }
+    .cold-scale span { display: inline-flex; align-items: center; gap: 4px; color: var(--safe-blue); margin-right: 6px; }
+    .cold-cloud { display: block; width: calc(40px * var(--s)); height: calc(32px * var(--s)); }
+    .cold-scale .cold-cloud { width: calc(30px * var(--s)); height: calc(24px * var(--s)); }
     .cold-detail { display: block; font-size: calc(14px * var(--s)); color: var(--muted); }
-    .cold-rating { color: var(--safe-blue); font-size: calc(17px * var(--s)); text-align: left; white-space: nowrap; }
+    .cold-rating { color: var(--safe-blue); display: grid; justify-items: center; justify-self: start; white-space: nowrap; }
     .cold-percent { display: block; font-size: calc(14px * var(--s)); font-variant-numeric: tabular-nums; }
     .cold-miles { font-size: calc(22px * var(--s)); font-weight: 400; text-align: right; line-height: 1.1; }
     .cold-miles small { display: block; font-size: calc(13px * var(--s)); }
@@ -49397,6 +49399,18 @@
       // The split itself lives in splitHotspotBirds, and the layout in
       // HotspotCards.medium, so this section can no longer drift from the rest.
       var _coldSort='rank';
+      function coldCloud(level) {
+        var ice=['','#ddf6ff','#8ed8f6','#329bda'];
+        var flakes='';
+        for (var i=0;i<level;i++) {
+          var x=20+(i-(level-1)/2)*12;
+          flakes+='<path class="cold-flake" transform="translate('+x+' 26)" d="M0 -4.5V4.5M-4 -2.3L4 2.3M-4 2.3L4 -2.3"/>';
+        }
+        return '<svg class="cold-cloud" aria-hidden="true" focusable="false" viewBox="0 0 40 32"'
+          +' stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none">'
+          +'<path fill="'+ice[level]+'" d="M9 18a6 6 0 1 1 1-12A10 10 0 0 1 29 8a5.5 5.5 0 1 1 2 10Z"/>'
+          +flakes+'</svg>';
+      }
       function ratedColdRows(r) {
         return r.cold.filter(function (h) { return h.coldLevel>=1 && h.coldLevel<=3; });
       }
@@ -49411,7 +49425,7 @@
         var input=r._ownershipInput, scan=input && input.coldScan;
         var more=rated.length>limit && (!scan || !scan.loading && workCurrent(input.ownerWork));
         el.innerHTML=top.length ? '<div class="cold-scale">Less recent reporting means more snowflakes.<br>'
-          +'<span>❄︎ Cold</span><span>❄︎❄︎ Colder</span><span>❄︎❄︎❄︎ Coldest · 30+ days</span>'
+          +'<span>'+coldCloud(1)+'Cold</span><span>'+coldCloud(2)+'Colder</span><span>'+coldCloud(3)+'Coldest · 30+ days</span>'
           +'<br>Cold % combines species richness and quiet days. Top score = 100%.</div>'
           +'<ol class="cold-list">'+top.map(function (h,i) {
           var level=h.coldLevel;
@@ -49423,7 +49437,7 @@
             +'</span></span>'
             +'<span class="cold-rating" role="img" aria-label="'+levels[level]+', '+level+' out of 3'
             +(percent ? ', Cold score '+percent+' of the top score' : '')+'">'
-            +'<span aria-hidden="true">'+ '❄︎'.repeat(level)+'</span>'
+            +coldCloud(level)
             +(percent ? '<span class="cold-percent">'+percent+'</span>' : '')+'</span>'
             +'<span class="cold-miles">'+(Number.isFinite(h.dist) ? h.dist.toFixed(1) : '—')+'<small>mi</small></span></li>';
         }).join('')+'</ol>' : '<div class="status">No hotspots with enough evidence for a Cold rating in this sample.</div>';
