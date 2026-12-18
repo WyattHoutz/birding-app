@@ -94640,7 +94640,7 @@ async function localCountyControl(options={}) {
 
 async function majorHistoryFixture(options={}) {
   const canadian=!!options.canadian,point=options.paired?{lat:47.75,lng:-122.16}:canadian?{lat:49.02,lng:-122.75}:{lat:45.62,lng:-122.66};
-  const counties=canadian?['CA-BC-GV','US-WA-073']:['US-WA-011','US-OR-051'];
+  const counties=options.counties || (canadian?['CA-BC-GV','US-WA-073']:['US-WA-011','US-OR-051']);
   const state={hold:null,failed:false,capped:false,wrongDay:false,unknown:false,shallow:false,
     empty:false,forged:false,missingRegistry:false,poison:false,currentShallow:false,
     privateLists:false,aliasLists:false,coordinateLists:false,badShape:false};
@@ -94678,7 +94678,10 @@ async function majorHistoryFixture(options={}) {
         }
         const travel=sites.map((place,i)=>({...place,lat:point.lat+(i?-.8:1),locationPrivate:false}));
         const parent=url.match(/ref\/hotspot\/((?:CA|US)-[A-Z]{2})\?/);
-        if(parent) return travel.filter(p=>p.subnational1Code===parent[1]);
+        if(parent) return travel.filter(p=>p.subnational1Code===parent[1]).concat(options.mixed?[
+          {...travel[0],locId:'L1802001',lat:point.lat+.01,subnational2Code:'CA-BC-NEAR'},
+          {...travel[0],locId:'L1802002',subnational1Code:'MX-SON',countryCode:'MX',subnational2Code:'MX-SON-001'}
+        ]:[]);
         const source=url.match(/data\/obs\/([^/]+)\/recent/);
         if(source) {
           const stop=travel.find(p=>p.subnational2Code===source[1]);
@@ -94748,6 +94751,83 @@ async function majorHistoryFixture(options={}) {
   app.window.__app.fgWindowReset();app.window.__app.fgSchedReset(clock);
   return {app,state,sites,counties,point,now:()=>clock};
 }
+
+test('F1801 Cold five-county replay measures useful DOM separately from settlement and shares resume',async t=>{
+  const counties=['029','031','033','035','061'].map(n=>'US-WA-'+n);
+  // Serial network phases by county (ms). Keep both long foreground responses.
+  const phases=[[702,409,377,410,15997,511,514],[411,409,449,322,13109,412,510],
+    [29358,1165,1292,1127,1129,1512,1231],[676,601,450,414,511,511,440],
+    [623,504,490,439,437,656,508]];
+  for(const resume of [false,true]){
+    const {app,point}=await majorHistoryFixture({paired:true,counties}),A=app.window.__app;
+    try {
+      app.window.localStorage.setItem(A.chaseMiKey(),'35');
+      A.showSection('coldPanel',{load:false});
+      await A.ebird(`ref/hotspot/geo?lat=${point.lat}&lng=${point.lng}&dist=50&back=30&fmt=json`);
+      for(const county of counties.filter(c=>c!=='US-WA-033'))await A.ebird(`ref/hotspot/${county}?fmt=json`);
+      const W=app.window,start=Date.now(),timer=W.setTimeout,fetch=W.fetch,starts=[],counts=counties.map(()=>0);
+      let now=start+37,first,again;
+      W.Date.now=()=>now;
+      A.fgSchedReset(start);
+      // Bird Gen's last eight API starts, relative to navigation. HTML uses a separate lane.
+      const prior=[53345,47203,46494,46239,37295,28816,28491,28241].map(age=>-age);
+      prior.forEach(offset=>A.fgWindowPush(start+offset));
+      const observer=new W.MutationObserver(()=>{
+        if(!first && app.$('coldResults').querySelector('[data-hsloc="L1730001"]')) first=now-start;
+      });
+      observer.observe(app.$('coldResults'),{childList:true,subtree:true});
+      W.setTimeout=(fn,ms,...args)=>{
+        if(fn.name!=='grant'&&!String(fn).includes('_fgBgWake'))return timer(fn,ms,...args);
+        return timer(()=>{now+=Math.ceil(ms);fn(...args);},0);
+      };
+      W.fetch=async(url,...args)=>{
+        if(/api\.ebird/.test(url)){
+          starts.push(now-start);
+          const i=counties.findIndex(c=>url.includes(c));
+          if(url.includes('/historic/')){
+            const ms=phases[i][counts[i]++];
+            if(ms===29358 && resume){
+              const visibility=personalReturnVisibility(app);
+              visibility(true);now+=28072;visibility(false);
+              again=A.runColdPatchScan();
+            }
+            now+=ms===29358?ms-28072:ms;
+          }else now+=194;
+        }
+        return fetch(url,...args);
+      };
+      const result=await A.runColdPatchScan();
+      if(again)assert.equal(await again,result);
+      const settled=now-start;
+      observer.disconnect();
+      assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
+      t.diagnostic(JSON.stringify({resume,first:first??settled,settled,calls:starts.length,counts}));
+      assert.deepEqual(counts,[7,7,7,7,7]);
+      assert.equal(starts.length,36);
+      assert.ok(prior.concat(starts).every((at,i,all)=>i<22||at-all[i-22]>=60000));
+      assert.ok(first<settled);
+      if(!resume)assert.ok(settled<120000);
+      await A.runColdPatchScan();
+      assert.equal(starts.length,36);
+      assert.equal(now-start,settled);
+    } finally {app.window.close();}
+  }
+});
+
+test('F1802 Day Trip requires travel evidence and excludes nearby and foreign directory contaminants',async()=>{
+  for(const noSpeed of [false,true]){
+    const {app}=await majorHistoryFixture({trip:true,canadian:true,mixed:true}),A=app.window.__app;
+    try{
+      if(noSpeed)delete (await A.loadTravelZones()).mph;
+      A.showSection('sec-excBtn',{load:false});
+      await A.setDayTripRange('from3to5');
+      const feeds=app.state.fetches.filter(u=>/\/data\/obs\/[A-Z]{2}-/.test(u)).map(u=>u.split('/obs/')[1].split('/')[0]);
+      assert.deepEqual([...new Set(feeds)].sort(),noSpeed?[]:['CA-BC-GV','US-WA-073']);
+      assert.equal(feeds.length,noSpeed?0:4);
+      assert.equal(app.$('excResults').textContent.includes('Synthetic busy history park'),!noSpeed);
+    }finally{app.window.close();}
+  }
+});
 
 test('F1609 actual Day trips discover cross-border public counties beyond 50 km and retain only matching results',async()=>{
   for (const canadian of [true,false]) {
@@ -95072,6 +95152,10 @@ test('F1611/F1610 actual history consumers share bounded samples and preserve US
       A.showSection('coldPanel',{load:false});await A.LOADERS.coldBtn.fn();
       const feeds=app.state.fetches.filter(url=>/\/historic\//.test(url));
       assert.equal(feeds.length,(clipped?1:2)*7,'seven dated samples acquired once across both tools and reentry');
+      const current=app.state.fetches.filter(url=>/product\/lists\/(?:US|CA)-/.test(url));
+      assert.deepEqual(current.map(url=>url.split('/lists/')[1].split('?')[0]).sort(),
+        (clipped?counties.slice(1):counties).slice().sort());
+      assert.equal(app.state.fetches.filter(url=>url.includes('/lists/'+sites[0].locId+'?')).length,clipped?0:1);
       assert.ok(feeds.every(url=>!new URL(url).searchParams.has('hotspot')),'do not reproduce measured false-empty filter');
       assert.deepEqual([...new Set(feeds.map(url=>url.match(/data\/obs\/([^/]+)/)[1]))].sort(),
         (clipped?counties.slice(1):counties).slice().sort());
@@ -95080,6 +95164,29 @@ test('F1611/F1610 actual history consumers share bounded samples and preserve US
       assert.deepEqual(app.state.errors,[]);
     }finally{app.window.close();}
   }
+});
+
+test('F1803 capped county-days retry without inventing silence or reloading good days',async t=>{
+  const {app,state}=await majorHistoryFixture({canadian:true}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  A.showSection('coldPanel',{load:false});
+  const fetch=app.window.fetch;
+  let capped='';
+  const calls=[];
+  app.window.fetch=async(url,...args)=>{
+    if(url.includes('/historic/'))calls.push(url);
+    state.capped=!capped && url.includes('US-WA-073/historic/');
+    if(state.capped)capped=url;
+    return fetch(url,...args);
+  };
+  await A.runColdPatchScan();
+  assert.match(app.$('coldStatus').textContent,/13\/14 dated feeds.*partial/);
+  assert.equal(app.$('coldResults').querySelector('[data-hsloc]'),null);
+  assert.equal(calls.length,14);
+  calls.length=0;
+  await A.runColdPatchScan();
+  assert.deepEqual(calls,[capped]);
+  assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
 });
 
 test('F1611/F1610 failed capped mismatched and unknown sources never certify fresh zero or replace retained Cold results',async()=>{
@@ -95356,8 +95463,9 @@ async function majorChecklistFixture(options={}) {
       }
       const feed=url.match(/product\/lists\/([^?]+)/);
       if(feed) {
-        if(state.hold) await state.hold;
+        if(state.hold && (!state.heldCounty || state.heldCounty===feed[1])) await state.hold;
         if(state.fail || state.partial && feed[1]===counties[1]) throw new Error('Synthetic checklist source failed');
+        if(state.capped && feed[1]===counties[0]) return Array(1200).fill(rows[0]);
         return state.empty?[]:rows.filter(row=>row.loc.subnational2Code===feed[1])
           .concat(feed[1]===counties[0]?state.extra:[]);
       }
@@ -95638,7 +95746,7 @@ test('F1622 actual Bird Gen independently publishes local events and retains the
   }
 });
 
-test('F1615 local Pro joins a single verified county board to exact public places, not cross-border names',async()=>{
+test('F1805 F1615 local Pro joins a single verified county board to exact public places, not cross-border names',async()=>{
   for(const [canadian,report,county] of [[false,'aba','US-OR-051'],[true,'aba','CA-BC-GV'],
     [true,'lower48','US-WA-073']]) {
     const {app,rows,state}=await majorChecklistFixture({canadian,report,patchSource(url){
@@ -95658,6 +95766,11 @@ test('F1615 local Pro joins a single verified county board to exact public place
       assert.equal(data.counties.join(),county);
       assert.equal(app.$('patchResults').querySelectorAll('[data-pro-shared]').length,1);
       assert.equal(app.$('patchResults').querySelectorAll('[data-birder]').length,1);
+      const site=rows.find(r=>r.loc.subnational2Code===county);
+      assert.equal(app.$('patchResults').querySelector('[data-pro-shared]').dataset.proShared,site.locId);
+      assert.ok(app.$('patchResults').querySelector('[data-pro-birder]').textContent.includes(site.loc.name));
+      assert.deepEqual([...app.$('proSharedMap').querySelectorAll('[data-pin-place]')].map(n=>n.dataset.pinPlace),[site.locId]);
+      assert.ok(app.state.fetches.find(url=>url.includes('top100?')).includes(county));
       assert.match(app.$('patchResults').textContent,/public-place county sample/);
       assert.equal(app.state.fetches.filter(url=>url.includes('top100?')).length,1);
       assert.ok(!app.state.fetches.some(url=>/ref\/hotspot\/(?:US|aba|lower48)\?/.test(url)));
@@ -95675,7 +95788,7 @@ test('F1615 local Pro joins a single verified county board to exact public place
   }
 });
 
-test('F1619 local Iconic keeps directory, taxonomy and both facets in the selected sample',async()=>{
+test('F1805 F1619 local Iconic keeps directory, taxonomy and both facets in the selected sample',async()=>{
   for(const [canadian,report,county] of [[false,'aba','US-OR-051'],[true,'aba','CA-BC-GV'],
     [true,'lower48','US-WA-073']]) {
     const country=county.startsWith('CA')?'CAN':'USA',gid=country+'.2.14_1';
@@ -95695,6 +95808,8 @@ test('F1619 local Iconic keeps directory, taxonomy and both facets in the select
       await A.LOADERS.iconicBtn.fn();
       assert.match(app.$('iconicResults').textContent,/Warbling Vireo/,app.$('iconicStatus').textContent);
       assert.ok(app.$('iconicStatus').textContent.includes(county));
+      assert.equal(app.state.fetches.filter(url=>url.includes('/spplist/')).length,1);
+      assert.ok(app.$('iconicResults').textContent.includes('Synthetic sequence park '+(county==='CA-BC-GV'?0:1)));
       const urls=app.state.fetches.filter(url=>url.includes('occurrence/search'));
       assert.deepEqual(urls.map(url=>new URL(url).searchParams.get('gadmGid')),[gid,gid]);
       assert.ok(!app.state.fetches.some(url=>/\/(?:spplist|hotspot)\/US(?:\?|$)/.test(url)));
@@ -95731,6 +95846,25 @@ test('F1615 F1619 reject wrong-year boards and mismatched taxonomy without a nat
     assert.ok(!app.state.fetches.some(url=>/geocode\/reverse|\/(?:spplist|hotspot)\/US(?:\?|$)/.test(url)));
     assert.deepEqual(app.state.errors,[]);
   } finally {app.window.close();}
+});
+
+test('F1805 missing Canadian specialties do not borrow US boards or species',async t=>{
+  const {app}=await majorChecklistFixture({canadian:true,patchSource(url){
+    if(url.includes('top100?'))return dualRankFixture('spp',[{rank:1,name:'Synthetic party 0',species:200,checklists:40}],
+      'US-WA-073',new Date().getFullYear());
+    if(url.includes('spplist/'))return [];
+  }}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  A.showSection('sec-patchBtn',{load:false});
+  await A.loadChoicePatches();
+  assert.equal(app.$('patchResults').querySelector('[data-pro-shared],[data-pro-birder]'),null);
+  A.showSection('sec-iconicBtn',{load:false});
+  assert.equal(await A.LOADERS.iconicBtn.fn(),false);
+  const sources=app.state.fetches.filter(url=>/top100\?|spplist\//.test(url));
+  assert.equal(sources.filter(url=>url.includes('top100?')).length,2,'both URL forms for the same county board');
+  assert.equal(sources.filter(url=>url.includes('spplist/')).length,1);
+  assert.ok(sources.every(url=>url.includes('CA-BC-GV')));
+  assert.ok(!app.state.fetches.some(url=>url.includes('occurrence/search')));
 });
 
 test('F1615 F1619 retire local producers on temporary base changes before late responses',async()=>{
@@ -95891,6 +96025,38 @@ test('F1616 actual Big days bounds detail qualification and labels unchecked can
     assert.doesNotMatch(app.$('cklResults').textContent,/100\d|101\d/);
     assert.deepEqual(app.state.errors,[]);
   }finally{app.window.close();}
+});
+
+test('F1804 Recent paints unique public visits before a delayed neighbor and retries capped coverage',async t=>{
+  const {app,state,rows,counties}=await majorChecklistFixture({canadian:true}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  const ids=()=>[...app.$('recentResults').querySelectorAll('[data-recent-sub]')].map(n=>n.dataset.recentSub).sort();
+  let release;
+  state.heldCounty=counties[1];
+  state.hold=new Promise(resolve=>{release=resolve;});
+  state.extra=[rows[0],{...rows[0],subID:'S180400',subId:'S180400',loc:{...rows[0].loc,latitude:rows[0].loc.latitude+.01}},
+    {...rows[0],subID:'S180401',subId:'S180401',loc:null},
+    {...rows[0],subID:'S180402',subId:'S180402',isPrivate:true}];
+  A.showSection('sec-recentBtn',{load:false});
+  const pending=A.loadRecentChecklists();
+  try {
+    await waitFor(()=>app.state.fetches.some(url=>url.includes('/lists/'+counties[1])),'delayed neighboring feed');
+    assert.deepEqual(ids(),rows.slice(0,2).map(r=>r.subId));
+    assert.match(app.$('recentStatus').textContent,/1\/2.*still checking/);
+  }finally{release();await pending;}
+  assert.deepEqual(ids(),rows.map(r=>r.subId));
+  assert.match(app.$('recentStatus').textContent,/partial coverage/);
+  state.extra=[];state.capped=true;
+  const later=Date.now()+3600000;
+  app.window.Date.now=()=>later;
+  A.fgSchedReset(later);
+  await A.loadRecentChecklists();
+  assert.equal(ids().length,3);
+  assert.match(app.$('recentStatus').textContent,/partial coverage/);
+  state.capped=false;
+  await A.loadRecentChecklists();
+  assert.equal(ids().length,4);
+  assert.doesNotMatch(app.$('recentStatus').textContent,/partial coverage/);
 });
 
 test('F1621 actual concurrent Recent acquisition shares live owned work and keeps its completed snapshot reusable',async()=>{
@@ -96463,6 +96629,16 @@ async function borderFixture(report,[name,lat,lng,radii,codes,edges,distances]){
   app=await boot({report,sample:false,storage:{'ebird_home_lat:shared-v1':String(lat),
     'ebird_home_lng:shared-v1':String(lng)},fetch:url=>{
     if(app && /api\.ebird/.test(url)) app.window.__app.fgSchedReset(Date.now());
+    if(state.group2){
+      const site=rows.find(r=>url.includes('/'+r.subnational2Code+'/')||url.includes('/'+r.subnational2Code+'?'));
+      if(state.delayed && url.includes(state.delayed.match))return state.delayed.promise;
+      if(url.includes('ref/hotspot/geo'))return rows.concat([{...rows[0],locId:'L1802999',isPrivate:true,
+        subnational1Code:'US-AZ',subnational2Code:'US-AZ-001'}]);
+      if(site && url.includes('ref/hotspot/'))return [site];
+      if(site && url.includes('/historic/'))return [];
+      if(site && url.includes('product/lists/'))return [{locId:site.locId,subId:site.subId,isoObsDate:site.obsDt,
+        numSpecies:12,loc:{...site,name:site.locName,latitude:site.lat,longitude:site.lng,isHotspot:true}}];
+    }
     if(/tigerweb|geo\.statcan/.test(url)){
       const q=new URL(url).searchParams,ca=url.includes('statcan'),field=ca?'PRUID':'GEOID';
       const members=codes.filter(code=>code.startsWith(ca?'CA':'US'));
@@ -96518,6 +96694,71 @@ async function borderFixture(report,[name,lat,lng,radii,codes,edges,distances]){
   }
   return {app,A,state,select,twitch,today,rows};
 }
+for(const button of ['coldBtn','recentBtn','quickBtn','hotBtn'])test(`F1803 F1804 Blaine retires delayed ${button} on Lower 48 switch`,async t=>{
+  const {app,A,state,rows,select}=await borderFixture('aba',borderCases[1]);
+  t.after(()=>app.window.close());
+  state.group2=true;
+  rows.forEach(r=>Object.assign(r,{numSpeciesAllTime:200,latestObsDt:recentObsStamp(15)}));
+  await select('aba',25);
+  const match=button==='quickBtn'?'ref/hotspot/geo':button==='recentBtn'?'lists/CA-BC-001':'CA-BC-001/historic/';
+  let release;
+  state.delayed={match,promise:new Promise(resolve=>{release=resolve;})};
+  const load=()=>{
+    A.showSection('sec-'+button,{load:false});
+    return button==='quickBtn'?A.loadQuickOuting('home'):A.LOADERS[button].fn();
+  };
+  const pending=load();
+  try{
+    await waitFor(()=>app.state.fetches.some(url=>url.includes(match)),'held '+match);
+    await select('lower48',25);
+    state.delayed=null;
+    const before=app.state.fetches.length;
+    release(button==='quickBtn'?rows:[]);
+    await pending;
+    await load();
+    assert.ok(!app.state.fetches.slice(before).some(url=>url.includes('CA-BC')));
+    const host=app.$(button.replace('Btn','Results'));
+    assert.doesNotMatch(host.textContent,/Border Park 1/);
+    if(button!=='hotBtn')assert.match(host.textContent,/Border Park 0/);
+  }finally{release([]);}
+});
+
+for(const fixture of borderCases) test(`F1802 F1803 F1804 ${fixture[0]} actual local footprints and switches`,async t=>{
+  const [name,,,radii,codes,,distances]=fixture;
+  const {app,A,state,rows,select}=await borderFixture('aba',fixture);
+  t.after(()=>app.window.close());
+  state.group2=true;
+  rows.forEach(r=>Object.assign(r,{numSpeciesAllTime:200,latestObsDt:recentObsStamp(15)}));
+  for(const slug of ['aba','lower48']){
+    for(const radius of name==='Newark'?[15,10,15]:[Math.max(...radii)]){
+      await select(slug,radius);
+      const inside=(limit)=>rows.filter((r,i)=>distances[i]<=limit&&(slug==='aba'||codes[i].startsWith('US')));
+      const expected=inside(Math.min(radius,50/1.609344));
+      const list=(host,key)=>[...app.$(host).querySelectorAll(`[data-${key}]`)].map(n=>n.getAttribute(`data-${key}`)).sort();
+      if(radius===Math.max(...radii)){
+        A.showSection('sec-quickBtn',{load:false});
+        await A.loadQuickOuting('home');
+        assert.deepEqual(list('quickResults','hsloc'),inside(32/1.609344).map(r=>r.locId).sort(),name+' '+slug+' Nearby');
+      }
+      for(const button of ['coldBtn','recentBtn']){
+        const cold=button==='coldBtn',before=app.state.fetches.length;
+        A.showSection('sec-'+button,{load:false});
+        await A.LOADERS[button].fn();
+        const reads=app.state.fetches.slice(before).filter(u=>cold?u.includes('/historic/'):u.includes('/product/lists/'));
+        assert.ok(!app.state.fetches.slice(before).some(url=>url.includes('US-AZ-001')));
+        const allowed=expected.map(r=>r.subnational2Code);
+        assert.ok(reads.every(url=>allowed.some(c=>url.includes('/'+c+'?')||url.includes('/'+c+'/'))));
+        if(slug==='aba' && !state[button]){
+          assert.equal(reads.length,expected.length*(cold?7:1));
+          state[button]=true;
+        }
+        assert.deepEqual(cold?list('coldResults','hsloc'):list('recentResults','recent-sub'),
+          expected.map(r=>cold?r.locId:r.subId).sort(),name+' '+slug+' '+button+' '+radius+' '+app.$(cold?'coldStatus':'recentStatus').textContent);
+      }
+    }
+  }
+});
+
 for(const fixture of borderCases) for(const slug of ['aba','lower48']){
   const [name,lat,lng,radii,codes,edges,distances]=fixture;
   test(`F1800 F1762 ${name} ${slug} actual feeds and rendered results`,{timeout:120000},async t=>{

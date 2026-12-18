@@ -6397,7 +6397,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.46.0';
+      var APP_VERSION = '2.47.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -18868,7 +18868,7 @@
           var code = codes[0];
           if (codes.length !== 1 || !/^(?:US-[A-Z]{2}-\d{3}|CA-[A-Z]{2}-[A-Z0-9]+)$/.test(code)
               || publicEvidenceMembership(place, { effectiveRegion: code }).state !== 'inside'
-              || place.locationPrivate || place.location_private) {
+              || megaLocationPrivate(place) || sourceCoordinatesWithheld(place)) {
             uncertain.add(place.locId); unresolved++; return;
           }
           var previous = byId.get(place.locId);
@@ -23845,6 +23845,7 @@
         var home = anchorPoint(), range = DAY_TRIP_RANGES[bandId], cfg = await loadTravelZones();
         function check() { if (!workCurrent(work)) throw queueCancelledError(work); }
         check();
+        if (!Number.isFinite(cfg.mph) || cfg.mph <= 0) throw new Error('Travel speed unavailable.');
         var cap = BL.travelHoursMaxStraightMi(cfg, range.max);
         var envelope = Number.isFinite(cap) ? cap : BL.travelHoursMaxStraightMi(cfg,range.min);
         var geo = await resolveLocalAcquisitionContext(home,envelope,{key:dayTierContextKey(bandId),current:work.current});
@@ -23855,7 +23856,7 @@
         if (!area || !area.parents.includes(geo.stateCode)) throw new Error('Travel area could not be verified.');
         var partial = area.failed || geo.state === 'partial', places = [], loaded = 0, done = 0;
         var parents = area.parents.filter(function (parent) {
-          return scope.effectiveRegion !== 'lower48' || /^US-/.test(parent) && !/^US-(AK|HI)$/.test(parent);
+          return memberParent(parent,scope);
         });
         await pool(parents,2,async function (parent) {
           check();
@@ -23883,7 +23884,7 @@
         directory.places.forEach(function (entry,id) {
           var p = entry.place, mi = haversineMi(home.lat,home.lng,p.lat,p.lng);
           var hours = BL.travelRoundTripH(cfg,BL.travelEffectiveMi(cfg,mi,home.lat,home.lng,p.lat,p.lng));
-          if (!(hours >= range.min && hours < range.max)) return;
+          if (!Number.isFinite(hours) || !(hours >= range.min && hours < range.max)) return;
           selected.set(id,entry);
           counties.add(entry.code);
         });
@@ -30708,12 +30709,15 @@
           return counts.get(b) - counts.get(a) || a.localeCompare(b);
         })[0];
       }
-      function localChecklistRows(work) {
+      function localChecklistRows(work, progress) {
         var button = work.localChecklistButton;
         var key = localChecklistOwnerKey(button), entry = _localChecklistEntry;
         if (entry && entry.key === key && Date.now() - entry.at < CHASE_TTL_MS
-            && (entry.complete || workCurrent(entry.work))) return entry.promise;
-        entry = { key: key, at: Date.now(), work: work, complete: false, paths: [] };
+            && (entry.complete || entry.pending && workCurrent(entry.work))) {
+          if (entry.pending && progress) entry.progress = progress;
+          return entry.promise;
+        }
+        entry = { key: key, at: Date.now(), work: work, complete: false, pending:true, progress:progress, paths: [] };
         _localChecklistEntry = entry;
         var anchor = localChecklistAnchor(button);
         var radius = Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI);
@@ -30724,7 +30728,7 @@
           return _localChecklistEntry === entry && key === localChecklistOwnerKey(button)
             && workCurrent(work);
         }
-        function finish() {
+        function snapshot() {
           if (!current()) throw queueCancelledError(work);
           var seen = new Map(), conflicts = new Set();
           result.forEach(function (row) {
@@ -30734,9 +30738,13 @@
             seen.set(row.subId, row);
           });
           conflicts.forEach(function (sub) { seen.delete(sub); source.state = 'partial'; });
-          result = Array.from(seen.values());
-          result._localChecklist = source;
-          result._feedFailed = source.state !== 'complete';
+          var rows = Array.from(seen.values());
+          rows._localChecklist = Object.assign({},source);
+          rows._feedFailed = source.state !== 'complete';
+          return rows;
+        }
+        function finish() {
+          result = snapshot();
           entry.rows = result;
           entry.complete = source.state === 'complete';
           return result;
@@ -30759,34 +30767,46 @@
             var plan = localPublicCountyPlan(places, context);
             source.plan = plan;
             source.total = plan.counties.length;
+            source.settled = 0;
             source.state = context.state === 'partial' || plan.unresolved ? 'partial' : 'complete';
             return pool(plan.counties, 2, function (county) {
               if (!current()) throw queueCancelledError(work);
               var feed = { path: 'product/lists/' + county,
                 params: { maxResults: BL.CONST.CONVOY_MAX_RESULTS } };
-              entry.paths.push(BL.requestUrl(feed));
-              return ebird(BL.requestUrl(feed), false, false, false, work).then(function (rows) {
+              var path = BL.requestUrl(feed);
+              entry.paths.push(path);
+              var request = ebird(path, false, false, false, work);
+              return request.then(function (rows) {
                 if (!current()) throw queueCancelledError(work);
+                if ((!Array.isArray(rows) || rows.length >= BL.CONST.CONVOY_MAX_RESULTS)
+                    && _ebCache[path] && _ebCache[path].p === request) delete _ebCache[path];
                 if (!Array.isArray(rows)) throw new Error('County checklists unavailable');
                 source.loaded++;
                 if (rows.length >= BL.CONST.CONVOY_MAX_RESULTS) source.state = 'partial';
                 rows.forEach(function (row) {
                   var loc = row && row.loc, sub = row && (row.subId || row.subID);
-                  if (!loc || loc.isHotspot !== true || row.locationPrivate || loc.locationPrivate
-                      || row.location_private || loc.location_private) return;
+                  if (!loc || loc.isHotspot == null) { source.state = 'partial'; return; }
+                  if (loc.isHotspot !== true || megaLocationPrivate(row) || megaLocationPrivate(loc)
+                      || sourceCoordinatesWithheld(row) || sourceCoordinatesWithheld(loc)) return;
                   var id = row.locId, latitude = loc.latitude, longitude = loc.longitude;
                   if (typeof sub !== 'string' || !/^S\d+$/.test(sub)
                       || row.subID && row.subID !== sub || !id || loc.locId !== id
                       || row.locID && row.locID !== id
                       || loc.locID && loc.locID !== id
                       || !Number.isFinite(latitude) || !Number.isFinite(longitude)
+                      || [row.lat,row.latitude].some(function (v) {return v != null && v !== latitude;})
+                      || [row.lng,row.lon,row.longitude,loc.lon].some(function (v) {return v != null && v !== longitude;})
                       || loc.lat != null && loc.lat !== latitude || loc.lng != null && loc.lng !== longitude
                       || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
                     source.state = 'partial'; return;
                   }
                   var evidence = Object.assign({}, loc, row, {loc: undefined,
                     lat: latitude, lng: longitude});
-                  if (publicEvidenceMembership(evidence, {effectiveRegion: county}).state !== 'inside') {
+                  var registered = plan.places.get(id);
+                  if (plan.uncertain.has(id) || registered && (registered.code !== county
+                      || registered.place.lat !== latitude || registered.place.lng !== longitude)
+                      || publicEvidenceMembership(loc, {effectiveRegion:county}).state !== 'inside'
+                      || publicEvidenceMembership(evidence, {effectiveRegion: county}).state !== 'inside') {
                     source.state = 'partial'; return;
                   }
                   if (publicEvidenceMembership(evidence, context.scope).state !== 'inside'
@@ -30801,6 +30821,11 @@
               }).catch(function (error) {
                 if (!current() || error && error.queueCancelled) throw error;
                 source.state = 'partial';
+              }).then(function () {
+                if (!current()) throw queueCancelledError(work);
+                source.settled++;
+                if (entry.progress && source.settled < source.total && result.length)
+                  entry.progress(snapshot(),source.settled,source.total);
               });
             }).then(function () {
               if (source.total && !source.loaded) source.state = 'failed';
@@ -30810,7 +30835,7 @@
           if (!current() || error && error.queueCancelled) throw error;
           source.state = 'failed';
           return finish();
-        });
+        }).finally(function () {entry.pending=false; entry.progress=null;});
         return entry.promise;
       }
       function qualifyLocalChecklists(lists, work, mode) {
@@ -31478,13 +31503,13 @@
         }
         return ensurePatchScope(scope).then(function () {
           if (!current()) return;
-          var promise = localWork ? localChecklistRows(localWork) : recentLists();
+          var promise = localWork ? localChecklistRows(localWork,progress) : recentLists();
           var state = localWork ? null : _listsProgress;
           if (state) state.listeners.push(progress);
           return promise.then(function (lists) {
             if (!current()) return;
             var source = lists._localChecklist;
-            progress(lists, state ? state.total : source ? source.loaded : 0,
+            progress(lists, state ? state.total : source ? source.settled || 0 : 0,
               state ? state.total : source ? source.total : 0);
             var evidence = checklistScopeEvidence(lists, scope);
             if (!evidence.rows.length && !evidence.incomplete) {
@@ -34687,11 +34712,17 @@
         }
         function paint(hs, freshness) {
           if (!current()) return Promise.resolve(null);
+          var places = hs || [];
+          if (localMajor(scopeOwner)) places = places.filter(function (row) {
+            return row && row.locId && !megaLocationPrivate(row) && !sourceCoordinatesWithheld(row)
+              && Number.isFinite(row.lat) && Number.isFinite(row.lng)
+              && haversineMi(a.lat,a.lng,row.lat,row.lng) * BL.CONST.KM_PER_MI <= QUICK_OUTING_SCAN_KM;
+          });
           var withheld = getReport().isRarityTracker
-            ? (hs || []).length - publicEvidenceRows(hs || [], scopeOwner).length : 0;
+            ? (hs || []).length - publicEvidenceRows(places, scopeOwner).length : 0;
           var coverage = withheld ? ' \u00b7 ' + withheld
             + ' outside or unverifiable in ' + scopeOwner.label + ' withheld; local scan, not area-wide' : '';
-          var top = buildQuickOuting(hs || [],
+          var top = buildQuickOuting(places,
             [{ name: a.name, lat: a.lat, lng: a.lng }], scopeOwner);
           freshness = (freshness || '') + coverage;
           results.setAttribute('data-quick-context', cacheKey);
@@ -50458,7 +50489,7 @@
           && isFinite(at) && at <= Date.now()
           && new Date(stamp.slice(0,10) + 'T12:00:00Z').toISOString().slice(0,10) === stamp.slice(0,10);
       }
-      function localHistorySource(button, work, force, onProgress) {
+      function localHistorySource(button, work, force, onProgress, onCovered) {
         var key = localHistoryOwnerKey(button), entry = _localHistoryEntries.get(key);
         if (!force && entry && Date.now() - entry.at < CHASE_TTL_MS
             && (entry.complete || entry.pending && workCurrent(entry.work))) return entry.promise;
@@ -50557,12 +50588,13 @@
                       var path = 'data/obs/' + county + '/historic/' + date.getFullYear()
                         + '/' + (date.getMonth()+1) + '/' + date.getDate()
                         + '?detail=full&maxResults=' + TOD_DAY_MAX;
-                      return read(path, true).then(function (rows) {
+                      // Visible Cold history is interactive; keep Busy enrichment in its existing lane.
+                      return read(path, button !== 'coldBtn').then(function (rows) {
                         if (rows.length >= TOD_DAY_MAX || rows.some(function (row) {
                           return !row || String(row.obsDt || '').slice(0,10) !== day;
                         })) {
                           result.state = 'partial';
-                          return rows.length >= TOD_DAY_MAX ? null : invalidate(path);
+                          return invalidate(path);
                         }
                         result.days++;
                         var byId = new Map(meta.map(function (row) { return [row.locId,row]; }));
@@ -50602,6 +50634,8 @@
                       });
                     });
                   }, missing ? invalidate('ref/hotspot/' + county + '?fmt=json') : Promise.resolve());
+                }).then(function () {
+                  if (current() && onCovered && settled < planned && result.covered.size) onCovered(result);
                 }).catch(function (error) {
                   if (!current() || error && error.queueCancelled) throw error;
                   result.state = 'partial';
@@ -50726,6 +50760,21 @@
           + '<a href="https://www.statcan.gc.ca/en/reference/licence" target="_blank" rel="noopener">'
           + 'Statistics Canada, 2021 Census digital boundary files</a>.</p>';
         setSectionNote($(cold ? 'coldPanel' : 'hotPanel'),historyNote,false);
+        function coldProjection(source) {
+          var meta = source.meta.filter(function (site) {
+            return source.covered.has(site.locId) && localHistoryBaselineKnown(site);
+          });
+          return computeHotspots(source.recent,meta,anchor,[anchor],scope,
+            {radius:source.radius,local:true,visits:Object.create(null)});
+        }
+        function preview(source) {
+          var ids = new Map();
+          source.meta.forEach(function (row) {
+            ids.set(row.locId,ids.has(row.locId) ? null : row);
+          });
+          var partial = coldProjection(Object.assign({},source,{meta:Array.from(ids.values()).filter(Boolean)}));
+          if (ratedColdRows(partial).length) renderCold(own(partial));
+        }
         work.promise = zcGet(cacheKey).then(function (cached) {
           if (!workCurrent(work)) throw queueCancelledError(work);
           if (cached && cached.kind === 'local-history-v1' && cached.at > 0 && cached.at <= Date.now()
@@ -50733,7 +50782,7 @@
               && cached.scope === scope.cacheIdentity) {
             retained = own(cached); paint(retained);
           }
-          return localHistorySource(button,work,opts.force,progress);
+          return localHistorySource(button,work,opts.force,progress,cold ? preview : null);
         }).then(function (source) {
           if (!workCurrent(work)) throw queueCancelledError(work);
           progress('Qualifying dated public evidence',0,0,7);
@@ -50742,16 +50791,12 @@
             paint(retained || empty, source);
             return retained || empty;
           }
-          var known = source.meta.filter(localHistoryBaselineKnown);
-          var result = computeHotspots(source.recent,cold ? known.filter(function (site) {
-            return source.covered.has(site.locId);
-          }) : source.meta,anchor,[anchor],scope,
-            cold ? {radius:source.radius,local:true,visits:Object.create(null)} : null);
+          var result = cold ? coldProjection(source) : computeHotspots(source.recent,source.meta,anchor,[anchor],scope,null);
           result.busy = []; result.busyState = {at:Date.now(),partial:source.state!=='complete'};
           own(result);
           if (cold) {
             var coldSource = Object.assign({},source);
-            if (known.length !== source.meta.length && coldSource.state === 'complete') coldSource.state = 'partial';
+            if (source.baselineUnknown && coldSource.state === 'complete') coldSource.state = 'partial';
             coldSource.qualified = ratedColdRows(result).length;
             if (coldSource.state !== 'complete' && !coldSource.qualified && retained) result = retained;
             paint(result,coldSource);
