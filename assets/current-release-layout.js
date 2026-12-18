@@ -494,6 +494,18 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       await A.loadUnifiedMigration();
       check(document.querySelectorAll('#bcBody .birdcast-destination').length===2,'F1617 county comparison');
       fits('F1617 saved county BirdCast history');
+      A.showSection('sec-surgeBtn',{load:false});
+      A.renderSurge([],[],[],[],[],{observations:'ok',mega:'unavailable',birdcast:'unavailable',
+        leaderboard:'unavailable',hotspots:'unavailable',foy:'unavailable',favorites:'notApplicable',
+        mass:'partial',massSource:{coverage:'8/35 county-days',loadingErrors:[]},
+        ppte:'partial',ppteSource:{coverage:'3 checklists excluded: multiple observers without a shared party identity.',loadingErrors:[]}});
+      fits('F1755 limited ABA Bird Gen');
+      A.showInfoSheet('bird-gen-feed',{});
+      const sources=document.querySelector('#birdGenSourceStatus details');
+      sources.open=true;
+      check(sources.textContent.includes('3 checklists excluded') && sources.scrollWidth<=sources.clientWidth+1,
+        'F1755 limited coverage fits expanded Info');
+      document.querySelector('#appSheet .sheetclose').click();
     } finally {
       if(release) release([]);
       A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');

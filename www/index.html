@@ -14818,37 +14818,43 @@
             return lists.get(b).length - lists.get(a).length || a.localeCompare(b);
           });
           if (subs.length > CKL_EVID_MAX) partial = true;
+          var unknownParties=0, missingDetails=0, failedDetails=0;
           await pool(subs.slice(0,CKL_EVID_MAX),CKL_EVID_CONC,async function (sub) {
             check();
+            var detail;
             try {
-              var detail = await ebird('product/checklist/view/' + sub,false,!!force,!!force,work);
-              check();
-              if (!detail || detail.subId !== sub || detail.subID && detail.subID !== sub
-                  || megaLocationPrivate(detail) || sourceCoordinatesWithheld(detail)
-                  || !Number.isSafeInteger(detail.numObservers) || detail.numObservers < 1
-                  || !Array.isArray(detail.obs)) throw new Error('Missing party evidence');
-              var group = typeof detail.groupId === 'string' && detail.groupId.trim();
-              if (!group && detail.numObservers !== 1) throw new Error('Unknown party');
-              lists.get(sub).forEach(function (row) {
-                var loc = detail.loc;
-                if (detail.locId !== row.locId || detail.obsDt !== row.obsDt
-                    || detail.subnational1Code !== row.subnational1Code
-                    || !String(row.userDisplayName || '').trim() || detail.userDisplayName !== row.userDisplayName
-                    || loc && (megaLocationPrivate(loc) || sourceCoordinatesWithheld(loc)
-                      || loc.locId !== row.locId || loc.latitude !== row.lat || loc.longitude !== row.lng)
-                    || !detail.obs.some(function (obs) {
-                      return obs.obsId === row.obsId && obs.speciesCode === row.speciesCode
-                        && !sourceCoordinatesWithheld(obs) && (obs.present === true
-                          || /^[1-9]\d*$/.test(obs.howManyStr));
-                    })) { partial = true; return; }
-                admit(row,group ? 'group:' + group : 'solo:' + sub);
-              });
+              detail = await ebird('product/checklist/view/' + sub,false,!!force,!!force,work);
             } catch (error) {
               check();
               if (error.queueCancelled) throw error;
-              result.loadingErrors.push({stage:'qualification',reason:'Public party detail unavailable'});
+              failedDetails++;
+              return;
             }
+            check();
+            if (!detail || detail.subId !== sub || detail.subID && detail.subID !== sub
+                  || megaLocationPrivate(detail) || sourceCoordinatesWithheld(detail)
+                  || !Number.isSafeInteger(detail.numObservers) || detail.numObservers < 1
+                  || !Array.isArray(detail.obs)) { missingDetails++; return; }
+            var group = typeof detail.groupId === 'string' && detail.groupId.trim();
+            if (!group && detail.numObservers !== 1) { unknownParties++; return; }
+            lists.get(sub).forEach(function (row) {
+              var loc = detail.loc;
+              if (detail.locId !== row.locId || detail.obsDt !== row.obsDt
+                  || detail.subnational1Code !== row.subnational1Code
+                  || !String(row.userDisplayName || '').trim() || detail.userDisplayName !== row.userDisplayName
+                  || loc && (megaLocationPrivate(loc) || sourceCoordinatesWithheld(loc)
+                    || loc.locId !== row.locId || loc.latitude !== row.lat || loc.longitude !== row.lng)
+                  || !detail.obs.some(function (obs) {
+                    return obs && obs.obsId === row.obsId && obs.speciesCode === row.speciesCode
+                      && !sourceCoordinatesWithheld(obs) && (obs.present === true
+                        || /^[1-9]\d*$/.test(obs.howManyStr));
+                  })) { partial = true; return; }
+              admit(row,group ? 'group:' + group : 'solo:' + sub);
+            });
           });
+          if (unknownParties || missingDetails) partial=true;
+          if (failedDetails) result.loadingErrors.push({stage:'acquisition',
+            reason:failedDetails+' checklist request'+(failedDetails===1 ? '' : 's')+' failed'});
         }
         check();
         result.hotspots = Array.from(sites.values());
@@ -14856,6 +14862,9 @@
         result.state = !loaded ? 'failed' : partial || result.loadingErrors.length ? 'partial' : 'ok';
         result.coverage = 'Saved base · ' + radius.toFixed(1) + ' mi · ' + loaded + '/' + feeds.length
           + (rarity ? ' county notable feeds; up to ' + CKL_EVID_MAX + ' public checklist details.'
+            + (unknownParties ? ' '+unknownParties+' checklist'+(unknownParties===1 ? '' : 's')
+              +' excluded: multiple observers without a shared party identity.' : '')
+            + (missingDetails ? ' '+missingDetails+' excluded for insufficient public evidence.' : '')
             : ' county-days; latest per species, not maxima. Two counts of at least ' + MASS_ALERT_COUNT
               + ' required. No arrival or Sensitive coverage.');
         return projectLocalEvents(kind,result,scope);
@@ -55565,8 +55574,13 @@
                     : key === 'foy' && states[key] === 'failed' && sourceState
                       ? sourceState.foyError || '' : '';
               var kinds = Object.keys(SURGE_CATEGORY_SOURCES).filter(function (kind) {
+                if (getReport().isRarityTracker && (kind==='sensitive' || kind==='cascade' && key==='observations')) return false;
                 return SURGE_CATEGORY_SOURCES[kind].indexOf(key) >= 0;
               }).sort(function (a, b) { return SURGE_KINDS[a].priority - SURGE_KINDS[b].priority; });
+              var local=getReport().isRarityTracker && sourceState
+                && (key==='ppte' || key==='mass') && sourceState[key+'Source'];
+              if (local && local.coverage) detail=[local.coverage,detail].filter(Boolean).join(' ');
+              var errorLabel=local ? 'Loading error' : 'Loading error; usable results retained';
               var icons = kinds.map(function (kind) {
                 var alert = SURGE_KINDS[kind];
                 return '<span data-source-kind="' + kind + '" title="' + esc(alert.word) + '">'
@@ -55575,8 +55589,8 @@
               return '<li data-source-status="' + key + '"><span class="surgesourceicons" aria-hidden="true">'
                 + icons + '</span> ' + esc(SURGE_SOURCE_LABELS[key]) + ': '
                 + (health.errors.length && !health.pending && group !== 'failed' && group !== 'incomplete'
-                  ? 'Loading error; usable results retained' : { failed: 'Failed',
-                  incomplete: states[key] === 'partial' ? health.errors.length ? 'Loading error; usable results retained' : 'Loaded'
+                  ? errorLabel : { failed: 'Failed',
+                  incomplete: states[key] === 'partial' ? health.errors.length ? errorLabel : local ? 'Limited coverage' : 'Loaded'
                     : states[key] === 'stale' ? 'Saved evidence; not refreshed' : 'Incomplete',
                   pending: 'Loading',
                   blocked: 'Not requested; saved base does not reach this region',
@@ -55597,7 +55611,7 @@
                     && sourceState.massSource.source === 'highCountPage' && sourceState.massCoverage
                   ? '<details data-source-coverage><summary>Coverage details</summary>'
                     + esc(sourceState.massCoverage) + '</details>' : '')
-                + (group === 'failed' || group === 'incomplete' || health.errors.length && !health.pending
+                + (group === 'failed' || group === 'incomplete' && !(local && states[key]==='partial') || health.errors.length && !health.pending
                     || key === 'mass' && sensitiveHistoryStatus()
                   ? ' <button type="button" class="surgeretry" data-source-retry="' + key
                     + '" aria-label="' + (health.errors.length || key === 'mass' && sensitiveHistoryStatus() ? 'Retry' : 'Refresh') + ' only '
@@ -58785,6 +58799,11 @@
             + surgeCountHtml([], sourceStates, sourceState && sourceState.pendingSources, sourceState)
             + (sourcesLoading
             ? '<div class="status" role="status" data-surge-loading>Loading Bird Gen sources\u2026 Available alerts appear as checks finish.</div>'
+            : getReport().isRarityTracker && !surgeSourcesComplete(sourceStates)
+            ? '<div class="status">'+(Object.values(sourceStates).some(function (state) { return state==='ok' || state==='partial'; })
+                ? 'No qualifying alerts in the reports checked. ' : 'No current alert results available. ')
+              + (Object.values(sourceStates).includes('partial') ? 'Limited coverage. ' : '')
+              + 'See Info for source status.</div>'
             : surgeSourcesComplete(sourceStates)
             ? !personalListEvidence().complete
               ? '<div class="status">Personal history is unavailable or incomplete; no independent bird alerts were found in the loaded sources.</div>'

@@ -84,6 +84,7 @@
       "reportNote": "The archived Markdown report below still presents separate crowd, cascade and hotspot tables. Chronology-first ordering, CELEBRITY and TOP PATCH describe the Bird Chaser app, whose current UI is the product.",
       "summary": "News and discoveries from current bird reports, migration evidence, personal discoveries and public patches. Category explanations below describe why each alert qualifies.",
       "inputs": [
+        "In ABA and Lower 48, limited coverage includes checked samples, not a complete search. Patagonia excludes multi-observer checklists without a shared party ID because they cannot prove independent visits. This is not a failed download.",
         "the region's ABA Code 3+ snapshot, refreshed lazily after the initial render frame and priority observation requests are queued",
         "county recent + notable feeds",
         "the region's Top 100 board",

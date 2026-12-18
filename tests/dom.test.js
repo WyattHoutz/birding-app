@@ -95373,6 +95373,8 @@ async function majorEventFixture(canadian,report) {
     const sub=url.match(/checklist\/view\/(S\d+)/)?.[1];
     if(sub) {
       const detail=details.get(sub);
+      if(state.failedDetails?.has(sub))return {__status:403};
+      if(state.unidentified?.has(sub))return {...detail,numObservers:2};
       if(state.shared) return {...detail,groupId:'G1',numObservers:2};
       if(state.forged) return {...detail,obs:[]};
       return detail;
@@ -95404,8 +95406,49 @@ async function majorEventFixture(canadian,report) {
       }
     }
   }
-  return {...fixture,observations};
+  return {...fixture,observations,details};
 }
+
+test('F1755 ABA Bird Gen distinguishes unknown parties from failed reads and verified zero',async t=>{
+  const {app,state,observations,details}=await majorEventFixture(false,'aba'),A=app.window.__app;
+  t.after(()=>app.window.close());
+  for(const row of observations.filter(r=>r.speciesCode==='snogoo'&&r.subId.endsWith('3'))){
+    const obsId=row.obsId+'1',speciesCode='verfly';
+    details.get(row.subId).obs.push({obsId,speciesCode,present:true});
+    observations.push({...row,obsId,speciesCode,comName:'Vermilion Flycatcher'});
+  }
+  const subs=[...details.keys()];
+  A.showSection('sec-surgeBtn',{load:false});
+  async function read(unknown,failed){
+    if(app.$('appSheet')?.hidden===false)app.$('appSheet').querySelector('.sheetclose').click();
+    state.unidentified=new Set(subs.slice(0,unknown));
+    state.failedDetails=new Set(subs.slice(8-failed));
+    A.fgWindowReset();A.fgSchedReset(Date.now());
+    const result=await A.loadPpteAlertSource(true,()=>true);
+    assert.equal(result.state,'partial');
+    assert.equal(result.loadingErrors.length,failed ? 1 : 0,'one message per failure reason');
+    A.renderSurge([],[],[],[],[],{observations:'ok',mega:'unavailable',birdcast:'unavailable',
+      leaderboard:'unavailable',hotspots:'unavailable',foy:'unavailable',favorites:'notApplicable',
+      ppte:result.state,ppteSource:result,ppteRows:result.rows,mass:'partial',
+      massSource:{source:'local-mass',coverage:'8/35 county-days',loadingErrors:[]}},[],[],[]);
+    const root=surgeSourceRoot(app);
+    const info=root.querySelector('[data-source-status="ppte"]');
+    assert.match(info.textContent,new RegExp(unknown+' checklist.*party identity'));
+    assert.doesNotMatch(info.textContent,/usable results retained/);
+    assert.equal(!!info.querySelector('[data-source-retry]'),!!failed);
+    assert.equal(!!app.$('surgeResults').querySelector('[data-source-retry="ppte"]'),!!failed);
+    assert.match(root.querySelector('[data-source-status="mass"]').textContent,/8\/35 county-days/);
+    assert.doesNotMatch(root.querySelector('[data-source-status="mass"]').textContent,/Supports: MASS FLOCK, SENSITIVE/);
+    assert.match(root.querySelector('.surgesourcemeter').textContent,/3 of 8 loaded.*2 with limited coverage.*5 unavailable/);
+    if(!failed)assert.doesNotMatch(root.textContent,/Loading error/i);
+    return result;
+  }
+  await read(3,0);
+  assert.equal((await read(8,0)).rows.length,0);
+  assert.match(app.$('surgeResults').textContent,/No qualifying alerts.*limited coverage/i);
+  await read(3,2);
+  assert.match(surgeSourceRoot(app).querySelector('[data-source-status="ppte"]').textContent,/2 checklist requests failed/);
+});
 
 test('F1612 F1613 bounded public party and daily count history respect selected area and saved base',async()=>{
   for(const [canadian,report] of [[false,'aba'],[true,'aba'],[true,'lower48']]){
