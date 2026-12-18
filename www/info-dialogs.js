@@ -338,15 +338,20 @@
   function birdGenContext(context, escapeHtml) {
     context = context || {};
     var n = Math.max(0, Number(context.count) || 0);
-    var count = n ? n + ' active alert' + (n === 1 ? '' : 's') : 'no active alerts';
-    var mega = context.megaAge
+    var count = n ? n + ' active alert' + (n === 1 ? '' : 's')
+      : escapeWith(escapeHtml, context.empty || 'no active alerts');
+    var mega = context.megaState && context.megaState !== 'ok'
+      ? ' Mega snapshot ' + escapeWith(escapeHtml, ({notApplicable:'not applicable',
+        notLoaded:'not yet loaded',partial:'incomplete'})[context.megaState] || context.megaState) + '.'
+      : context.megaAge
       ? ' Mega snapshot ' + escapeWith(escapeHtml, context.megaAge) + '.'
       : ' No mega snapshot loaded.';
     var coverage = context.massCoverage;
     if (coverage && /candidate species|daily samples/i.test(coverage)) {
       coverage = 'Retained evidence from an older sampled source; current-page coverage not verified';
     }
-    return '<p><b>Current feed:</b> ' + count + '.' + mega + '</p>'
+    return '<p data-feed-context><b>Current feed:</b> ' + count + '.'
+      + (context.limited ? ' Limited coverage.' : '') + mega + '</p>'
       + (coverage ? '<p><b>Mass flock coverage:</b> ' + escapeWith(escapeHtml, coverage)
         + '. Regional maxima are not exhaustive and can hide other flocks; large counts do not'
         + ' by themselves establish seasonal rarity.</p>' : '');

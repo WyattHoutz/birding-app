@@ -500,6 +500,9 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         mass:'partial',massSource:{coverage:'8/35 county-days',loadingErrors:[]},
         ppte:'partial',ppteSource:{coverage:'3 checklists excluded: multiple observers without a shared party identity.',loadingErrors:[]}});
       fits('F1755 limited ABA Bird Gen');
+      check(/Checked: Recent.*Limited: Mass.*Patagonia/.test(
+        document.querySelector('#surgeResults [data-checked-reports]')?.textContent),
+        'F1757 name checked and limited reports above empty results');
       A.showInfoSheet('bird-gen-feed',{});
       const sources=document.querySelector('#birdGenSourceStatus details');
       sources.open=true;
@@ -720,6 +723,43 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         out[out.length-1].localTrip=trip;
       }finally{if(releaseHistory)releaseHistory();window.Date.now=now;}
     }finally{A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');}
+  }
+  {
+    const native=window.Capacitor,fetch=window.fetch,now=Date.now;
+    const point={lat:49.28,lng:-123.12,label:'Canadian travel base'};
+    try {
+      A.setActiveReport('aba');
+      await A.saveTempHome(point);
+      A.showSection('sec-wxBtn',{load:false});
+      window.Date.now=()=>Date.parse('2026-12-18T05:00:00Z');
+      window.Capacitor={...native,Plugins:{...native?.Plugins,FullReport:{
+        baseTimeZone:async()=>({...point,country:'CA',zone:'America/Vancouver'})
+      }}};
+      window.fetch=async function(request,options){
+        const url=String(request);
+        if(url.includes('api.open-meteo.com'))return Response.json({timezone:'America/Vancouver',
+          daily_units:{time:'iso8601',temperature_2m_min:'°C',temperature_2m_max:'°C',precipitation_probability_max:'%'},
+          daily:{time:['2026-12-17','2026-12-18'],temperature_2m_min:[0,-12],temperature_2m_max:[10,12],
+            precipitation_probability_max:[100,0]}});
+        if(/tigerweb.+\/5\/query/.test(url))return Response.json({features:[]});
+        if(/statcan.+\/4\/query/.test(url))return Response.json({type:'FeatureCollection',features:[{
+          type:'Feature',properties:{CDUID:'5915',CDNAME:'Greater Vancouver',PRUID:'59'},
+          geometry:{type:'Polygon',coordinates:[[[-123.3,49.1],[-123,49.1],[-123,49.4],[-123.3,49.4],[-123.3,49.1]]]}
+        }]});
+        return fetch.call(this,request,options);
+      };
+      await A.LOADERS.wxBtn.fn();
+      check(document.querySelector('#wxForecast a[href="https://open-meteo.com/"]'),
+        'F1624 Canadian source: '+document.getElementById('wxStatus').textContent);
+      const weather=scan('F1624 Canadian forecast');
+      check(weather.over<=.5&&weather.docScrollW<=innerWidth+.5
+        &&!['items','small','clipped','midword','crushed'].some(key=>(weather[key]||[]).length),
+        'F1624 forecast must fit: '+JSON.stringify(weather));
+      out[out.length-1].canadianForecast=weather;
+    }finally{
+      window.Date.now=now;window.Capacitor=native;window.fetch=fetch;
+      await A.clearTempHome('layout');A.setActiveReport('wa');
+    }
   }
   return out;
 };

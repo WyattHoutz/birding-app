@@ -111,6 +111,7 @@
       "summary": "Whether today's weather and tide favour going out, for the region's home coordinate.",
       "inputs": [
         "NOAA forecast (US only)",
+        "In Canada, the installed app checks the saved Home or Temp Home against Apple and Statistics Canada boundaries. Open-Meteo receives coordinates rounded to two decimals for two local forecast days. Daily low, high and precipitation probability use the returned time zone, not the phone clock.",
         "NOAA tides for the region's station"
       ],
       "how": [
@@ -120,7 +121,8 @@
         "The last window of the day runs past midnight and is kept — an overnight incoming tide is exactly when the good shorebird chases happen."
       ],
       "limits": [
-        "Tides need a NOAA station id; inland regions leave it blank and get no tide table."
+        "Tides need a NOAA station id; inland regions leave it blank and get no tide table.",
+        "Canadian forecasts require a matching time zone and complete values. Each device allows one request per minute and eight per rolling 24 hours, including failed reads. No tide table is inferred from Canadian weather."
       ]
     },
     "dueBackBtn": {

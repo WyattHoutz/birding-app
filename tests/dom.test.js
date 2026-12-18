@@ -94626,7 +94626,7 @@ async function localCountyControl(options={}) {
 }
 
 async function majorHistoryFixture(options={}) {
-  const canadian=!!options.canadian,point=canadian?{lat:49.02,lng:-122.75}:{lat:45.62,lng:-122.66};
+  const canadian=!!options.canadian,point=options.paired?{lat:47.75,lng:-122.16}:canadian?{lat:49.02,lng:-122.75}:{lat:45.62,lng:-122.66};
   const counties=canadian?['CA-BC-GV','US-WA-073']:['US-WA-011','US-OR-051'];
   const state={hold:null,failed:false,capped:false,wrongDay:false,unknown:false,shallow:false,
     empty:false,forged:false,missingRegistry:false,poison:false,currentShallow:false,
@@ -94680,7 +94680,7 @@ async function majorHistoryFixture(options={}) {
           ?boundary:{type:'FeatureCollection',features:[]};
       }
       if(options.solar&&url.includes('/recent/notable')) return state.noNotable?{}:[];
-      if(/ref\/hotspot\/geo/.test(url)) return state.empty?[]:sites;
+      if(/ref\/hotspot\/geo/.test(url)) return state.empty?[]:sites.concat(state.extraPlaces||[]);
       const registry=url.match(/ref\/hotspot\/((?:US|CA)-[^?]+)/);
       if(registry) return state.missingRegistry?[]:sites.filter(site=>site.subnational2Code===registry[1])
         .map(site=>({...site,...(state.unknown||state.mixed&&site===sites[0]?{latestObsDt:''}:{}),
@@ -94688,7 +94688,7 @@ async function majorHistoryFixture(options={}) {
       const historic=url.match(/data\/obs\/([^/]+)\/historic\/(\d+)\/(\d+)\/(\d+)/);
       if(historic) {
         if(state.hold) await state.hold;
-        if(state.failed) throw new Error('Synthetic history unavailable');
+        if(state.failed||state.failedCounty===historic[1]) throw new Error('Synthetic history unavailable');
         if(state.badShape) return {};
         const site=sites.find(place=>place.subnational2Code===historic[1]);
         if(options.solar) {
@@ -94703,10 +94703,12 @@ async function majorHistoryFixture(options={}) {
         const row={...site,speciesCode:'historybird',comName:'Synthetic historical bird',
           obsDt:state.wrongDay?recentObsStamp(40):formatObsStamp(new Date(+historic[2],+historic[3]-1,+historic[4],12)),
           subId:'S1730999',locationPrivate:false};
-        return state.capped?Array.from({length:2000},()=>({...row})):site===sites[1] ? [] : [row];
+        if(state.invalidActivity && site===sites[1])return [{...row,lat:row.lat+.1}];
+        return state.capped?Array.from({length:2000},()=>({...row})):site===sites[1]&&!state.wrongDay ? [] : [row];
       }
       const lists=url.match(/product\/lists\/([^?]+)/);
       if(lists) {
+        if(options.paired&&lists[1]===sites[1].locId) return [{locId:lists[1],subId:'S175600',isoObsDate:sites[1].latestObsDt}];
         if(lists[1]===counties[0]&&state.currentHold) await state.currentHold;
         if(lists[1]===sites[0].locId&&state.referenceHold) await state.referenceHold;
         if(lists[1]===counties[0]) return state.privateLists
@@ -94921,7 +94923,7 @@ test('F1729 actual shared history refresh shows owned settled progress while req
       await waitFor(()=>app.state.fetches.some(url=>/\/historic\//.test(url))
         && /2 of 16/.test(status.textContent),'settled registries with held history');
       assert.equal(app.$('loadBar').hidden,false);
-      assert.match(status.textContent,/County registries and dated history.*2 of 16/);
+      assert.match(status.textContent,/County registries and dated history.*2 counties.*2 of 16 checks/);
       const track=app.$('loadBarTrack');
       assert.match(track.getAttribute('aria-valuetext'),/Step 3 of 7.*County registries and dated history/);
       assert.ok(Number(track.getAttribute('aria-valuenow'))<100,'later acquisition phases are still required');
@@ -95117,6 +95119,60 @@ test('F1732 actual Busy and Cold headings identify the feature separately from l
       }
     }
     assert.deepEqual(app.state.errors,[]);
+  }finally{app.window.close();}
+});
+
+test('F1756 US-WA and ABA share a dated Cold patch despite unrelated discovery gaps',async()=>{
+  const now=Date.now(),stamp=recentObsStamp(21),storage={'ebird_chase_mi:wa':'30','ebird_chase_mi:aba':'30'};
+  for(const report of ['wa','aba']) {
+    const {app,state,sites}=await majorHistoryFixture({report,storage,now,paired:true});
+    const A=app.window.__app;
+    try {
+      Object.assign(sites[1],{subnational1Code:'US-WA',subnational2Code:'US-WA-033',latestObsDt:stamp});
+      assert.equal(A.getHome().lat,47.75);
+      sites[1].lat=47.76;sites[1].lng=-122.16;
+      assert.equal(A.chaseMaxMi(),30);
+      A.showSection('coldPanel',{load:false});
+      const ids=()=>Array.from(app.$('coldResults').querySelectorAll('[data-hsloc]'),r=>r.dataset.hsloc);
+      state.extraPlaces=[{...sites[1],locId:'L1756999'}];
+      await A.runColdPatchScan({force:true});
+      assert.deepEqual(ids(),[sites[1].locId],report+': '+app.$('coldStatus').textContent);
+      if(report==='wa')continue;
+      assert.match(app.$('coldStatus').textContent,/1 missing registry place.*1 qualified.*1 shown/);
+      state.extraPlaces=[{...sites[1],locId:'L1756998',subnational2Code:''}];
+      await A.runColdPatchScan({force:true});
+      assert.deepEqual(ids(),[sites[1].locId]);
+      assert.match(app.$('coldStatus').textContent,/1 unresolved/);
+      state.extraPlaces=[{...sites[1],subnational2Code:''}];
+      await A.runColdPatchScan({force:true});
+      assert.deepEqual(ids(),[],'ambiguous membership of this patch cannot be ignored');
+      state.extraPlaces=[];
+      state.invalidActivity=true;
+      await A.runColdPatchScan({force:true});
+      assert.deepEqual(ids(),[],'rejected activity is not evidence of silence');
+      state.invalidActivity=false;
+      state.failedCounty='US-WA-033';
+      await A.runColdPatchScan({force:true});
+      assert.deepEqual(ids(),[]);
+      assert.match(app.$('coldResults').textContent,/withheld/i);
+    }finally{app.window.close();}
+  }
+});
+
+test('F1756 only incomplete counties lose ratings; partial fresh rows supersede retained display',async()=>{
+  const {app,state,sites,counties}=await majorHistoryFixture(),A=app.window.__app;
+  try {
+    A.showSection('coldPanel',{load:false});
+    await A.runColdPatchScan();
+    sites[1].locName='New quiet park';
+    state.failedCounty=counties[0];
+    await A.runColdPatchScan({force:true});
+    assert.match(app.$('coldResults').textContent,/New quiet park/);
+    assert.match(app.$('coldStatus').textContent,/7\/14 dated feeds.*partial/);
+    state.failedCounty=counties[1];
+    await A.runColdPatchScan({force:true});
+    assert.match(app.$('coldStatus').textContent,/retained/i);
+    assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
   }finally{app.window.close();}
 });
 
@@ -95408,6 +95464,34 @@ async function majorEventFixture(canadian,report) {
   }
   return {...fixture,observations,details};
 }
+
+test('F1757 ABA checked reports and open Info follow actual source outcomes, not alert counts',async t=>{
+  const app=await boot({report:'aba',sample:false}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  await seedSeen(app,[]);
+  A.showSection('sec-surgeBtn',{load:false});
+  const render=(states,needs=[])=>A.renderSurge([],[],[],needs,[],{mega:'unavailable',
+    leaderboard:'unavailable',hotspots:'unavailable',observations:'unavailable',...states});
+  const summary=()=>app.$('surgeResults').querySelector('[data-checked-reports]')?.textContent;
+  render({observations:'ok',mass:'partial',ppte:'failed'});
+  assert.match(summary(),/Checked:.*Recent.*Limited: Mass.*Failed: Patagonia/);
+  await openBirdGenHelp(app);
+  const info=()=>app.$('appSheet').querySelector('[data-feed-context]').textContent;
+  assert.match(info(),/No qualifying alerts.*Limited coverage.*Mega snapshot unavailable/i);
+  assert.doesNotMatch(app.$('appSheet').querySelector('.doctechnical .doclist').textContent,/Top 100|Code 3/);
+  render({});
+  assert.doesNotMatch(summary(),/Checked:/);
+  assert.match(info(),/No current alert results available/);
+  render({observations:'failed',mega:'loading'});
+  assert.match(summary(),/Failed: Recent/);
+  assert.match(info(),/Mega snapshot loading/i);
+  render({observations:'ok',mega:'notApplicable',leaderboard:'notApplicable',hotspots:'notApplicable'});
+  assert.match(info(),/no active alerts/);
+  assert.match(summary(),/Checked: Recent/);
+  render({observations:'ok'},[{code:'verfly',name:'Vermilion Flycatcher',whenStr:recentObsStamp(),locId:'L1757',locName:'Public park'}]);
+  assert.match(info(),/1 active alert/);
+  assert.match(summary(),/Checked: Recent/);
+});
 
 test('F1755 ABA Bird Gen distinguishes unknown parties from failed reads and verified zero',async t=>{
   const {app,state,observations,details}=await majorEventFixture(false,'aba'),A=app.window.__app;
@@ -96507,6 +96591,69 @@ test('F1392 offline resolution and profile changes clear matches without exposin
     app.click(app.document.querySelector('[data-region-location="all"]'));
     assert.ok(app.$('regionChooserBody').querySelectorAll('.regionchoice:not([hidden])').length>=65);
   }finally{app.window.close();}
+});
+
+test('F1624 Canadian weather owns local dates, attribution, request budget and saved-base changes',async t=>{
+  let now=Date.parse('2026-11-01T05:30:00Z');
+  const {app,point}=await majorHistoryFixture({canadian:true,now}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  app.window.Date.now=()=>now;
+  const zone='America/Vancouver';
+  let country='CA',hold,reads=0;
+  app.window.Capacitor={isNativePlatform:()=>true,Plugins:{FullReport:{
+    baseTimeZone:async p=>({...p,country,zone})}}};
+  const forecast={timezone:zone,daily_units:{time:'iso8601',temperature_2m_min:'°C',
+    temperature_2m_max:'°C',precipitation_probability_max:'%'},daily:{time:['2026-10-31','2026-11-01'],
+    temperature_2m_min:[0,-1],temperature_2m_max:[8,7],precipitation_probability_max:[0,65]}};
+  const orig=app.window.fetch;
+  app.window.fetch=async(url,opts)=>{
+    if(!String(url).startsWith('https://api.open-meteo.com/'))return orig(url,opts);
+    const params=new URL(url).searchParams;
+    assert.equal(+params.get('latitude'),point.lat);
+    assert.equal(params.get('timezone'),'auto');
+    assert.equal(params.get('forecast_days'),'2');
+    reads++;
+    if(hold)await hold;
+    return {ok:true,json:async()=>forecast};
+  };
+  A.showSection('sec-wxBtn',{load:false});
+  const load=()=>A.LOADERS.wxBtn.fn(),box=app.$('wxForecast');
+  await load();
+  assert.match(box.textContent,/America\/Vancouver.*2026-10-31.*0°C.*8°C.*0%.*2026-11-01.*-1°C/s,app.$('wxStatus').textContent);
+  assert.ok(box.querySelector('a[href="https://open-meteo.com/"]'));
+  assert.ok(box.querySelector('a[href*="creativecommons.org/licenses/by/4.0"]'));
+  assert.equal(app.state.fetches.some(u=>u.includes('api.weather.gov/points')),false);
+  await load();
+  assert.equal(reads,1);
+  assert.match(box.textContent,/America\/Vancouver/);
+  now+=61000;
+  forecast.daily.temperature_2m_min[0]=null;
+  await load();
+  assert.equal(box.textContent,'');
+  assert.match(app.$('wxStatus').textContent,/incomplete/i);
+  forecast.daily.temperature_2m_min[0]=0;
+  now+=61000; forecast.timezone='America/Toronto';
+  await load();assert.equal(box.textContent,'');
+  forecast.timezone=zone;
+  now+=61000;forecast.daily.time[1]='2026-11-02';
+  await load();assert.equal(box.textContent,'');
+  forecast.daily.time[1]='2026-11-01';
+  for(let i=0;i<5;i++){now+=61000;await load();}
+  assert.equal(reads,8);
+  assert.match(app.$('wxStatus').textContent,/limit/i);
+  now+=86400000;
+  forecast.daily.time=['2026-11-01','2026-11-02'];
+  let release;hold=new Promise(resolve=>{release=resolve;});
+  const pending=load();
+  await waitFor(()=>reads===9,'held Canadian forecast');
+  await A.saveTempHome({...point,lat:point.lat+.01,label:'New base'});
+  release();await pending;
+  assert.equal(box.textContent,'');
+  assert.equal(app.$('wxBtn').disabled,false);
+  country='US';
+  await load();
+  assert.ok(app.state.fetches.some(u=>u.includes('api.weather.gov/points')));
+  assert.equal(reads,9);
 });
 
 test('F1382 aggregate weather uses approved Home and rejects a late previous-area forecast', async()=>{

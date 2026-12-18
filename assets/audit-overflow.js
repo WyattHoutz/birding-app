@@ -4638,6 +4638,8 @@ const AUDIT = `<script>
       }finally{link.style.lineHeight=previousLineHeight;}
     });
     out.push(scan('(F1370 Settings About)'));
+    auditStage('Bird Gen Info layout');
+    await new Promise(resolve=>setTimeout(resolve,0));
     A.showSection('sec-surgeBtn',{load:false});
     A.renderSurge([],[],[],[],[],{mega:'failed',mass:'partial',suppressNotifications:true});
     A.showInfoSheet('bird-gen-feed',{});
@@ -4660,7 +4662,32 @@ const AUDIT = `<script>
       +' is hidden behind sticky header '+header.bottom+', margin '+document.activeElement.style.scrollMarginTop);
     sources.open=true;sources.scrollIntoView();
     out.push(scan('(F1359 expanded source recovery)'));
+    function checkInfoScroll(name) {
+      auditStage('F1758 '+name+' scroll');
+      var sheet=document.querySelector('#appSheet .sheet'), head=sheet.querySelector('.sheethead');
+      var text=sheet.querySelector('.sheetbody'), close=head.querySelector('.sheetclose');
+      var max=sheet.scrollHeight-sheet.clientHeight;
+      if(max<50)throw new Error(name+' needs a scrolling control');
+      var gaps=[];
+      for(var offset of [0,37,Math.floor(max/2),max]){
+        sheet.scrollTop=offset;
+        var rect=sheet.getBoundingClientRect(), h=head.getBoundingClientRect(), c=close.getBoundingClientRect();
+        gaps.push(Math.round(h.top-rect.top));
+        if(!close.contains(document.elementFromPoint(c.left+c.width/2,c.top+c.height/2)))
+          throw new Error(name+' close unreachable at '+offset);
+        if(!offset&&text.getBoundingClientRect().top<h.bottom-.5)throw new Error(name+' first line obscured');
+        if(offset===max&&text.getBoundingClientRect().bottom>rect.bottom+1)throw new Error(name+' last line obscured');
+        if(offset&&!head.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+2)))
+          throw new Error('F1758 '+name+' exposed scroll strip at '+offset+': '+gaps+' px');
+      }
+    }
+    checkInfoScroll('Bird Gen');
+    await new Promise(resolve=>setTimeout(resolve,0));
     A.hideSheet();
+    A.showInfoSheet('settings-help',{});
+    checkInfoScroll('Settings');
+    A.hideSheet();
+    auditStage('F1758 scroll complete');
   }
   function sourceIconRegression(out) {
     var A=window.__app;

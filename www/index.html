@@ -4511,6 +4511,8 @@
       gap: 12px; position: sticky; top: 0; z-index: 2; background: var(--bg);
       padding-bottom: 10px; border-bottom: 1px solid var(--line); }
     .sheethead h2 { margin: 0; }
+    #appSheet[data-info-id] .sheet { padding-top: 0; }
+    #appSheet[data-info-id] .sheethead { padding-top: 14px; }
     .sheetsection { margin: 18px 0; }
     .sheetsection h3 { margin-bottom: 8px; }
     .regionchoices { display: grid; gap: 8px; }
@@ -5156,7 +5158,7 @@
       <div class="row">
         <button id="wxBtn">Load conditions</button>
       </div>
-      <div id="wxStatus" class="status">Sun, moon, tides, and the NOAA forecast for your Home location.</div>
+      <div id="wxStatus" class="status">Conditions at Home or Temp Home · NOAA (US) or Open-Meteo (Canada).</div>
       <div id="wxSun"></div>
       <div id="wxTides"></div>
       <div id="wxForecast"></div>
@@ -5605,6 +5607,8 @@
             You supply your own API key; it never leaves this device.</dd>
           <dt>Weather &amp; tides — NOAA</dt>
           <dd>US Government work, public domain.</dd>
+          <dt>Canadian forecast — <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></dt>
+          <dd>Rounded saved-base coordinates, two local days. <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</dd>
           <dt>Arrival timing — <a href="https://www.gbif.org/" target="_blank" rel="noopener">GBIF</a></dt>
           <dd>eBird Observation Dataset.</dd>
           <dt>Photos &amp; species text — Wikipedia</dt>
@@ -5641,7 +5645,7 @@
          by someone who goes looking. Analysis in birding/docs/API-TERMS.md. -->
     <div id="attrib">
       Bird data from <a href="https://ebird.org" target="_blank" rel="noopener">eBird</a>,
-      © Cornell Lab of Ornithology · weather &amp; tides from NOAA ·
+      © Cornell Lab of Ornithology · US weather &amp; tides from NOAA ·
       <button type="button" id="attribMore" class="linkish">all data sources</button>
       <div>Interactive maps powered by <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>.</div>
       <div class="attrib-dim">Not affiliated with or endorsed by the Cornell Lab of Ornithology.</div>
@@ -6393,7 +6397,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.44.0';
+      var APP_VERSION = '2.45.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -18762,7 +18766,7 @@
           + 'Official Canadian division names are not substituted for eBird source codes.</p>', false);
       }
       function localPublicCountyPlan(places, context) {
-        var byId = new Map(), ambiguous = new Set(), unresolved = 0;
+        var byId = new Map(), ambiguous = new Set(), uncertain = new Set(), unresolved = 0;
         (places || []).forEach(function (place) {
           if (!place) return;
           var membership = publicEvidenceMembership(place, context.scope);
@@ -18770,7 +18774,7 @@
           if (membership.state !== 'inside' || typeof place.locId !== 'string' || !place.locId
               || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)
               || Math.abs(place.lat) > 90 || Math.abs(place.lng) > 180) {
-            unresolved++; return;
+            uncertain.add(place.locId); unresolved++; return;
           }
           if (haversineMi(context.anchor.lat, context.anchor.lng, place.lat, place.lng) > context.radiusMi) return;
           var codes = ['co', 'county', 'countyCode', 'sub2', 'subnational2', 'subnational2Code']
@@ -18780,20 +18784,20 @@
           if (codes.length !== 1 || !/^(?:US-[A-Z]{2}-\d{3}|CA-[A-Z]{2}-[A-Z0-9]+)$/.test(code)
               || publicEvidenceMembership(place, { effectiveRegion: code }).state !== 'inside'
               || place.locationPrivate || place.location_private) {
-            unresolved++; return;
+            uncertain.add(place.locId); unresolved++; return;
           }
           var previous = byId.get(place.locId);
           if (previous && (previous.code !== code || previous.place.lat !== place.lat
               || previous.place.lng !== place.lng)) ambiguous.add(place.locId);
           byId.set(place.locId, { code: code, place: place });
         });
-        ambiguous.forEach(function (id) { byId.delete(id); unresolved++; });
+        ambiguous.forEach(function (id) { byId.delete(id); uncertain.add(id); unresolved++; });
         var counties = [];
         byId.forEach(function (value) {
           if (counties.indexOf(value.code) < 0) counties.push(value.code);
         });
         counties.sort();
-        return { counties: counties, places: byId, unresolved: unresolved };
+        return { counties: counties, places: byId, unresolved: unresolved, uncertain: uncertain };
       }
       function addLocalCountyEvidence(data, context, hosts, work, alive) {
         if (!context || !alive()) return Promise.resolve(null);
@@ -24228,6 +24232,10 @@
       function savedLocationsIdentity() { return JSON.stringify([getHome(), tempHome()]); }
       function savedBaseAnchors() { return BL.anchorsFor(null, { home: activeSavedBase() }); }
       function savedBaseChanged() {
+        _conditionsGeneration++;
+        $('wxBtn').disabled = false;
+        $('wxForecast').textContent = $('wxSun').textContent = $('wxTides').textContent = '';
+        $('wxStatus').textContent = 'Load conditions for the new saved base.';
         if (getReport().isRarityTracker) resetLocalMigration();
         refreshSavedBaseShortcuts();
         reconcileSavedBase(false);
@@ -47376,7 +47384,7 @@
           });
         }, Promise.resolve([]));
       }
-      function baseSolarSite(anchor, geo, place) {
+      function verifiedBaseClock(anchor, geo, place) {
         if (!place || place.country !== geo.countryCode || !Number.isFinite(place.lat)
             || !Number.isFinite(place.lng) || Math.abs(place.lat) > 90 || Math.abs(place.lng) > 180
             || haversineMi(anchor.lat, anchor.lng, place.lat, place.lng) > geo.boundary.accuracyMi
@@ -47391,6 +47399,10 @@
         var today = parts(Date.now()).day;
         if (place.zone === 'America/Vancouver' && today >= '2026-03-08'
             && parts(Date.UTC(2026,11,1,12)).hour !== 5) throw new Error('Outdated time zone rules');
+        return {zone:place.zone,today:today,parts:parts,current:function () {return parts(Date.now()).day === today;}};
+      }
+      function baseSolarSite(anchor, geo, place) {
+        var clock = verifiedBaseClock(anchor,geo,place), parts = clock.parts;
         var cache = new Map();
         function solar(day) {
           if (cache.has(day)) return cache.get(day);
@@ -47402,8 +47414,8 @@
           cache.set(day,value);
           return value;
         }
-        if (!solar(today)) throw new Error('No solar events');
-        return {zone:place.zone, today:today, solar:solar, current:function () {return parts(Date.now()).day === today;}};
+        if (!solar(clock.today)) throw new Error('No solar events');
+        return Object.assign(clock,{solar:solar});
       }
       var _localTod = null;
       async function sampleLocalTod() {
@@ -50301,7 +50313,8 @@
         var anchor = button === 'coldBtn' ? anchorPoint() : activeSavedBase();
         var radius = Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI);
         var result = { state: 'unsupported', radius: radius, anchor: anchor,
-          counties: [], meta: [], recent: [], days: 0, attempted: 0, failed: 0, baselineUnknown: false };
+          counties: [], meta: [], recent: [], days: 0, attempted: 0, failed: 0, baselineUnknown: false,
+          covered: new Set(), missing: 0, unresolved: 0, registries: 0 };
         function current() {
           return _localHistoryEntries.get(key) === entry
             && key === localHistoryOwnerKey(button) && workCurrent(work);
@@ -50345,17 +50358,22 @@
               + '&back=30&fmt=json').then(function (places) {
               var plan = localPublicCountyPlan(places, context);
               result.counties = plan.counties;
+              result.unresolved = plan.unresolved;
+              result.geographyPartial = context.state === 'partial';
               result.state = context.state === 'partial' || plan.unresolved ? 'partial' : 'complete';
               var dates = todDates(HOTSPOT_OWN_DAYS), loaded = 0;
               planned = plan.counties.length * (1 + dates.length);
-              progress('County registries and dated history',3,planned,settled);
+              var label = 'County registries and dated history · ' + plan.counties.length
+                + (plan.counties.length === 1 ? ' county' : ' counties') + ' · checks';
+              progress(label,3,planned,settled);
               return pool(plan.counties, 2, function (county) {
                 var registrySettled = false;
                 return read('ref/hotspot/' + county + '?fmt=json').then(function (registry) {
                   loaded++;
                   registrySettled = true;
                   settled++;
-                  progress('County registries and dated history',3,planned,settled);
+                  progress(label,3,planned,settled);
+                  var validDays = 0, rejected = new Set();
                   var meta = publicEvidenceFromSource(registry, result.scope, county).filter(function (row) {
                     return publicEvidenceMembership(row, {effectiveRegion:county}).state === 'inside'
                       && typeof row.locId === 'string' && /^L\d+$/.test(row.locId)
@@ -50370,7 +50388,7 @@
                   var missing = false;
                   plan.places.forEach(function (value, id) {
                     if (value.code === county && !meta.some(function (row) {return row.locId === id;})) {
-                      result.state = 'partial'; missing = true;
+                      result.state = 'partial'; missing = true; result.missing++;
                     }
                   });
                   if (meta.some(function (row) {return !localHistoryBaselineKnown(row);})) {
@@ -50403,13 +50421,30 @@
                             && publicEvidenceMembership(row, {effectiveRegion:county}).state === 'inside';
                         });
                         result.recent.push.apply(result.recent, publicRows);
+                        if (button === 'coldBtn') {
+                          var reported = new Set(publicRows.filter(function (row) {
+                            return row.speciesCode && coldActivityDay(row.obsDt);
+                          }).map(function (row) { return row.locId; }));
+                          rows.forEach(function (row) {
+                            var id = row.locId || row.locID;
+                            if (byId.has(id) && !reported.has(id)) rejected.add(id);
+                          });
+                        }
+                        validDays++;
+                        if (validDays === dates.length) meta.forEach(function (place) {
+                          var found = plan.places.get(place.locId);
+                          if (rejected.has(place.locId) || plan.uncertain.has(place.locId) || found && (found.code !== county
+                              || found.place.lat !== place.lat || found.place.lng !== place.lng)) {
+                            result.state = 'partial'; result.unresolved++;
+                          } else result.covered.add(place.locId);
+                        });
                       }).catch(function (error) {
                         if (!current() || error && error.queueCancelled) throw error;
                         result.failed++;
                         result.state = 'partial';
                       }).finally(function () {
                         settled++;
-                        progress('County registries and dated history',3,planned,settled);
+                        progress(label,3,planned,settled);
                       });
                     });
                   }, missing ? invalidate('ref/hotspot/' + county + '?fmt=json') : Promise.resolve());
@@ -50417,9 +50452,10 @@
                   if (!current() || error && error.queueCancelled) throw error;
                   result.state = 'partial';
                   if (!registrySettled) settled++;
-                  progress('County registries and dated history',3,planned,settled);
+                  progress(label,3,planned,settled);
                 });
               }).then(function () {
+                result.registries = loaded;
                 if (plan.counties.length && !loaded) result.state = 'failed';
                 if (result.attempted && result.failed === result.attempted) result.state = 'failed';
                 var ids = new Map(), conflicts = new Set();
@@ -50429,7 +50465,7 @@
                   }
                   ids.set(row.locId,row);
                 });
-                conflicts.forEach(function (id) { ids.delete(id); result.state = 'partial'; });
+                conflicts.forEach(function (id) { ids.delete(id); result.state = 'partial'; result.unresolved++; });
                 result.meta = Array.from(ids.values());
               });
             });
@@ -50470,7 +50506,8 @@
         var releaseProgress = holdProgress('Resolving approved-base geography',work), ownedStage, progressActive = true;
         function progress(label,total,done,step) {
           if (!progressActive || !workCurrent(work)) return;
-          status.textContent = label + (total ? ' — ' + done + ' of ' + total + ' settled' : '…');
+          status.textContent = label + (total ? ' — ' + done + ' of ' + total
+            + (step === 3 ? ' checks settled' : ' settled') : '…');
           releaseProgress.update(label);
           if (_stage && _stage.work && _stage.work !== work && workCurrent(_stage.work)) return;
           progressStage(label,total,step,7,{work:work,feeds:[]});
@@ -50505,13 +50542,21 @@
               + (source.baselineUnknown ? '; ' + source.meta.filter(function (row) {
                 return !localHistoryBaselineKnown(row);
               }).length + ' unknown' : '') : '')
+            + (cold && source ? (source.geographyPartial ? ' · incomplete geography' : '')
+              + (source.missing ? ' · ' + source.missing + ' missing registry place' + (source.missing === 1 ? '' : 's') : '')
+              + (source.unresolved ? ' · ' + source.unresolved + ' unresolved' : '')
+              + (source.registries < source.counties.length ? ' · registry unavailable' : '')
+              + (source.days < source.counties.length * HOTSPOT_OWN_DAYS ? ' · incomplete history' : '')
+              + ' · ' + (source.qualified || 0) + ' qualified fresh · '
+              + Math.min(result.coldLimit || 25,ratedColdRows(result).length) + ' shown'
+              + (result === retained ? ' (retained)' : '') : '')
             + (state !== 'complete' ? ' · ' + state + ' coverage; not a verified empty result' : '');
           if (cold && state==='complete' && quickOrigin==='home') {
             setSectionNote($('coldPanel'),historyNote+'<p>'+esc(status.textContent)+'</p>',false);
             status.textContent='';
           }
-          if (cold && !result.cold.length && state !== 'complete') {
-            host.innerHTML = '<div class="status">No qualified fresh Cold result; history or baseline coverage is '
+          if (cold && !ratedColdRows(result).length && state !== 'complete') {
+            host.innerHTML = '<div class="status">Ratings withheld where evidence is incomplete; coverage is '
               + esc(state) + '. Missing evidence is not zero activity.</div>';
           }
         }
@@ -50543,17 +50588,17 @@
             return retained || empty;
           }
           var known = source.meta.filter(localHistoryBaselineKnown);
-          var result = computeHotspots(source.recent,cold ? known : source.meta,anchor,[anchor],scope,
-            cold ? {radius:source.radius,local:true,incomplete:source.state!=='complete',visits:Object.create(null)} : null);
+          var result = computeHotspots(source.recent,cold ? known.filter(function (site) {
+            return source.covered.has(site.locId);
+          }) : source.meta,anchor,[anchor],scope,
+            cold ? {radius:source.radius,local:true,visits:Object.create(null)} : null);
           result.busy = []; result.busyState = {at:Date.now(),partial:source.state!=='complete'};
           own(result);
           if (cold) {
             var coldSource = Object.assign({},source);
             if (known.length !== source.meta.length && coldSource.state === 'complete') coldSource.state = 'partial';
-            if (coldSource.state !== 'complete') {
-              if (retained) result = retained;
-              else if (source.state !== 'complete') result.cold = [];
-            }
+            coldSource.qualified = ratedColdRows(result).length;
+            if (coldSource.state !== 'complete' && !coldSource.qualified && retained) result = retained;
             paint(result,coldSource);
             if (coldSource.state !== 'complete') return result;
           } else {
@@ -54961,6 +55006,8 @@
         if (!el || el.hidden || el.dataset.infoId !== 'bird-gen-feed') return;
         var host = $('birdGenSourceStatus');
         if (!host) return;
+        var context = el.querySelector('[data-feed-context]');
+        if (!reset && context && LANE_DOCS.feed.context) context.outerHTML = LANE_DOCS.feed.context;
         var previous = host.querySelector('details'), opened = !reset && previous && previous.open;
         if (!reset && host._sourceHtml === _surgeSourcePresentation) return;
         var focused = host.contains(document.activeElement);
@@ -58608,8 +58655,7 @@
             + '. Public-hotspot reports only, last 7 days, within ' + chaseMaxMi()
             + ' mi (ordinary sightings sampled within '
             + Math.min(chaseMaxMi(), 50 / 1.609344).toFixed(1)
-            + ' mi). This is not area-wide coverage. Regional MEGA, leaderboard, annual-first, '
-            + 'county convergence and migration are unavailable. Patagonia and flocks use bounded public '
+            + ' mi). This is not area-wide coverage. Patagonia and flocks use bounded public '
             + 'county samples near the saved base, not regional maxima or Sensitive data; saved-patch alerts use their own reports.</div>'
           : '';
       }
@@ -58731,6 +58777,25 @@
           }) : null;
         var cascadePairs = surgeCascadePairs(cascades);
         var sourceStates = surgeSourceStates(mega, sourceState);
+        var groups = surgeSourceSummary(sourceStates, sourceState && sourceState.pendingSources);
+        var limited = groups.incomplete.filter(function (key) { return sourceStates[key] === 'partial'; });
+        var emptyMessage = groups.pending.length ? 'Loading Bird Gen sources'
+          : groups.loaded.length || limited.length ? 'No qualifying alerts in the reports checked'
+          : 'No current alert results available';
+        var checkedHtml = '';
+        if (getReport().isRarityTracker) {
+          var reports = [];
+          function describe(label, keys) {
+            if (keys.length) reports.push(label + ': ' + keys.map(function (key) {
+              return SURGE_SOURCE_LABELS[key];
+            }).join(', '));
+          }
+          describe('Checked', groups.loaded);
+          describe('Limited', limited);
+          describe('Failed', groups.failed);
+          checkedHtml = '<div class="status" data-checked-reports>'
+            + esc(reports.join(' · ') || (groups.pending.length ? 'Checks pending' : 'No reports verified')) + '</div>';
+        }
         var migrationNow = new Date();
         var migrationRows = getReport().isRarityTracker ? [] : birdcastSurgeRows(migrationNow, _birdcastSnapshot)
           .concat(migrationSignificantRows(migrationNow, _birdcastSnapshot))
@@ -58749,6 +58814,13 @@
           diagnostics.push(sourceState.ppteCoverage);
         }
         function publishSourceInventory(rows) {
+          LANE_DOCS.feed.context = window.BirdInfoDialogs.birdGenContext({
+            count: rows.length, megaAge: mega ? megaAge(mega.at) : '',
+            megaState: groups.pending.includes('mega') && sourceStates.mega !== 'notLoaded'
+              ? 'loading' : sourceStates.mega,
+            empty: !surgeSourcesComplete(sourceStates) ? emptyMessage : '',
+            limited: limited.length > 0
+          }, esc);
           var inputs = { mega:megaRows.length, twitch:twitchRows.length, need:needs.length,
             crowd:events.length, cascade:cascadePairs.length,
             hotspot:convergence.length, patch:topPatches.length, favorite:0,
@@ -58787,22 +58859,17 @@
             source: sourceStates.leaderboard,
             retained: !!(sourceState && sourceState.cascadeRetained)
           });
-          LANE_DOCS.feed.context = window.BirdInfoDialogs.birdGenContext({
-            count: 0,
-            megaAge: mega ? megaAge(mega.at) : ''
-          }, esc);
           var sourcesLoading = Object.keys(sourceStates).some(function (key) {
             return sourceStates[key] === 'loading'
               || sourceState && sourceState.pendingSources && sourceState.pendingSources[key];
           });
-          box.innerHTML = birdGenLocalCoverage() + surgeControls()
+          box.innerHTML = birdGenLocalCoverage() + checkedHtml + surgeControls()
             + surgeCountHtml([], sourceStates, sourceState && sourceState.pendingSources, sourceState)
             + (sourcesLoading
             ? '<div class="status" role="status" data-surge-loading>Loading Bird Gen sources\u2026 Available alerts appear as checks finish.</div>'
             : getReport().isRarityTracker && !surgeSourcesComplete(sourceStates)
-            ? '<div class="status">'+(Object.values(sourceStates).some(function (state) { return state==='ok' || state==='partial'; })
-                ? 'No qualifying alerts in the reports checked. ' : 'No current alert results available. ')
-              + (Object.values(sourceStates).includes('partial') ? 'Limited coverage. ' : '')
+            ? '<div class="status">' + emptyMessage + '. '
+              + (limited.length ? 'Limited coverage. ' : '')
               + 'See Info for source status.</div>'
             : surgeSourcesComplete(sourceStates)
             ? !personalListEvidence().complete
@@ -59267,11 +59334,7 @@
             : (isSeen(row.speciesKey || row.code, row.speciesNameKey) === true ? 'seen'
               : isSeen(row.speciesKey || row.code, row.speciesNameKey) === false ? 'unseen' : 'unknown');
         });
-        LANE_DOCS.feed.context = window.BirdInfoDialogs.birdGenContext({
-          count: rows.length,
-          megaAge: mega ? megaAge(mega.at) : ''
-        }, esc);
-        var html = birdGenLocalCoverage() + surgeControls()
+        var html = birdGenLocalCoverage() + checkedHtml + surgeControls()
           + surgeCountHtml(rows, sourceStates, sourceState && sourceState.pendingSources, sourceState)
           + '<ul id="surgeFeed" class="obs card-sm surgefeed"'
           + ' data-unified-alert-feed="true">'
@@ -60826,7 +60889,7 @@
         return { species: m[1].trim(), date: d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) };
       }
 
-      // --- Conditions: NOAA weather + tides + local sun/moon (no GitHub) ---
+      // --- Conditions: NOAA, Open-Meteo and local sun/moon (no GitHub) ---
       function wxGet(url) {
         // No User-Agent. It is a forbidden header name, so the browser drops it
         // — this was the same dead weight the geocoder carried. api.weather.gov
@@ -61019,11 +61082,12 @@
           '<table class="wxtable"><thead><tr><th>Window</th><th>For</th><th>Tide</th><th>Height</th></tr></thead><tbody>' + body + '</tbody></table>' +
           '<div class="wxline dim2">🦆 <b>Prime</b> = an incoming tide in daylight — rising water pushes waterfowl &amp; shorebirds close to shore. 👀 marks a rising tide after dark. Past windows are dropped; the row you are in is marked <b>now</b>.</div>';
       }
-      function renderSunMoon(home) {
+      function renderSunMoon(home, clock) {
         var el = $('wxSun'); if (!el) return;
-        var now = new Date(), y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate();
+        var now = new Date(), date = clock ? clock.today.split('-').map(Number) : [now.getFullYear(),now.getMonth()+1,now.getDate()];
+        var y = date[0], m = date[1], d = date[2];
         var ss = sunriseSunset(home.lat, home.lng, y, m, d), html = '';
-        var t = function (dt) { return dt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+        var t = function (dt) { return dt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone:clock && clock.zone }); };
         if (ss) {
           var first = new Date(ss.rise.getTime() - 1800000), last = new Date(ss.set.getTime() + 1800000);
           var mins = Math.round((ss.set - ss.rise) / 60000);
@@ -61121,6 +61185,64 @@
         }).catch(function (e) { if (current()) el.innerHTML = '<div class="wxline dim2">Tides unavailable — ' + esc(e.message || 'error') + '</div>'; });
       }
       var _conditionsGeneration = 0;
+      var _canadianWeather;
+      async function canadianForecast(home, place, current) {
+        var geo = await resolveLocalAcquisitionContext(home,chaseMaxMi(),{key:savedBaseIdentity(),current:current});
+        if (!current()) return;
+        if (!geo || !geo.boundary || geo.countryCode !== 'CA') throw new Error('Canadian base not verified');
+        var clock = verifiedBaseClock(home,geo,place);
+        renderSunMoon(home,clock);
+        var key = 'bc_canada_weather_reads_v1', now = Date.now();
+        var owner = savedBaseIdentity();
+        if (_canadianWeather && _canadianWeather.owner === owner && _canadianWeather.zone === clock.zone
+            && _canadianWeather.day === clock.today && now >= _canadianWeather.at && now - _canadianWeather.at < 60000) {
+          $('wxForecast').innerHTML = _canadianWeather.html;
+          $('wxStatus').textContent = 'Saved-base forecast · checked within the last minute';
+          return;
+        }
+        var reads = await _persistence.getJson(key);
+        if (!current()) return;
+        reads = (reads || []).filter(function (at) { return at > now - 86400000; });
+        if (reads.length >= 8 || reads.some(function (at) { return now - at < 60000; })) {
+          throw new Error('Open-Meteo request limit: one per minute, eight per 24 hours.');
+        }
+        if (!await _persistence.putJson(key,reads.concat(now),{shouldWrite:current})) {
+          throw new Error('Could not record the forecast request');
+        }
+        if (!current()) return;
+        var response = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + home.lat.toFixed(2)
+          + '&longitude=' + home.lng.toFixed(2)
+          + '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2');
+        if (!response.ok) throw new Error('Open-Meteo HTTP ' + response.status);
+        var data = await response.json();
+        if (!current()) return;
+        var days = data && data.daily, units = data && data.daily_units;
+        var tomorrow = new Date(Date.parse(clock.today + 'T00:00:00Z') + 86400000).toISOString().slice(0,10);
+        if (!clock.current() || !days || !units || data.timezone !== clock.zone
+            || units.time !== 'iso8601' || units.temperature_2m_min !== '°C' || units.temperature_2m_max !== '°C'
+            || units.precipitation_probability_max !== '%'
+            || !['time','temperature_2m_min','temperature_2m_max','precipitation_probability_max'].every(function (field) {
+              return Array.isArray(days[field]) && days[field].length === 2;
+            }) || days.time[0] !== clock.today || days.time[1] !== tomorrow) {
+          throw new Error('Incomplete or mismatched local forecast');
+        }
+        var lines = days.time.map(function (day,i) {
+          var low = days.temperature_2m_min[i], high = days.temperature_2m_max[i], pop = days.precipitation_probability_max[i];
+          if (![low,high,pop].every(Number.isFinite) || low > high || pop < 0 || pop > 100) {
+            throw new Error('Incomplete Canadian forecast');
+          }
+          return '<p><b>' + day + '</b> · Low ' + low + '°C · High ' + high + '°C · Precipitation chance ' + pop + '%</p>';
+        });
+        var html = '<div class="wxline"><b>Canada · ' + esc(clock.zone) + '</b>'
+          + lines.join('') + '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo</a>'
+          + ' · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>'
+          + ' · Daily values reformatted for the rounded saved base. Boundary: '
+          + '<a href="https://www.statcan.gc.ca/en/reference/licence" target="_blank" rel="noopener">'
+          + 'Statistics Canada, 2021 Census digital boundary files</a>.</div>';
+        _canadianWeather = {owner:owner,zone:clock.zone,day:clock.today,at:now,html:html};
+        $('wxForecast').innerHTML = html;
+        $('wxStatus').textContent = 'Forecast for ' + (tempHome() ? 'Temp Home' : 'Home') + ' · local dates and times';
+      }
       function loadConditions() {
         // Weather, tides and sun/moon are all "where am I" questions, so a
         // placeholder region centroid is not an acceptable stand-in for a home.
@@ -61135,20 +61257,29 @@
         }
         var btn = $('wxBtn'), st = $('wxStatus');
         btn.disabled = true; st.textContent = 'Loading conditions…';
-        renderSunMoon(home);
-        loadTides(current);
-        return wxGet('https://api.weather.gov/points/' + home.lat.toFixed(4) + ',' + home.lng.toFixed(4))
-          .then(function (p) {
-            if (!current()) return null;
-            var url = p && p.properties && p.properties.forecast;
-            if (!url) throw new Error('no NOAA forecast grid for this location (US only).');
-            return wxGet(url);
-          })
-          .then(function (f) {
-            if (!current()) return;
-            renderForecast((f && f.properties && f.properties.periods || []).slice(0, 4));
-            st.textContent = 'Updated ' + nowTime();
-          })
+        $('wxForecast').textContent = $('wxSun').textContent = $('wxTides').textContent = '';
+        return Promise.resolve().then(async function () {
+          var plugin = reportPdfPlugin(), place, timer;
+          if (plugin && typeof plugin.baseTimeZone === 'function') {
+            try {
+              place = await Promise.race([plugin.baseTimeZone({lat:home.lat,lng:home.lng}),
+                new Promise(function (_,reject) {timer = setTimeout(reject,12000);})]);
+            } catch (_) { /* NOAA can still verify a US grid. */ }
+            finally { clearTimeout(timer); }
+          }
+          if (!current()) return;
+          if (place && place.country === 'CA') return canadianForecast(home,place,current);
+          renderSunMoon(home);
+          loadTides(current);
+          var p = await wxGet('https://api.weather.gov/points/' + home.lat.toFixed(4) + ',' + home.lng.toFixed(4));
+          if (!current()) return;
+          var url = p && p.properties && p.properties.forecast;
+          if (!url) throw new Error('no NOAA forecast grid for this location (US only).');
+          var f = await wxGet(url);
+          if (!current()) return;
+          renderForecast((f && f.properties && f.properties.periods || []).slice(0, 4));
+          st.textContent = 'Updated ' + nowTime();
+        })
           .catch(function (e) { if (current()) { $('wxForecast').innerHTML = ''; st.textContent = wxErr(e); } })
           .finally(function () { if (generation === _conditionsGeneration) btn.disabled = false; });
       }
@@ -61735,7 +61866,7 @@
           favResults: 'Your saved places; reports belong to each hotspot',
           refreshBtn: 'Selected-area rarity reports, not a complete sightings feed',
           abaBtn: 'Verified alert coverage; not a complete area-wide feed',
-          wxBtn: 'At your approved Home; NOAA forecasts are US only',
+          wxBtn: 'Saved base · US NOAA or Canadian Open-Meteo',
           recentBtn: 'Bounded public county checklists near Home, Here or Find',
           cklBtn: 'Detail-qualified complete checklist sample near saved Home or Temp Home',
           convoyBtn: 'Qualified local shared-party sequences; bounded sample, not area-wide',
@@ -63401,7 +63532,10 @@
             }
             showInfoSheet('bird-gen-feed', {
               contextHtml: LANE_DOCS.feed.context || '',
-              sectionDoc: docs.surgeBtn
+              sectionDoc: getReport().isRarityTracker ? Object.assign({}, docs.surgeBtn, {
+                inputs: ['See Source status for the reports checked, limited, failed or unavailable in this feed.',
+                  'Nearby public reports are samples. Patagonia excludes groups without a shared party ID; this is not a failed download.']
+              }) : docs.surgeBtn
             });
           }).catch(function (error) {
             dbg('warn', 'Bird Gen help: ' + netErr(error));

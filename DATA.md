@@ -51,6 +51,7 @@ Cornell logos or branding.
 | Source | Used for | Terms |
 | --- | --- | --- |
 | [NOAA](https://www.weather.gov/) — `api.weather.gov`, `api.tidesandcurrents.noaa.gov` | forecasts, tides | US Government work; public domain |
+| [Open-Meteo](https://open-meteo.com/) — `api.open-meteo.com` | Canadian two-day forecast, saved coordinates rounded to 0.01°, daily values reformatted | [Non-commercial API](https://open-meteo.com/en/terms), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [GBIF](https://www.gbif.org/) | species arrival windows (eBird Observation Dataset) | cite GBIF; shown in-app |
 | [Wikipedia](https://en.wikipedia.org/) | species photos and summaries | CC BY-SA |
 | [BirdCast](https://birdcast.org/) | current forecast level, latest estimated county total, and official links | public first-party alert response and server-rendered county dashboard; no persisted response |

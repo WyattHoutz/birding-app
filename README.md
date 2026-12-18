@@ -44,9 +44,9 @@ that this app is tested against.
 ## Design principles
 
 - **No runtime dependency on GitHub.** Once installed, the app talks only to
-  public data APIs — the **eBird API** plus **NOAA** weather/tides — and your
+  public data APIs including **eBird**, **NOAA** and **Open-Meteo** — and your
   **on-device data**. It never fetches anything from this repo or GitHub Pages.
-- **No server / no backend.** All network calls go straight to eBird and NOAA
+- **No server / no backend.** All network calls go straight to each provider
   from the device. Capacitor's native HTTP layer (`CapacitorHttp`, enabled in
   `capacitor.config.json`) makes those calls natively, so there is no CORS
   problem and no proxy.
@@ -60,7 +60,7 @@ that this app is tested against.
 ```
 Settings  → your eBird API key (stored on device)
 Seen list → empty on first run; import MyEBirdData.csv or explicitly load sample data
-Live data → CapacitorHttp → eBird + NOAA APIs (no CORS, no server, no GitHub)
+Live data → CapacitorHttp → provider APIs (no CORS, no server, no GitHub)
 Analysis  → on-device (JS)
 UI        → Notable / Targets / Destinations / Excursions / Trip / Birdiest /
             Fresh / Quick outing / Favorites / Conditions / My Year / Settings
@@ -337,7 +337,8 @@ See **[PARITY.md](PARITY.md)** for the full report-feature → app-status matrix
 
 Bird data comes from the **eBird API**, © **Cornell Lab of Ornithology**, used
 under the [eBird API Terms of Use](https://www.birds.cornell.edu/home/ebird-api-terms-of-use/).
-Weather and tides come from NOAA; see **[DATA.md](DATA.md)** for the full list,
+US forecasts and tides come from NOAA; Canadian forecasts use Open-Meteo.
+See **[DATA.md](DATA.md)** for the full list,
 the terms each source arrives under, and what the bundled sample list actually
 contains.
 
