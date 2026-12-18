@@ -50556,6 +50556,7 @@
               + '&lng=' + BL.round4(anchor.lng) + '&dist=' + radius * BL.CONST.KM_PER_MI
               + '&back=30&fmt=json').then(function (places) {
               var plan = localPublicCountyPlan(places, context);
+              result.disputed = plan.uncertain;
               result.counties = plan.counties;
               result.unresolved = plan.unresolved;
               result.geographyPartial = context.state === 'partial';
@@ -50643,7 +50644,10 @@
                           }).map(function (row) { return row.locId; }));
                           rows.forEach(function (row) {
                             var id = row.locId || row.locID;
-                            if (byId.has(id) && !reported.has(id)) rejected.add(id);
+                            if (byId.has(id) && !reported.has(id)) {
+                              rejected.add(id);
+                              result.disputed.add(id);
+                            }
                           });
                         }
                         validDays++;
@@ -50651,6 +50655,7 @@
                           var found = plan.places.get(place.locId);
                           if (rejected.has(place.locId) || plan.uncertain.has(place.locId) || found && (found.code !== county
                               || found.place.lat !== place.lat || found.place.lng !== place.lng)) {
+                            result.disputed.add(place.locId);
                             result.state = 'partial'; result.unresolved++;
                           } else {
                             result.covered.add(place.locId);
@@ -50686,7 +50691,9 @@
                   }
                   ids.set(row.locId,row);
                 });
-                conflicts.forEach(function (id) { ids.delete(id); result.state = 'partial'; result.unresolved++; });
+                conflicts.forEach(function (id) {
+                  ids.delete(id); result.disputed.add(id); result.state = 'partial'; result.unresolved++;
+                });
                 result.meta = Array.from(ids.values());
               });
             });
@@ -50776,7 +50783,7 @@
         }
         $(button).disabled = true;
         $(button)._localHistoryWork = work;
-        var retained = null;
+        var retained = null, completeSnapshot = null, previewSnapshot = null;
         function cachedLabel() {
           return cold && retained ? 'Cached ' + hotCacheAge(retained.at)
             + (retained.partial ? ' · partial coverage' : '') + ' · ' : '';
@@ -50887,10 +50894,19 @@
             timing.sample(false, source);
           }
         }
+        function saveColdPreview(value, at) {
+          // A display-only snapshot must never certify complete county history.
+          var partial = {kind:'cold-preview-v1',scope:scope.cacheIdentity,context:context,
+            at:at,partial:true,hot:[],busy:[],cold:ratedColdRows(value)};
+          return zcPut(previewKey,partial,null,function () {return workCurrent(work);});
+        }
         work.promise = Promise.all([zcGet(cacheKey),cold ? zcGet(previewKey) : null]).then(function (snapshots) {
           if (!workCurrent(work)) throw queueCancelledError(work);
           var cached = validSnapshot(snapshots[0],false) ? snapshots[0] : null;
-          if (validSnapshot(snapshots[1],true) && (!cached || snapshots[1].at > cached.at)) cached = snapshots[1];
+          if (cold) completeSnapshot = cached;
+          if (validSnapshot(snapshots[1],true) && (!cached || snapshots[1].at > cached.at)) {
+            cached = previewSnapshot = snapshots[1];
+          }
           if (cached) {
             retained = own(cached); paint(retained);
           }
@@ -50898,9 +50914,36 @@
           var acquisition = localHistorySource(button,work,opts.force,progress,cold ? preview : null);
           reused = previous && previous.complete && previous.promise === acquisition;
           return acquisition;
-        }).then(function (source) {
+        }).then(async function (source) {
           if (!workCurrent(work)) throw queueCancelledError(work);
           progress('Qualifying dated public evidence',0,0,7);
+          // A failed read can retain evidence. A direct contradiction about the same site cannot.
+          if (cold && retained && source.disputed && source.disputed.size) {
+            function withoutDisputed(snapshot) {
+              if (!snapshot) return null;
+              var rows = snapshot.cold.filter(function (row) { return !source.disputed.has(row.locId); });
+              if (rows.length === snapshot.cold.length) return snapshot;
+              return rows.length ? Object.assign({},snapshot,{cold:rows,partial:true}) : null;
+            }
+            function discard(storageKey) {
+              zcForget(storageKey);
+              return _persistence.remove(storageKey,{shouldWrite:function () {return workCurrent(work);}});
+            }
+            var safeComplete = withoutDisputed(completeSnapshot), safePreview = withoutDisputed(previewSnapshot);
+            if (safeComplete !== completeSnapshot || safePreview !== previewSnapshot) {
+              retained = safePreview || safeComplete;
+              if (retained) own(retained);
+              if (retained && retained.partial && ratedColdRows(retained).length) {
+                await saveColdPreview(retained,retained.at);
+              } else await discard(previewKey);
+              if (!workCurrent(work)) throw queueCancelledError(work);
+              if (safeComplete !== completeSnapshot) {
+                completeSnapshot = null;
+                await discard(cacheKey);
+                if (!workCurrent(work)) throw queueCancelledError(work);
+              }
+            }
+          }
           if (!source.scope || !source.counties.length) {
             var empty = {hot:[],cold:[],busy:[],busyState:{at:Date.now(),partial:source.state!=='complete'}};
             if (cold && source.state === 'complete') {
@@ -50917,15 +50960,15 @@
             var coldSource = Object.assign({},source);
             if (source.baselineUnknown && coldSource.state === 'complete') coldSource.state = 'partial';
             coldSource.qualified = ratedColdRows(result).length;
-            if (coldSource.state !== 'complete' && !coldSource.qualified && retained) result = retained;
+            if (coldSource.state !== 'complete' && !coldSource.qualified) {
+              if (completeSnapshot && ratedColdRows(completeSnapshot).length) retained = own(completeSnapshot);
+              if (retained) result = retained;
+            }
             paint(result,coldSource);
             if (coldSource.state !== 'complete') {
               if (!coldSource.qualified) return result;
-              // A display-only snapshot must never certify complete county history.
-              var partial = {kind:'cold-preview-v1',scope:scope.cacheIdentity,context:context,
-                at:Date.now(),partial:true,hot:[],busy:[],cold:ratedColdRows(result)};
-              return zcPut(previewKey,partial,null,function () {return workCurrent(work);})
-                .then(function () {return result;});
+              await saveColdPreview(result,Date.now());
+              return result;
             }
           } else {
             var store = patchHotspotStore(scope);

@@ -28162,8 +28162,8 @@ test('F1603 delayed key validation shows elapsed phase, cancels a held response 
       const status = app.$('setupActionStatus');
       assert.match(status.textContent,/Validation is separate from capture/);
       assert.match(status.textContent,/No key is saved/);
-      await new Promise(resolve=>setTimeout(resolve,1100));
-      assert.notEqual(status.querySelector('#setupActivityElapsed').textContent,'0s','elapsed updates');
+      await waitFor(()=>/^[1-9]\d*s$/.test(status.querySelector('#setupActivityElapsed')?.textContent),
+        'elapsed updates while validation remains held');
       assert.equal(app.window.localStorage.getItem('ebird_api_key'),null);
       if (outcome === 'cancel') {
         app.click(status.querySelector('[data-key-validation-cancel]'));
@@ -95395,6 +95395,7 @@ test('F1756 US-WA and ABA share a dated Cold patch despite unrelated discovery g
       state.extraPlaces=[{...sites[1],subnational2Code:''}];
       await A.runColdPatchScan({force:true});
       assert.deepEqual(ids(),[],'ambiguous membership of this patch cannot be ignored');
+      assert.equal(app.$('coldMap').querySelector('[data-pin-place]'),null);
       state.extraPlaces=[];
       state.invalidActivity=true;
       await A.runColdPatchScan({force:true});
@@ -95423,6 +95424,7 @@ test('F1756 only incomplete counties lose ratings; partial fresh rows supersede 
     await A.runColdPatchScan({force:true});
     assert.match(app.$('coldStatus').textContent,/retained/i);
     assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
+    assert.doesNotMatch(app.$('coldResults').textContent,/New quiet park/);
   }finally{app.window.close();}
 });
 
@@ -95506,6 +95508,11 @@ for(const partial of [false,true])test(`F1813 Cold opens with cached pins before
   assert.match(app.$('coldResults').textContent,/Refreshed quiet site/);
   assert.ok(Number.isFinite(frame().fresh));
   assert.doesNotMatch(app.$('coldStatus').textContent,/Cached|partial coverage/);
+  state.failed=true;
+  await A.runColdPatchScan({force:true});
+  assert.match(app.$('coldResults').textContent,/Refreshed quiet site/);
+  assert.match(app.$('coldStatus').textContent,/retained/i);
+  state.failed=false;
   state.empty=true;
   await A.runColdPatchScan({force:true});
   assert.deepEqual(ids(),[],'verified empty retires cached pins');
@@ -95514,6 +95521,28 @@ for(const partial of [false,true])test(`F1813 Cold opens with cached pins before
   await A.runColdPatchScan({force:true});
   assert.deepEqual(ids(),[],'older partial snapshot cannot resurrect a site');
   assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1813 Cold retains undisputed preview rows offline but retires conflicting pins durably',async t=>{
+  const {app,state,sites}=await majorHistoryFixture({baseCode:'011',counties:['US-WA-011','US-OR-051','US-OR-067']}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  A.showSection('coldPanel',{load:false});
+  sites[2].latestObsDt=recentObsStamp(12);
+  state.mixed=true;
+  state.extraPlaces=[{...sites[0],locId:'L1813000'}];
+  const ids=()=>Array.from(app.$('coldMap').querySelectorAll('[data-pin-place]'),r=>r.dataset.pinPlace);
+  await A.runColdPatchScan();
+  assert.ok(ids().includes(sites[1].locId));
+  state.failed=true;
+  await A.runColdPatchScan({force:true});
+  assert.ok(ids().includes(sites[1].locId));
+  assert.match(app.$('coldStatus').textContent,/partial coverage.*retained/i);
+  state.extraPlaces=[{...sites[1],subnational2Code:''}];
+  await A.runColdPatchScan({force:true});
+  assert.ok(!ids().includes(sites[1].locId));
+  state.extraPlaces=[];
+  await A.runColdPatchScan({force:true});
+  assert.deepEqual(ids(),[sites[2].locId]);
 });
 
 test('F1813 Cold snapshots are isolated by active origin, radius, listing area, account and period',async t=>{
