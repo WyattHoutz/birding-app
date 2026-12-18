@@ -50389,37 +50389,43 @@
         if (_coldRendered && !hotspotResultCurrent(_coldRendered)) renderCold(_coldRendered);
         if ($('coldBtn')) $('coldBtn').disabled = true;
         if (status) status.textContent = 'Loading bounded Cold Patches in ' + scope.label + '…';
-        return Promise.all([ensurePatchScope(scope), coldHotspotCounties(home, work)])
+        return Promise.resolve(store.cache || zcGet(input.cacheKey)).then(function (cached) {
+          if (!workCurrent(work)) throw queueCancelledError(work);
+          if (cached && (cached._coldOnly || cached.kind === 'cold-anchor-v1'
+              && cached.patchScope === scope.cacheIdentity)
+              && Array.isArray(cached.cold) && Array.isArray(cached.hot)) {
+            cachedResult = cached;
+            if (!opts.more) paint(cached);
+            if (status) status.textContent = opts.more ? 'Checking more hotspots…'
+              : 'Cached ' + hotCacheAge(cached.t || store.rawAt) + '; checking activity…';
+          } else {
+            clearMap($('coldMap'), true);
+            $('coldResults').innerHTML = '';
+          }
+          return Promise.all([ensurePatchScope(scope), coldHotspotCounties(home, work)]);
+        })
           .then(function (parts) {
             if (!workCurrent(work)) return null;
             input.codes = parts[1].map(function (county) { return county.code; });
             $('coldSubtitle').textContent=menuSubText('coldBtn');
             setSectionNote($('coldPanel'),'',false);
             if (!input.codes.length) {
+              if (cachedResult) {
+                if (status) status.textContent = 'Cached results; county coverage unavailable.';
+                return cachedResult;
+              }
               $('coldResults').innerHTML = '<div class="status">Cold Patches needs supported county coverage in the selected region.</div>';
               clearMap($('coldMap'));
               if (status) status.textContent = 'County hotspot coverage is unavailable for this selection.';
               return null;
             }
             if (opts.force) ebClearMatching(FORCE_OBS_RE);
-            return Promise.resolve(store.cache || zcGet(input.cacheKey)).then(function (cached) {
-              if (!workCurrent(work)) return null;
-              if (cached && (cached._coldOnly || cached.kind === 'cold-anchor-v1'
-                  && cached.patchScope === scope.cacheIdentity)
-                  && Array.isArray(cached.cold) && Array.isArray(cached.hot)) {
-                cachedResult = cached;
-                if (!opts.more) paint(cached);
-                if (status) status.textContent = opts.more ? 'Checking more hotspots…' : 'Cached results; checking activity…';
-              } else {
-                clearMap($('coldMap'), true);
-                $('coldResults').innerHTML = '';
-              }
-              if (!opts.force && store.raw && !store.raw.failed && Date.now() >= store.rawAt
-                  && Date.now() - store.rawAt < EB_CACHE_MS) return store.raw;
-              return hotspotFeeds(input.codes, work, opts.force).then(function (feeds) {
-                return { recent: feeds[0], meta: feeds[1], failed: feeds.failed };
-              });
-            }).then(async function (raw) {
+            var warm = !opts.force && store.raw && !store.raw.failed && Date.now() >= store.rawAt
+              && Date.now() - store.rawAt < EB_CACHE_MS;
+            var feedsReady = warm ? Promise.resolve(store.raw) : hotspotFeeds(input.codes, work, opts.force).then(function (feeds) {
+              return { recent: feeds[0], meta: feeds[1], failed: feeds.failed };
+            });
+            return feedsReady.then(async function (raw) {
               if (!raw || !workCurrent(work)) return null;
               if (raw.failed && cachedResult) {
                 paint(cachedResult);
@@ -50713,10 +50719,15 @@
         }
         $(button).disabled = true;
         $(button)._localHistoryWork = work;
+        var retained = null;
+        function cachedLabel() {
+          return cold && retained ? 'Cached ' + hotCacheAge(retained.at)
+            + (retained.partial ? ' · partial coverage' : '') + ' · ' : '';
+        }
         var releaseProgress = holdProgress('Resolving approved-base geography',work), ownedStage, progressActive = true;
         function progress(label,total,done,step) {
           if (!progressActive || !workCurrent(work)) return;
-          status.textContent = label + (total ? ' — ' + done + ' of ' + total
+          status.textContent = cachedLabel() + label + (total ? ' — ' + done + ' of ' + total
             + (step === 3 ? ' checks settled' : ' settled') : '…');
           releaseProgress.update(label);
           if (_stage && _stage.work && _stage.work !== work && workCurrent(_stage.work)) return;
@@ -50729,7 +50740,22 @@
         var scope = Object.assign({}, activeScope(), {publicEvidence:true,localHistory:true});
         var context = cold ? coldHotspotContext(scope) : hotspotContextKey(null,null,null,scope);
         var cacheKey = 'bc_local_history_v1:' + button + ':' + context;
-        var retained = null;
+        var previewKey = 'bc_cold_preview_v1:' + context;
+        function validSnapshot(value, partial) {
+          return value && value.kind === (partial ? 'cold-preview-v1' : 'local-history-v1')
+            && value.scope === scope.cacheIdentity && Number.isFinite(value.at)
+            && value.at > 0 && value.at <= Date.now()
+            && Array.isArray(value.hot) && Array.isArray(value.busy) && Array.isArray(value.cold)
+            && (!partial || value.context === context && value.partial === true && value.cold.length > 0
+              && easyDayKey(new Date(value.at)) === todayStr())
+            && (!cold || value.cold.every(function (row) {
+              return row && typeof row.locId === 'string' && /^L\d+$/.test(row.locId)
+                && typeof row.name === 'string' && Number.isFinite(row.lat) && Math.abs(row.lat) <= 90
+                && Number.isFinite(row.lng) && Math.abs(row.lng) <= 180
+                && Number.isFinite(row.dist) && row.dist >= 0 && Number.isFinite(row.score)
+                && (!partial || [1,2,3].includes(row.coldLevel));
+            }));
+        }
         function own(result) {
           Object.defineProperties(result, {
             _localHistoryKey:{configurable:true,value:key},
@@ -50743,7 +50769,7 @@
           own(result);
           if (cold) renderCold(result); else renderHot(result);
           var state = source ? source.state : 'retained';
-          status.textContent = (cold ? 'Cold patches'
+          status.textContent = (result === retained ? cachedLabel() : '') + (cold ? 'Cold patches'
             : busyPatchStatus(result)) + ' · bounded public-place county sample'
             + (source ? ' · ' + source.days + '/' + source.counties.length * HOTSPOT_OWN_DAYS
               + ' dated feeds · ' + source.radius.toFixed(1) + ' mi' : ' · retained result')
@@ -50790,6 +50816,7 @@
             {radius:source.radius,local:true,visits:Object.create(null)});
         }
         function preview(source) {
+          if (retained && ratedColdRows(retained).length) return;
           var ids = new Map();
           source.meta.forEach(function (row) {
             ids.set(row.locId,ids.has(row.locId) ? null : row);
@@ -50797,11 +50824,11 @@
           var partial = coldProjection(Object.assign({},source,{meta:Array.from(ids.values()).filter(Boolean)}));
           if (ratedColdRows(partial).length) renderCold(own(partial));
         }
-        work.promise = zcGet(cacheKey).then(function (cached) {
+        work.promise = Promise.all([zcGet(cacheKey),cold ? zcGet(previewKey) : null]).then(function (snapshots) {
           if (!workCurrent(work)) throw queueCancelledError(work);
-          if (cached && cached.kind === 'local-history-v1' && cached.at > 0 && cached.at <= Date.now()
-              && Array.isArray(cached.hot) && Array.isArray(cached.cold) && Array.isArray(cached.busy)
-              && cached.scope === scope.cacheIdentity) {
+          var cached = validSnapshot(snapshots[0],false) ? snapshots[0] : null;
+          if (validSnapshot(snapshots[1],true) && (!cached || snapshots[1].at > cached.at)) cached = snapshots[1];
+          if (cached) {
             retained = own(cached); paint(retained);
           }
           return localHistorySource(button,work,opts.force,progress,cold ? preview : null);
@@ -50810,6 +50837,10 @@
           progress('Qualifying dated public evidence',0,0,7);
           if (!source.scope || !source.counties.length) {
             var empty = {hot:[],cold:[],busy:[],busyState:{at:Date.now(),partial:source.state!=='complete'}};
+            if (cold && source.state === 'complete') {
+              paint(empty, source);
+              return save(empty);
+            }
             paint(retained || empty, source);
             return retained || empty;
           }
@@ -50822,7 +50853,14 @@
             coldSource.qualified = ratedColdRows(result).length;
             if (coldSource.state !== 'complete' && !coldSource.qualified && retained) result = retained;
             paint(result,coldSource);
-            if (coldSource.state !== 'complete') return result;
+            if (coldSource.state !== 'complete') {
+              if (!coldSource.qualified) return result;
+              // A display-only snapshot must never certify complete county history.
+              var partial = {kind:'cold-preview-v1',scope:scope.cacheIdentity,context:context,
+                at:Date.now(),partial:true,hot:[],busy:[],cold:ratedColdRows(result)};
+              return zcPut(previewKey,partial,null,function () {return workCurrent(work);})
+                .then(function () {return result;});
+            }
           } else {
             var store = patchHotspotStore(scope);
             var checklistIdentities = new Map(), invalidSubs = new Set();
@@ -50903,7 +50941,7 @@
           if (!workCurrent(work) || error && error.queueCancelled) return null;
           if (retained) paint(retained);
           else { host.innerHTML = ''; clearMap(map); }
-          status.textContent = (retained ? 'Retained results shown; ' : '')
+          status.textContent = cachedLabel() + (retained ? 'Retained results shown; ' : '')
             + 'Local history unavailable'
             + (cold && retained && ratedColdRows(retained).length ? '. ' : '; not a verified empty result. ') + netErr(error);
           return retained;

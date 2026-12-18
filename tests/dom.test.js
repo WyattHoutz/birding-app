@@ -60500,6 +60500,31 @@ test('F1629 obsolete seven-day callbacks cannot repaint a new Cold origin', asyn
   } finally {held.forEach(resolve=>resolve([]));app.window.close();}
 });
 
+test('F1813 custom-region Cold shows saved pins before county discovery',async t=>{
+  const region=michiganRuntimeRegion();
+  let release,started=false;
+  const held=new Promise(resolve=>{release=resolve;});
+  const app=await boot({report:region.slug,sample:false,home:false,storage:{
+    ebird_custom_regions:JSON.stringify([region]),
+    'ebird_home_lat:u-michigan':'41.68','ebird_home_lng:u-michigan':'-83.45'
+  },async fetch(url){
+    if(/ref\/region\/list\/subnational2\/US-MI/.test(url)){started=true;await held;}
+    return /api\.ebird|api\.gbif/.test(url)?[]:null;
+  }});
+  t.after(()=>{release();app.window.close();});
+  const A=app.window.__app,scope=A.activeScope();
+  A.showSection('coldPanel',{load:false});
+  await A.zcPut(A.coldHotspotCacheKey(scope),{kind:'cold-anchor-v1',patchScope:scope.cacheIdentity,
+    t:Date.now(),hot:[],cold:[{locId:'L1813',name:'Saved wetland',lat:41.68,lng:-83.45,
+      dist:0,allTime:200,coldLevel:3,silent:40}],total:1});
+  const pending=A.runColdPatchScan();
+  await waitFor(()=>started,'held regional discovery');
+  assert.ok(app.$('coldMap').querySelector('[data-pin-place="L1813"]'));
+  assert.match(app.$('coldStatus').textContent,/Cached/);
+  release();await pending;
+  assert.match(app.$('coldResults').textContent,/Saved wetland/);
+});
+
 test('F1629 custom-region Cold acquisition cannot change Busy saved-base county scope', async () => {
   const region=michiganRuntimeRegion();
   const app=await boot({report:region.slug,sample:false,home:false,storage:{
@@ -94698,7 +94723,10 @@ async function majorHistoryFixture(options={}) {
           ?boundary:{type:'FeatureCollection',features:[]};
       }
       if(options.solar&&url.includes('/recent/notable')) return state.noNotable?{}:[];
-      if(/ref\/hotspot\/geo/.test(url)) return state.empty?[]:sites.concat(state.extraPlaces||[]);
+      if(/ref\/hotspot\/geo/.test(url)) {
+        if(state.geoHold) await state.geoHold;
+        return state.empty?[]:sites.concat(state.extraPlaces||[]);
+      }
       const registry=url.match(/ref\/hotspot\/((?:US|CA)-[^?]+)/);
       if(registry) return state.missingRegistry?[]:sites.filter(site=>site.subnational2Code===registry[1])
         .map(site=>({...site,...(state.unknown||state.mixed&&site===sites[0]?{latestObsDt:''}:{}),
@@ -95414,6 +95442,65 @@ test('F1610 actual cold starts with unknown or failed history never invent silen
       assert.deepEqual(app.state.errors,[]);
     }finally{app.window.close();}
   }
+});
+
+for(const partial of [false,true])test(`F1813 Cold opens with cached pins before network on restart, partial=${partial}`,async t=>{
+  const first=await majorHistoryFixture();
+  let storage,now;
+  try{
+    first.state.mixed=partial;
+    const A=first.app.window.__app;
+    A.showSection('coldPanel',{load:false});
+    await A.autoLoad(first.app.$('coldPanel'));
+    storage=Object.fromEntries(Object.keys(first.app.window.localStorage)
+      .filter(key=>!key.includes('bc_ref:'))
+      .map(key=>[key,first.app.window.localStorage.getItem(key)]));
+    now=first.now();
+  }finally{first.app.window.close();}
+  const {app,state,sites}=await majorHistoryFixture({storage,now}),A=app.window.__app;
+  let release;
+  state.geoHold=new Promise(resolve=>{release=resolve;});
+  t.after(()=>{release();app.window.close();});
+  const ids=()=>[...app.$('coldMap').querySelectorAll('[data-pin-place]')].map(node=>node.dataset.pinPlace);
+  const start=performance.now();
+  A.showSection('coldPanel',{load:false});
+  const pending=A.autoLoad(app.$('coldPanel'));
+  await waitFor(()=>app.state.fetches.some(url=>url.includes('ref/hotspot/geo')),'Cold geography held');
+  assert.deepEqual(ids(),[sites[1].locId]);
+  assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
+  assert.match(app.$('coldStatus').textContent,/Cached .*ago|Cached just now/);
+  assert.equal(/partial coverage/.test(app.$('coldStatus').textContent),partial);
+  t.diagnostic(`cached pins visible by ${Math.round(performance.now()-start)}ms with geography held`);
+  sites[1].locName='Refreshed quiet site';
+  release();await pending;
+  assert.match(app.$('coldResults').textContent,/Refreshed quiet site/);
+  assert.doesNotMatch(app.$('coldStatus').textContent,/Cached|partial coverage/);
+  state.empty=true;
+  await A.runColdPatchScan({force:true});
+  assert.deepEqual(ids(),[],'verified empty retires cached pins');
+  state.failed=true;state.empty=false;
+  await A.runColdPatchScan({force:true});
+  assert.deepEqual(ids(),[],'older partial snapshot cannot resurrect a site');
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1813 Cold skips malformed or mismatched previews while refreshing',async t=>{
+  const {app,state,now}=await majorHistoryFixture(),A=app.window.__app;
+  t.after(()=>app.window.close());
+  state.mixed=true;
+  A.showSection('coldPanel',{load:false});
+  await A.runColdPatchScan();
+  const key=Object.keys(app.window.localStorage).find(k=>k.startsWith('bc_cold_preview_v1:'));
+  assert.ok(key);
+  const good=await A.zcGet(key);
+  for(const bad of [{context:'other origin'},{scope:'other owner'},{at:now()+86400000},{at:now()-86400000},{cold:[null]}]){
+    await A.zcPut(key,{...good,...bad});
+    state.failed=true;
+    await A.runColdPatchScan({force:true});
+    assert.doesNotMatch(app.$('coldResults').textContent,/Synthetic quiet history park/);
+    assert.equal(app.$('coldMap').querySelectorAll('[data-pin-place]').length,0);
+  }
+  assert.deepEqual(app.state.errors,[]);
 });
 
 test('F1610 actual native-style restart restores only the matching qualified snapshot while fresh history fails',async()=>{
