@@ -26246,7 +26246,9 @@ test('F278 a failed Target Birds first-open is retryable, while success stays lo
 
 test('hot and cold hotspots reuse pending and completed provider sources with independent projections', async () => {
   let release;
-  const app = await boot({sample:false,fetch:url => /\/ref\/hotspot\/US-WA-033/.test(url)
+  const app = await boot({sample:false,fetch:url => /product\/lists\/LSHARED/.test(url)
+    ? [{locId:'LSHARED',subId:'S17460',isoObsDate:recentObsStamp(45)}]
+    : /\/ref\/hotspot\/US-WA-033/.test(url)
     ? new Promise(resolve=>{release=resolve;}) : []});
   try {
     const A=app.window.__app;
@@ -26254,7 +26256,8 @@ test('hot and cold hotspots reuse pending and completed provider sources with in
     await waitFor(()=>!!release,'held shared hotspot provider');
     const second=A.hotspotFeeds(['US-WA-033']);
     release([{locId:'LSHARED',locName:'Shared marsh',lat:47.751,lng:-122.16,
-      subnational2Code:'US-WA-033',subnational1Code:'US-WA',numSpeciesAllTime:200}]);
+      subnational2Code:'US-WA-033',subnational1Code:'US-WA',numSpeciesAllTime:200,
+      latestObsDt:recentObsStamp(45)}]);
     const [busy,cold]=await Promise.all([first,second]);
     assert.equal(busy[1][0].locId,cold[1][0].locId);
     const sources=()=>app.state.fetches.filter(url =>
@@ -27658,7 +27661,7 @@ test('region nav: switching region rewrites the menu and storage without moving 
   assert.match(app.document.querySelector('[data-at="convoyBtn"] .tilesub').textContent,
     /Qualified local shared-party sequences; bounded sample, not area-wide/);
   assert.match(app.document.querySelector('[data-at="ppteBtn"] .tilesub').textContent,
-    /Unavailable/,'Patagonia remains unavailable without its independent corroboration adapter');
+    /notable history.*saved base.*bounded sample/,'Patagonia advertises only local corroboration');
   assert.equal(A.getHome().lat,47.75,'selecting evidence elsewhere cannot move shared Home');
   assert.ok(app.links().some((a) => /Top 100/.test(a.textContent)),
     'sections the rarity report does emit stay');
@@ -54129,7 +54132,8 @@ test('a wider chase snapshot is reprojected for a narrower radius without fetchi
   ];
   await seedSeen(app, [], null, rows[feeds[0].file]);
   const states = {};
-  feeds.forEach((feed) => { states[feed.file] = 'ok'; });
+  // A missing array means incomplete coverage and schedules a background refresh.
+  feeds.forEach((feed) => { states[feed.file] = 'ok'; rows[feed.file] ||= []; });
   await A.saveChaseSnapshot(slug, ['zzfar', 'zznear'], rows, states, null, {
     fetchBaseKey: A.chaseFetchBaseKey(wide),
     geoNotableKm: BL2.geoNotableDistKm(wide),
@@ -54138,6 +54142,7 @@ test('a wider chase snapshot is reprojected for a narrower radius without fetchi
 
   const before = app.state.fetches.length;
   const res = await A.getChase();
+  assert.equal(res.stale,false,'complete wider evidence must not schedule a background refresh');
   assert.equal(app.state.fetches.length, before,
     'narrowing reuses raw rows gathered farther out; new requests: '
       + JSON.stringify(app.state.fetches.slice(before)));
@@ -74993,10 +74998,8 @@ test('the Go birding sections refresh observations, not the world', async () => 
     HTML.indexOf('function loadTargets') + 2200);
   assert.match(closest, /getChase\(takeForce\(\) \? 'obs' : false\)/,
     'Closest patches consumes its own refresh instead of leaking it to the next section');
-  const tiers = HTML.slice(HTML.indexOf('function loadDayTier'),
-    HTML.indexOf('function loadExcursions'));
-  assert.match(tiers, /getTierChase\(bandId, takeForce\(\) \? 'obs' : false/,
-    'Half-day and Full-day');
+  // F1749/F1750 exercise the real heading and pull against warm tier caches.
+  assert.equal(app.$('sec-excBtn').querySelectorAll('h2 .refreshbtn').length,1);
   const scan = String(app.window.__app.runHotspotScan);
   assert.match(scan, /if \(opts\.force\) ebClearMatching\(FORCE_OBS_RE\)/,
     'Hot and Cold clear the same feeds');

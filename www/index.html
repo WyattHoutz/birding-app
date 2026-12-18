@@ -49714,7 +49714,7 @@
           };
           el.appendChild(next);
         }
-        if (!top.length) return clearMap($('coldMap'));
+        if (!top.length) return clearMap($('coldMap'), true);
         renderMap($('coldMap'),top.map(function (h,i) {
           return {lat:h.lat,lng:h.lng,num:i+1,locName:h.name,placeKey:h.locId};
         }),r._coldOrigin || activeSavedBase(),false);
