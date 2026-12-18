@@ -6397,7 +6397,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.47.0';
+      var APP_VERSION = '2.48.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -24144,7 +24144,8 @@
           h && h.lat, h && h.lng, !!connect,
           el.id==='proSharedMap' ? [proViewContext(),proPatchRange(),proPatchSort()] : null]);
         var view = _leafletViews[el.id];
-        if (!view || view.context !== viewContext) {
+        var coldMap = el.id === 'coldMap';
+        if (coldMap || !view || view.context !== viewContext) {
           view = _leafletViews[el.id] = {context:viewContext,user:false};
         }
         if (_leafletMaps[el.id]) {
@@ -24206,21 +24207,7 @@
           if (typeof p.onSelect === 'function') marker.on('click', p.onSelect);
           latlngs.push([p.lat, p.lng]);
         });
-        var fitting = false, fitButton;
-        if (el.id==='coldMap') {
-          fitButton=document.createElement('button');
-          fitButton.type='button';
-          fitButton.dataset.fitCold='';
-          fitButton.textContent='Fit all pins';
-          fitButton.hidden=!view.user;
-          fitButton.onclick=function () {
-            map.stop();
-            view.user=false;
-            fitButton.hidden=true;
-            fit();
-          };
-          el.appendChild(fitButton);
-        }
+        var fitting = false;
         if (view.user) map.setView(view.center, view.zoom);
         function fit() {
           if (_leafletMaps[el.id] !== map || canvas.parentNode !== el || !canvas.isConnected) return;
@@ -24229,7 +24216,7 @@
             map.invalidateSize({pan:false});
             if (view.user) return;
             if (latlngs.length === 1) map.setView(latlngs[0], 12);
-            else if (latlngs.length > 1 && fitButton) {
+            else if (latlngs.length > 1 && coldMap) {
               var zoomControl=map.zoomControl && map.zoomControl.getContainer();
               var left=zoomControl ? zoomControl.offsetLeft+zoomControl.offsetWidth : 0;
               map.fitBounds(latlngs, { paddingTopLeft:[26+left,26], paddingBottomRight:[26,26], maxZoom:14, animate:false });
@@ -24267,7 +24254,6 @@
         map.on('movestart zoomstart', function () {
           if (!fitting && gesture) {
             view.user = true;
-            if (fitButton) fitButton.hidden=false;
             rememberMapView(el.id);
           }
         });
@@ -30690,7 +30676,8 @@
           + 'Recent checklists follows Home, Here or Find; Big days and Convoys use saved Home '
           + 'or Temp Home. Listing area and Year/Life membership stay unchanged.</p>'
           + '<p>Big days ranks only the sampled detail-qualified complete checklists using their '
-          + 'own totals. Convoys requires matching complete detail, explicit shared groups and '
+          + 'own totals. Counties take turns, highest summary counts first within each county. '
+          + 'Convoys requires matching complete detail, explicit shared groups and '
           + 'all public group members at each sampled stop; coincident names/times alone do not '
           + 'qualify. Each detail pass checks at most eight lists. Failed, capped or missing evidence '
           + 'is not a verified empty answer. Shared copies are one party, not independent '
@@ -30851,8 +30838,22 @@
           return age >= 0 && age <= BL.CONST.CONVOY_LOOKBACK_DAYS * 86400000;
         });
         var eligibleCount = candidates.length;
-        if (mode === 'big') candidates.sort(function (a, b) { return b.numSpecies - a.numSpecies; });
-        else {
+        if (mode === 'big') {
+          candidates.sort(function (a, b) {
+            return b.numSpecies - a.numSpecies || (a.subId || a.subID).localeCompare(b.subId || b.subID);
+          });
+          candidates.forEach(function (row) {
+            var county = row.loc.subnational2Code;
+            if (!buckets.has(county)) buckets.set(county, []);
+            buckets.get(county).push(row);
+          });
+          candidates = [];
+          for (var round = 0; candidates.length < Math.min(eligibleCount, CKL_EVID_MAX); round++) {
+            buckets.forEach(function (rows) {
+              if (rows[round] && candidates.length < CKL_EVID_MAX) candidates.push(rows[round]);
+            });
+          }
+        } else {
           candidates.forEach(function (row) {
             var key = row.locId + '|' + row.isoObsDate;
             if (!buckets.has(key)) buckets.set(key, []);
@@ -50493,7 +50494,9 @@
         var key = localHistoryOwnerKey(button), entry = _localHistoryEntries.get(key);
         if (!force && entry && Date.now() - entry.at < CHASE_TTL_MS
             && (entry.complete || entry.pending && workCurrent(entry.work))) return entry.promise;
-        entry = { at: Date.now(), work: work, complete: false, pending: true };
+        var previousDirectories = button === 'coldBtn' && !force && entry && !entry.pending
+          ? entry.directories : null;
+        entry = { at: Date.now(), work: work, complete: false, pending: true, directories: new Map() };
         _localHistoryEntries.set(key, entry);
         var anchor = button === 'coldBtn' ? anchorPoint() : activeSavedBase();
         var radius = Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI);
@@ -50516,9 +50519,10 @@
           return Promise.resolve(EB_REF_RE.test(path)
             ? _persistence.remove(EB_REF_NS + path, {shouldWrite:current}) : null);
         }
-        function read(path, background) {
+        function read(path, background, retryDirectory) {
           if (!current()) return Promise.reject(queueCancelledError(work));
-          var request = ebird(path, !!background, !!force, !!force, work);
+          var refresh = !!force || !!retryDirectory;
+          var request = ebird(path, !!background, refresh, refresh, work);
           sourceMemos.set(ebirdObservationPath(path),_ebCache[ebirdObservationPath(path)]);
           return request.then(function (rows) {
             if (!current()) throw queueCancelledError(work);
@@ -50551,9 +50555,15 @@
               var label = 'County registries and dated history · ' + plan.counties.length
                 + (plan.counties.length === 1 ? ' county' : ' counties') + ' · checks';
               progress(label,3,planned,settled);
-              return pool(plan.counties, 2, function (county) {
+              var dispatch = plan.counties.slice();
+              var baseIndex = dispatch.indexOf(context.county && context.county.code);
+              if (button === 'coldBtn' && baseIndex > 0) dispatch.unshift(dispatch.splice(baseIndex, 1)[0]);
+              return pool(dispatch, 2, function (county) {
                 var registrySettled = false;
-                return read('ref/hotspot/' + county + '?fmt=json').then(function (registry) {
+                var prior = previousDirectories && previousDirectories.get(county);
+                var reuse = prior && prior.rows && Date.now() >= prior.at && Date.now() - prior.at < CHASE_TTL_MS;
+                return (reuse ? Promise.resolve(prior.rows) : read('ref/hotspot/' + county + '?fmt=json', false, prior)).then(function (registry) {
+                  if (!current()) throw queueCancelledError(work);
                   loaded++;
                   registrySettled = true;
                   settled++;
@@ -50576,7 +50586,17 @@
                       result.state = 'partial'; missing = true; result.missing++;
                     }
                   });
-                  if (meta.some(function (row) {return !localHistoryBaselineKnown(row);})) {
+                  var unknown = meta.filter(function (row) {return !localHistoryBaselineKnown(row);});
+                  if (unknown.length) {
+                    // Retry once, then reuse only a repeated undated directory in this Cold scope.
+                    // It never enters the complete-result cache or renews its age on a hit.
+                    if (!missing && button === 'coldBtn' && unknown.every(function (row) {
+                      return !row.latestObsDt && Number.isInteger(row.numSpeciesAllTime) && row.numSpeciesAllTime >= 0;
+                    })) {
+                      var signature = JSON.stringify(unknown.map(function (row) {return row.locId;}).sort());
+                      entry.directories.set(county, reuse ? prior : {at:Date.now(), signature:signature,
+                        rows:prior && prior.signature === signature ? registry : null});
+                    }
                     result.baselineUnknown = true; missing = true;
                   }
                   result.meta.push.apply(result.meta, meta);
@@ -50633,7 +50653,7 @@
                         progress(label,3,planned,settled);
                       });
                     });
-                  }, missing ? invalidate('ref/hotspot/' + county + '?fmt=json') : Promise.resolve());
+                  }, missing && !reuse ? invalidate('ref/hotspot/' + county + '?fmt=json') : Promise.resolve());
                 }).then(function () {
                   if (current() && onCovered && settled < planned && result.covered.size) onCovered(result);
                 }).catch(function (error) {

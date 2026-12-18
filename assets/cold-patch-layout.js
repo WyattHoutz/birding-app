@@ -120,8 +120,10 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
       const box=map.querySelector('.mapcanvas').getBoundingClientRect();
       const zoom=map.querySelector('.leaflet-control-zoom').getBoundingClientRect();
       const pins=[...map.querySelectorAll('.pinbubble')].map(p=>p.getBoundingClientRect());
-      const inside=pins.filter(p=>p.width>0 && p.left>=zoom.right && p.right<=box.right
-        && p.top>=box.top && p.bottom<=box.bottom);
+      const credits=map.querySelector('.mapcredits').getBoundingClientRect();
+      const inside=pins.filter(p=>p.width>0 && p.left>=Math.max(box.left,zoom.right) && p.right<=box.right
+        && p.top>=box.top && p.bottom<=Math.min(box.bottom,credits.top));
+      check(pins.length===n+1 && !map.querySelector('[data-fit-cold]'),'F1807 exact pins without manual fit');
       check(inside.length===n+1,`F1751 ${inside.length}/${n+1} complete pins including origin`);
     }
     paint(rows.slice(0,10)); fitted(10);
@@ -134,16 +136,26 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
     // A west-edge pin just inside the unpadded zoom step competes with the controls.
     const span=(map.querySelector('.mapcanvas').clientWidth-56)*360/(256*2**9);
     paint([{...rows[0],lat:origin.lat,lng:origin.lng-span}]); fitted(1);
-    paint(rows.slice(1));
+    paint(rows.slice(0,5)); fitted(5);
     const canvas=map.querySelector('.mapcanvas');
     canvas.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,clientX:110,clientY:120,button:0,buttons:1,view:window}));
     canvas.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:110,clientY:420,buttons:1,view:window}));
     canvas.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,clientX:110,clientY:420,view:window}));
     map.querySelector('.leaflet-control-zoom-in').click();
-    paint(rows.slice(1));
-    const fit=map.querySelector('[data-fit-cold]');
-    check(fit && !fit.hidden,'F1751 manual viewport offers explicit recovery');
-    fit.click(); fitted(25);
+    await new Promise(resolve=>setTimeout(resolve,350));
+    const far={...rows[25],lat:48.3,lng:-123.2,score:101};
+    paint([far,...rows.slice(0,5)]); fitted(6);
+    const updated=[{...far,lng:-121.5},...rows.slice(0,25)];
+    paint(updated); fitted(25);
+    for(const order of ['distance','rank']) {
+      map.querySelector('.leaflet-control-zoom-in').click();
+      pill.querySelector(`[data-cold-sort="${order}"]`).click(); fitted(25);
+    }
+    const oldMore=document.getElementById('coldMore');
+    oldMore.click(); fitted(26);
+    paint([]); check(!map.querySelector('.pinbubble'),'F1807 empty clears pins');
+    paint(updated); fitted(25);
+    oldMore.click(); fitted(25);
     map.querySelector('.leaflet-control-zoom-in').click();
     paint(rows.slice(1),{lat:47.56,lng:-122.3}); fitted(25);
     const key=[...coldSection.querySelectorAll('.cold-scale span')];
