@@ -340,11 +340,12 @@
     var n = Math.max(0, Number(context.count) || 0);
     var count = n ? n + ' active alert' + (n === 1 ? '' : 's')
       : escapeWith(escapeHtml, context.empty || 'no active alerts');
-    var mega = context.megaState && context.megaState !== 'ok'
+    var showAge = context.megaAge && !['unavailable','notApplicable','blocked'].includes(context.megaState);
+    var mega = showAge
+      ? ' Mega snapshot ' + escapeWith(escapeHtml, context.megaAge) + '.'
+      : context.megaState && context.megaState !== 'ok'
       ? ' Mega snapshot ' + escapeWith(escapeHtml, ({notApplicable:'not applicable',
         notLoaded:'not yet loaded',partial:'incomplete'})[context.megaState] || context.megaState) + '.'
-      : context.megaAge
-      ? ' Mega snapshot ' + escapeWith(escapeHtml, context.megaAge) + '.'
       : ' No mega snapshot loaded.';
     var coverage = context.massCoverage;
     if (coverage && /candidate species|daily samples/i.test(coverage)) {
