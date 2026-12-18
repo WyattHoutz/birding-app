@@ -6397,7 +6397,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.48.0';
+      var APP_VERSION = '2.49.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -22174,6 +22174,7 @@
           if ($(at)) $(at).disabled = false;
         });
         navHistoryClear();
+        stopColdObservation();
         _navGeneration++;
         fgCancelObsolete();
         var scope = activeScope();
@@ -50548,6 +50549,7 @@
               if (context && context.failedCountries && context.failedCountries.length) result.state = 'failed';
               return;
             }
+            result.baseSites = new Set();
             result.scope = Object.assign({}, context.scope, {publicEvidence:true,localHistory:true});
             progress('Discovering public-place counties',2,1,0);
             return read('ref/hotspot/geo?lat=' + BL.round4(anchor.lat)
@@ -50650,7 +50652,10 @@
                           if (rejected.has(place.locId) || plan.uncertain.has(place.locId) || found && (found.code !== county
                               || found.place.lat !== place.lat || found.place.lng !== place.lng)) {
                             result.state = 'partial'; result.unresolved++;
-                          } else result.covered.add(place.locId);
+                          } else {
+                            result.covered.add(place.locId);
+                            if (context.county && county === context.county.code) result.baseSites.add(place.locId);
+                          }
                         });
                       }).catch(function (error) {
                         if (!current() || error && error.queueCancelled) throw error;
@@ -50695,6 +50700,56 @@
           }).finally(function () {entry.pending = false;});
         return entry.promise;
       }
+      var _coldTimingGeneration = 0, _coldRowObserver;
+      function stopColdObservation() {
+        if (_coldRowObserver) _coldRowObserver.disconnect();
+        _coldRowObserver = null;
+      }
+      function coldHistoryTiming(host, current) {
+        stopColdObservation();
+        var generation = ++_coldTimingGeneration, start = Date.now();
+        var times = {cached:null, fresh:null, base:null, settled:null};
+        function report() {
+          dbg('net', 'Cold visible ms ' + JSON.stringify(times));
+        }
+        function sample(cached, source) {
+          stopColdObservation();
+          var rows = host.querySelectorAll('[data-hsloc]');
+          if (!rows.length || !window.requestAnimationFrame) return;
+          function visible(entries) {
+            if (!window.document || generation !== _coldTimingGeneration || !current()
+                || document.hidden || !host.contains(rows[0])) return;
+            var changed = false;
+            var candidates = Array.isArray(entries) ? entries.filter(function (entry) {
+              return entry.isIntersecting && entry.intersectionRect.width && entry.intersectionRect.height;
+            }).map(function (entry) { return entry.target; }) : rows;
+            candidates.forEach(function (row) {
+              var rect = row.getBoundingClientRect();
+              if (!(rect.width && rect.height && rect.bottom > 0 && rect.top < innerHeight
+                  && rect.right > 0 && rect.left < innerWidth)
+                  || getComputedStyle(row).visibility !== 'visible'
+                  || row.checkVisibility && !row.checkVisibility({opacityProperty:true,visibilityProperty:true})) return;
+              function mark(key) {
+                if (times[key] !== null) return;
+                times[key] = Date.now() - start;
+                changed = true;
+              }
+              mark(cached ? 'cached' : 'fresh');
+              if (!cached && source.baseSites && source.baseSites.has(row.dataset.hsloc)) mark('base');
+            });
+            if (changed) report();
+            if (cached ? times.cached !== null : times.fresh !== null && times.base !== null) stopColdObservation();
+          }
+          if (window.IntersectionObserver) {
+            _coldRowObserver = new IntersectionObserver(visible);
+            rows.forEach(function (row) { _coldRowObserver.observe(row); });
+          } else requestAnimationFrame(visible);
+        }
+        return {sample:sample, settle:function () {
+          times.settled = Date.now() - start;
+          report();
+        }};
+      }
       function runLocalHistoryScan(button, opts) {
         var cold = button === 'coldBtn', host = $(cold ? 'coldResults' : 'hotResults');
         var status = $(cold ? 'coldStatus' : 'hotStatus'), map = $(cold ? 'coldMap' : 'hotMap');
@@ -50703,10 +50758,12 @@
         if (!opts.force && existing && workCurrent(existing) && existing.promise) return existing.promise;
         var work = navWork('Bounded local patch history', button);
         var navigation = work.navGeneration, cancellation = work.cancelGeneration;
-        work.current = function () {
+        function sameVisit() {
           return navigation === _navGeneration && cancellation === _workCancelGeneration
-            && key === localHistoryOwnerKey(button) && $(button)._localHistoryWork === work;
-        };
+            && key === localHistoryOwnerKey(button);
+        }
+        work.current = function () { return sameVisit() && $(button)._localHistoryWork === work; };
+        var timing = cold && coldHistoryTiming(host, sameVisit), reused = false;
         var old = cold ? _coldRendered : _busyRendered;
         if (old && !hotspotResultCurrent(old)) {
           if (cold) renderCold(old); else renderHot(old);
@@ -50746,8 +50803,8 @@
             && value.scope === scope.cacheIdentity && Number.isFinite(value.at)
             && value.at > 0 && value.at <= Date.now()
             && Array.isArray(value.hot) && Array.isArray(value.busy) && Array.isArray(value.cold)
-            && (!partial || value.context === context && value.partial === true && value.cold.length > 0
-              && easyDayKey(new Date(value.at)) === todayStr())
+            && (!cold || easyDayKey(new Date(value.at)) === todayStr())
+            && (!partial || value.context === context && value.partial === true && value.cold.length > 0)
             && (!cold || value.cold.every(function (row) {
               return row && typeof row.locId === 'string' && /^L\d+$/.test(row.locId)
                 && typeof row.name === 'string' && Number.isFinite(row.lat) && Math.abs(row.lat) <= 90
@@ -50767,7 +50824,10 @@
         function paint(result, source) {
           if (!workCurrent(work)) return;
           own(result);
-          if (cold) renderCold(result); else renderHot(result);
+          if (cold) {
+            renderCold(result);
+            timing.sample(result === retained || reused, source);
+          } else renderHot(result);
           var state = source ? source.state : 'retained';
           status.textContent = (result === retained ? cachedLabel() : '') + (cold ? 'Cold patches'
             : busyPatchStatus(result)) + ' · bounded public-place county sample'
@@ -50822,7 +50882,10 @@
             ids.set(row.locId,ids.has(row.locId) ? null : row);
           });
           var partial = coldProjection(Object.assign({},source,{meta:Array.from(ids.values()).filter(Boolean)}));
-          if (ratedColdRows(partial).length) renderCold(own(partial));
+          if (ratedColdRows(partial).length) {
+            renderCold(own(partial));
+            timing.sample(false, source);
+          }
         }
         work.promise = Promise.all([zcGet(cacheKey),cold ? zcGet(previewKey) : null]).then(function (snapshots) {
           if (!workCurrent(work)) throw queueCancelledError(work);
@@ -50831,7 +50894,10 @@
           if (cached) {
             retained = own(cached); paint(retained);
           }
-          return localHistorySource(button,work,opts.force,progress,cold ? preview : null);
+          var previous = _localHistoryEntries.get(key);
+          var acquisition = localHistorySource(button,work,opts.force,progress,cold ? preview : null);
+          reused = previous && previous.complete && previous.promise === acquisition;
+          return acquisition;
         }).then(function (source) {
           if (!workCurrent(work)) throw queueCancelledError(work);
           progress('Qualifying dated public evidence',0,0,7);
@@ -50946,6 +51012,7 @@
             + (cold && retained && ratedColdRows(retained).length ? '. ' : '; not a verified empty result. ') + netErr(error);
           return retained;
         }).finally(function () {
+          if (timing && workCurrent(work)) timing.settle();
           progressActive = false;
           releaseProgress();
           if (_stage === ownedStage) progressEnd();
@@ -55911,6 +55978,9 @@
               var local=getReport().isRarityTracker && sourceState
                 && (key==='ppte' || key==='mass') && sourceState[key+'Source'];
               if (local && local.coverage) detail=[local.coverage,detail].filter(Boolean).join(' ');
+              if (local && local.retainedAt && local.rows && local.rows.length) {
+                detail = 'Earlier results retained. ' + detail;
+              }
               var errorLabel=local ? 'Loading error' : 'Loading error; usable results retained';
               var icons = kinds.map(function (kind) {
                 var alert = SURGE_KINDS[kind];
@@ -58174,11 +58244,16 @@
         if (getReport().isRarityTracker && previous.source === 'local-' + kind
             && previous.sourceOwner === surgeRetainedContext() && previous.evidenceRows.length
             && ['partial','failed','unavailable'].includes(result.state)) {
-          return projectLocalEvents(kind,Object.assign({},previous,result,{
+          var combined = projectLocalEvents(kind,Object.assign({},previous,result,{
             evidenceRows:(result.evidenceRows || []).concat(previous.evidenceRows),
             hotspots:(previous.hotspots || []).concat(result.hotspots || []),
             retainedAt:previous.retainedAt || Date.now()
           }),activeScope());
+          var refreshed = new Set((result.evidenceRows || []).map(function (row) { return row.obsId; }));
+          if (!(combined.evidenceRows || []).some(function (row) { return !refreshed.has(row.obsId); })) {
+            combined.retainedAt = null;
+          }
+          return combined;
         }
         if (result.state === 'failed') {
           return Object.assign({}, previous, result, { state: 'failed',
@@ -59077,6 +59152,11 @@
           describe('Checked', groups.loaded);
           describe('Limited', limited);
           describe('Failed', groups.failed);
+          describe('Checking', groups.pending);
+          describe('Earlier results retained', ['mass','ppte'].filter(function (key) {
+            var source = sourceState && sourceState[key + 'Source'];
+            return source && source.retainedAt && source.rows && source.rows.length;
+          }));
           checkedHtml = '<div class="status" data-checked-reports>'
             + esc(reports.join(' · ') || (groups.pending.length ? 'Checks pending' : 'No reports verified')) + '</div>';
         }
@@ -61402,7 +61482,8 @@
           var temp = (p.temperature != null ? p.temperature : '?') + '°' + (p.temperatureUnit || '');
           return '<tr><td>' + esc(p.name || '') + '</td><td>' + short + '</td><td>' + esc(temp) + '</td><td>' + esc(wind) + '</td></tr>';
         }).join('');
-        el.innerHTML = '<div class="wxline dim2">NOAA forecast at Home · 🐦 = southerly winds (spring-migration arrivals)</div>' +
+        el.innerHTML = '<div class="wxline dim2">NOAA forecast at ' + (tempHome() ? 'Temp Home' : 'Home')
+          + ' · 🐦 = southerly winds (spring-migration arrivals)</div>' +
           '<table class="wxtable"><thead><tr><th>When</th><th>Forecast</th><th>Temp</th><th>Wind</th></tr></thead><tbody>' + rows + '</tbody></table>';
       }
       // NOAA publishes every station that HAS tide predictions, which is by
@@ -61568,7 +61649,9 @@
           if (!url) throw new Error('no NOAA forecast grid for this location (US only).');
           var f = await wxGet(url);
           if (!current()) return;
-          renderForecast((f && f.properties && f.properties.periods || []).slice(0, 4));
+          var periods = f && f.properties && f.properties.periods;
+          if (!Array.isArray(periods) || !periods.length) throw new Error('No NOAA forecast periods available.');
+          renderForecast(periods.slice(0, 4));
           st.textContent = 'Updated ' + nowTime();
         })
           .catch(function (e) { if (current()) { $('wxForecast').innerHTML = ''; st.textContent = wxErr(e); } })
@@ -65901,6 +65984,7 @@
         }
         if (fromId !== id) {
           performanceCancelSection(fromId, 'navigation');
+          stopColdObservation();
           _navGeneration++;
           fgCancelObsolete();
         }
@@ -66081,6 +66165,7 @@
         var from = visibleSectionId();
         if (!menuVisible()) {
           performanceCancelSection(from, 'navigation');
+          stopColdObservation();
           _navGeneration++;
           fgCancelObsolete();
         }

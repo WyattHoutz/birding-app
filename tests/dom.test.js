@@ -94784,7 +94784,22 @@ async function majorHistoryFixture(options={}) {
   return {app,state,sites,counties,point,now:()=>clock};
 }
 
-test('F1801 F1808 Cold five-county replay measures useful DOM separately from settlement and shares resume',async t=>{
+function coldFrames(app) {
+  const W=app.window, frames=[], original=W.HTMLElement.prototype.getBoundingClientRect;
+  W.requestAnimationFrame=fn=>frames.push(fn);
+  W.HTMLElement.prototype.getBoundingClientRect=function(){
+    if(!this.matches('#coldResults [data-hsloc]'))return original.call(this);
+    const top=this.closest('[hidden]') ? -100 : 30;
+    return {top,bottom:top+25,left:0,right:300,width:300,height:25};
+  };
+  return ()=>{
+    frames.splice(0).forEach(fn=>fn());
+    const line=W.__dbg.buf.filter(r=>r.msg.startsWith('Cold visible ms ')).at(-1);
+    return line && JSON.parse(line.msg.slice('Cold visible ms '.length));
+  };
+}
+
+test('F1812 F1801 F1808 Cold five-county replay measures useful DOM separately from settlement and shares resume',async t=>{
   const counties=['029','031','033','035','061'].map(n=>'US-WA-'+n);
   // Serial network phases by county (ms). Keep both long foreground responses.
   const phases=[[702,409,377,410,15997,511,514],[411,409,449,322,13109,412,510],
@@ -94798,6 +94813,7 @@ test('F1801 F1808 Cold five-county replay measures useful DOM separately from se
       await A.ebird(`ref/hotspot/geo?lat=${point.lat}&lng=${point.lng}&dist=50&back=30&fmt=json`);
       for(const county of counties.filter(c=>resume || c!=='US-WA-033'))await A.ebird(`ref/hotspot/${county}?fmt=json`);
       const W=app.window,start=Date.now(),timer=W.setTimeout,fetch=W.fetch,starts=[],counts=counties.map(()=>0);
+      const frame=coldFrames(app);
       let now=start+37,first,firstBase,again,firstCounty;
       W.Date.now=()=>now;
       A.fgSchedReset(start);
@@ -94815,6 +94831,7 @@ test('F1801 F1808 Cold five-county replay measures useful DOM separately from se
       };
       W.fetch=async(url,...args)=>{
         if(/api\.ebird/.test(url)){
+          frame();
           starts.push(now-start);
           const i=counties.findIndex(c=>url.includes(c));
           if(i>=0 && !firstCounty)firstCounty=counties[i];
@@ -94833,6 +94850,11 @@ test('F1801 F1808 Cold five-county replay measures useful DOM separately from se
       const result=await A.runColdPatchScan();
       if(again)assert.equal(await again,result);
       const settled=now-start;
+      const measured=frame();
+      t.diagnostic(JSON.stringify(measured));
+      assert.equal(measured.cached,null);
+      assert.ok(Number.isFinite(measured.fresh) && measured.fresh<=measured.base && measured.base<measured.settled);
+      assert.equal(measured.settled,settled-37);
       observer.disconnect();
       assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
       t.diagnostic(JSON.stringify({resume,first,firstBase,settled,calls:starts.length,counts}));
@@ -94844,6 +94866,7 @@ test('F1801 F1808 Cold five-county replay measures useful DOM separately from se
       assert.ok(first<settled);
       if(!resume)assert.ok(settled<120000);
       await A.runColdPatchScan();
+      assert.deepEqual(frame(),{cached:0,fresh:null,base:null,settled:0});
       assert.equal(starts.length,resume?35:36);
       assert.equal(now-start,settled);
     } finally {app.window.close();}
@@ -94874,13 +94897,14 @@ test('F1810 repeated undated Cold evidence stays partial, bounded and refreshabl
   assert.doesNotMatch(app.$('coldStatus').textContent,/unknown|partial/);
 });
 
-test('F1808 verified Here, Find and Temp Home use the active county without blocking neighbors',async()=>{
+test('F1812 F1808 verified Here, Find and Temp Home use the active county without blocking neighbors',async()=>{
   for(const mode of ['here','find','temp','excluded']){
     const counties=['US-WA-029','US-WA-031','US-WA-035'];
     const {app,state,point}=await majorHistoryFixture({counties,baseCode:mode==='excluded'?'033':'035'}),A=app.window.__app;
     let release;
     try{
       state.heldCounty=counties[2];
+      const frame=coldFrames(app);
       state.countyGate=new Promise(resolve=>{release=resolve;});
       const next={...point,lat:point.lat+.01,label:'Test anchor'};
       if(mode==='temp')assert.equal(await A.saveTempHome(next),true);
@@ -94908,8 +94932,11 @@ test('F1808 verified Here, Find and Temp Home use the active county without bloc
       assert.ok(first?.msg.includes(counties[mode==='excluded'?0:2]),mode+': '+first?.msg);
       assert.ok(requests[0].includes(counties[2]),mode);
       assert.equal(requests.length,1);
+      assert.ok(Number.isFinite(frame()?.fresh));
+      assert.equal(frame().settled,null);
       state.failedCounty=state.heldCounty;
       release();await pending;
+      assert.equal(frame().base,null);
       assert.match(app.$('coldStatus').textContent,/partial coverage/);
       assert.ok(app.$('coldResults').querySelector('[data-hsloc="L1730001"]'));
     }finally{release();app.window.close();}
@@ -95460,6 +95487,7 @@ for(const partial of [false,true])test(`F1813 Cold opens with cached pins before
   const {app,state,sites}=await majorHistoryFixture({storage,now}),A=app.window.__app;
   let release;
   state.geoHold=new Promise(resolve=>{release=resolve;});
+  const frame=coldFrames(app);
   t.after(()=>{release();app.window.close();});
   const ids=()=>[...app.$('coldMap').querySelectorAll('[data-pin-place]')].map(node=>node.dataset.pinPlace);
   const start=performance.now();
@@ -95470,30 +95498,80 @@ for(const partial of [false,true])test(`F1813 Cold opens with cached pins before
   assert.match(app.$('coldResults').textContent,/Synthetic quiet history park/);
   assert.match(app.$('coldStatus').textContent,/Cached .*ago|Cached just now/);
   assert.equal(/partial coverage/.test(app.$('coldStatus').textContent),partial);
+  assert.ok(Number.isFinite(frame()?.cached));
+  assert.equal(frame().fresh,null);
   t.diagnostic(`cached pins visible by ${Math.round(performance.now()-start)}ms with geography held`);
   sites[1].locName='Refreshed quiet site';
   release();await pending;
   assert.match(app.$('coldResults').textContent,/Refreshed quiet site/);
+  assert.ok(Number.isFinite(frame().fresh));
   assert.doesNotMatch(app.$('coldStatus').textContent,/Cached|partial coverage/);
   state.empty=true;
   await A.runColdPatchScan({force:true});
   assert.deepEqual(ids(),[],'verified empty retires cached pins');
+  assert.equal(frame().fresh,null);
   state.failed=true;state.empty=false;
   await A.runColdPatchScan({force:true});
   assert.deepEqual(ids(),[],'older partial snapshot cannot resurrect a site');
   assert.deepEqual(app.state.errors,[]);
 });
 
-test('F1813 Cold skips malformed or mismatched previews while refreshing',async t=>{
-  const {app,state,now}=await majorHistoryFixture(),A=app.window.__app;
+test('F1813 Cold snapshots are isolated by active origin, radius, listing area, account and period',async t=>{
+  const {app,point}=await majorHistoryFixture(),A=app.window.__app;
   t.after(()=>app.window.close());
-  state.mixed=true;
+  A.showSection('coldPanel',{load:false});
+  const key=()=>A.coldHotspotCacheKey(A.activeScope()),home=key();
+  app.window.localStorage.setItem(A.chaseMiKey(),'20');
+  assert.notEqual(key(),home);
+  app.window.localStorage.setItem(A.chaseMiKey(),'35');
+  assert.equal(key(),home);
+  await A.setPersonalPeriod('all');
+  assert.notEqual(key(),home);
+  await A.setPersonalPeriod('current');
+  assert.equal(key(),home);
+  A.useFoundAnchor({...point,lat:point.lat+.01},'Find');
+  const find=key();
+  assert.notEqual(find,home);
+  app.click(app.document.querySelector('#coldPanel [data-anchor="here"]'));
+  await waitFor(()=>A.anchorPoint()?.label==='your location','Cold Here');
+  assert.notEqual(key(),find);
+  assert.notEqual(key(),home);
+  assert.ok(await A.saveTempHome({...point,lat:point.lat+.01,label:'Trip'}));
+  const temp=key();
+  assert.notEqual(temp,home);
+  assert.notEqual(temp,find);
+  A.applyCapturedIdentity({status:'ok',displayName:'Other Birder',profileId:'synthetic-other'});
+  assert.notEqual(key(),temp);
+  const previous=key();
+  A.setActiveReport('lower48');
+  assert.notEqual(key(),previous);
+});
+
+test('F1812 Cold ignores hidden and retired frames, even with qualifying rows',async t=>{
+  const {app}=await majorHistoryFixture(),A=app.window.__app,frame=coldFrames(app);
+  t.after(()=>app.window.close());
   A.showSection('coldPanel',{load:false});
   await A.runColdPatchScan();
-  const key=Object.keys(app.window.localStorage).find(k=>k.startsWith('bc_cold_preview_v1:'));
+  assert.ok(app.$('coldResults').querySelector('[data-hsloc]'));
+  app.$('coldResults').hidden=true;
+  assert.equal(frame().fresh,null);
+  app.$('coldResults').hidden=false;
+  await A.runColdPatchScan();
+  A.showSection('sec-settings',{load:false});
+  A.showSection('coldPanel',{load:false});
+  assert.equal(frame().cached,null);
+});
+
+for(const partial of [false,true])test(`F1813 Cold skips malformed or mismatched snapshots, partial=${partial}`,async t=>{
+  const {app,state,now}=await majorHistoryFixture(),A=app.window.__app;
+  t.after(()=>app.window.close());
+  state.mixed=partial;
+  A.showSection('coldPanel',{load:false});
+  await A.runColdPatchScan();
+  const key=Object.keys(app.window.localStorage).find(k=>k.startsWith(partial?'bc_cold_preview_v1:':'bc_local_history_v1:coldBtn:'));
   assert.ok(key);
   const good=await A.zcGet(key);
-  for(const bad of [{context:'other origin'},{scope:'other owner'},{at:now()+86400000},{at:now()-86400000},{cold:[null]}]){
+  for(const bad of [...(partial?[{context:'other origin'}]:[]),{scope:'other owner'},{at:now()+86400000},{at:now()-86400000},{cold:[null]}]){
     await A.zcPut(key,{...good,...bad});
     state.failed=true;
     await A.runColdPatchScan({force:true});
@@ -95713,6 +95791,7 @@ async function majorEventFixture(canadian,report) {
     const sub=url.match(/checklist\/view\/(S\d+)/)?.[1];
     if(sub) {
       const detail=details.get(sub);
+      if(state.detailGate && ++state.detailReads===state.holdAt)await state.detailGate;
       if(state.failedDetails?.has(sub))return {__status:403};
       if(state.unidentified?.has(sub))return {...detail,numObservers:2};
       if(state.shared) return {...detail,groupId:'G1',numObservers:2};
@@ -95886,6 +95965,84 @@ for(const kind of ['mass','ppte']) test('F1612 F1613 a moved base retires held c
   assert.equal((await pending).state,'cancelled');
   assert.ok(!A.loadSurgeRetained()?.[kind]);
   assert.ok(!app.state.fetches.some(url=>url.includes('product/checklist/view/')));
+});
+
+for(const report of ['aba','lower48'])test(`F1814 ${report} Bird Gen stays usable before last detail`,async t=>{
+  const {app,state,observations,details}=await majorEventFixture(false,report),A=app.window.__app;
+  let release;
+  state.detailGate=new Promise(resolve=>{release=resolve;});
+  state.holdAt=details.size;state.detailReads=0;
+  t.after(()=>{release();app.window.close();});
+  A.showSection('sec-surgeBtn',{load:false});
+  const box=app.$('surgeResults'),start=performance.now(),offset=app.state.fetches.length;
+  const load=()=>{
+    A.fgWindowReset();A.fgSchedReset(Date.now());
+    return A.loadSurge(null,false,{fullRefresh:true});
+  };
+  let done=false;
+  const pending=load().then(()=>{done=true;});
+  const mass=()=>box.querySelector('[data-alert-kind="mass"]:not([hidden])');
+  await waitFor(()=>mass()||done||state.detailReads===state.holdAt,'Mass visible before final detail',95000);
+  const visible=mass() ? Math.round(performance.now()-start) : null;
+  await waitFor(()=>state.detailReads===state.holdAt||done,'final detail',95000);
+  assert.ok(mass());
+  assert.ok(Number.isFinite(visible));
+  assert.equal(done,false,JSON.stringify({reads:state.detailReads,states:box.dataset}));
+  assert.equal(state.detailReads,8);
+  assert.match(box.dataset.sourcePpte,/loading|partial/);
+  const reports=()=>box.querySelector('[data-checked-reports]').textContent;
+  assert.match(reports(),/Checking:.*Patagonia/);
+  assert.doesNotMatch(box.textContent,/Nothing chasing|No qualifying alerts/i);
+  app.click(box.querySelector('[data-count-kind="mass"]'));
+  assert.match(app.$('surgeFilterStatus').textContent,/Showing .*mass/i);
+  assert.ok(mass());
+  app.click(box.querySelector('[data-count-kind="mass"]'));
+  release();await pending;
+  const reads=app.state.fetches.slice(offset);
+  t.diagnostic(JSON.stringify({report,visible,settled:Math.round(performance.now()-start),reads:reads.length,
+    details:state.detailReads,historic:reads.filter(u=>u.includes('/historic/')).length,states:box.dataset}));
+  for(const key of ['Mega','Birdcast','Leaderboard','Hotspots','Foy'])assert.equal(box.dataset['source'+key],'unavailable');
+  const info=surgeSourceRoot(app);
+  for(const kind of ['mega','migration','cascade','hotspot','foy','sensitive']){
+    assert.match(info.querySelector(`[data-inventory-kind="${kind}"]`).textContent,/Unavailable.*not checked/);
+  }
+  app.$('appSheet').querySelector('.sheetclose').click();
+  assert.equal(reads.some(u=>/birdcast|top100|product\/lists\//.test(u)),false);
+  const count=()=>box.querySelectorAll('[data-alert-kind="ppte"]').length;
+  const n=count();assert.ok(n>0);
+  A.showSection('coldPanel',{load:false});
+  A.showSection('sec-surgeBtn',{load:false});
+  state.noRarity=true;
+  const warm=load();
+  assert.ok(mass());
+  await warm;
+  assert.equal(count(),n);
+  assert.equal(box.dataset.sourcePpte,'failed');
+  assert.match(reports(),/Earlier results retained: Patagonia/);
+  assert.match(surgeSourceRoot(app).querySelector('[data-source-status="ppte"]').textContent,/retained/i);
+  app.$('appSheet').querySelector('.sheetclose').click();
+  state.noRarity=false;observations.length=0;
+  await load();
+  assert.equal(count(),0);
+  assert.equal(box.dataset.sourcePpte,'ok');
+  assert.doesNotMatch(reports(),/retained:.*Patagonia/);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+for(const change of ['base','period'])test(`F1814 held Bird Gen detail cannot publish across ${change}`,async t=>{
+  const {app,state,point}=await majorEventFixture(false,'aba'),A=app.window.__app;
+  let release;
+  state.detailGate=new Promise(resolve=>{release=resolve;});
+  state.holdAt=1;state.detailReads=0;
+  t.after(()=>{release();app.window.close();});
+  A.showSection('sec-surgeBtn',{load:false});
+  const pending=A.loadSurge(null,false,{fullRefresh:true});
+  await waitFor(()=>state.detailReads===1,'held source',95000);
+  if(change==='base')assert.ok(await A.saveTempHome({...point,lat:point.lat+.01,label:'Trip'}));
+  else await A.setPersonalPeriod('all');
+  release();await pending;
+  assert.equal(app.$('surgeResults').querySelector('[data-alert-kind="ppte"]'),null);
+  assert.deepEqual(app.state.errors,[]);
 });
 
 test('F1622 actual Bird Gen independently publishes local events and retains them through partial and failed sources',async t=>{
@@ -97226,9 +97383,41 @@ test('F1392 offline resolution and profile changes clear matches without exposin
   }finally{app.window.close();}
 });
 
-test('F1624 Canadian weather owns local dates, attribution, request budget and saved-base changes',async t=>{
+for(const report of ['aba','lower48','wa'])test(`F1816 ${report} NOAA owns Temp Home and rejects empty forecasts`,async t=>{
+  const {app,point}=await majorHistoryFixture({report}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  const requests=[],url='https://api.weather.gov/gridpoints/PQR/1,2/forecast';
+  const periods=[{name:'Tonight',startTime:'2026-12-17T22:00:00-08:00',temperature:34,temperatureUnit:'F',
+    shortForecast:'Clear',windSpeed:'4 mph',windDirection:'N'}];
+  let hold,release;
+  app.window.Capacitor={isNativePlatform:()=>true,Plugins:{FullReport:{baseTimeZone:async p=>({...p,country:'US',zone:'America/Los_Angeles'})}}};
+  const orig=app.window.fetch;
+  app.window.fetch=async(u,opts)=>{
+    if(!u.startsWith('https://api.weather.gov/'))return orig(u,opts);
+    requests.push(u);
+    if(u===url && hold)await hold;
+    return {ok:true,json:async()=>({properties:u===url?{periods}:{forecast:url}})};
+  };
+  A.showSection('sec-wxBtn',{load:false});
+  const load=()=>A.LOADERS.wxBtn.fn(),box=app.$('wxForecast');
+  hold=new Promise(resolve=>{release=resolve;});
+  const old=load();
+  await waitFor(()=>requests.includes(url),'held NOAA grid');
+  assert.equal(requests[0],`https://api.weather.gov/points/${point.lat.toFixed(4)},${point.lng.toFixed(4)}`);
+  assert.ok(await A.saveTempHome({...point,lat:point.lat+.01,label:'Border trip'}));
+  release();await old;
+  assert.equal(box.textContent,'');
+  await load();
+  assert.equal(requests[2],`https://api.weather.gov/points/${(point.lat+.01).toFixed(4)},${point.lng.toFixed(4)}`);
+  assert.match(box.textContent,/NOAA forecast at Temp Home.*Tonight.*34°F.*4 mph/s);
+  periods.length=0;await load();
+  assert.equal(box.textContent,'');
+  assert.match(app.$('wxStatus').textContent,/unavailable/i);
+});
+
+for(const report of ['aba','lower48','wa'])test(`F1816 F1624 ${report} Canadian weather owns local dates, attribution, request budget and saved-base changes`,async t=>{
   let now=Date.parse('2026-11-01T05:30:00Z');
-  const {app,point}=await majorHistoryFixture({canadian:true,now}),A=app.window.__app;
+  const {app,point}=await majorHistoryFixture({canadian:true,now,report}),A=app.window.__app;
   t.after(()=>app.window.close());
   app.window.Date.now=()=>now;
   const zone='America/Vancouver';
@@ -97243,6 +97432,7 @@ test('F1624 Canadian weather owns local dates, attribution, request budget and s
     if(!String(url).startsWith('https://api.open-meteo.com/'))return orig(url,opts);
     const params=new URL(url).searchParams;
     assert.equal(+params.get('latitude'),point.lat);
+    assert.equal(+params.get('longitude'),point.lng);
     assert.equal(params.get('timezone'),'auto');
     assert.equal(params.get('forecast_days'),'2');
     reads++;

@@ -685,6 +685,18 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           const result=await pending;
           check(result&&(button==='coldBtn'?result.cold.length>0:result.busy.length===1),
             'F1611/F1610 populated actual '+button+': '+document.getElementById(button==='coldBtn'?'coldStatus':'hotStatus').textContent);
+          if(button==='coldBtn'){
+            const row=document.querySelector('#coldResults [data-hsloc]');
+            row.scrollIntoView({block:'center',behavior:'instant'});
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            const timing=window.__dbg.buf.filter(entry=>entry.msg.startsWith('Cold visible ms ')).at(-1);
+            const sample=timing&&JSON.parse(timing.msg.slice('Cold visible ms '.length));
+            check(row.getBoundingClientRect().bottom>0 && row.getBoundingClientRect().top<innerHeight
+              && Number.isFinite(sample?.fresh) && Number.isFinite(sample.settled),
+              'F1812 visible Cold row and settlement: '+JSON.stringify([sample,row.getBoundingClientRect(),
+                row.checkVisibility(),document.hidden,innerHeight,getComputedStyle(row).visibility]));
+            window.scrollTo(0,0);
+          }
           const reading=scan('F1611 F1610 actual major-region '+button);
           check(reading.over<=.5&&reading.docScrollW<=innerWidth+.5
             &&!['items','small','clipped','midword','crushed'].some(key=>(reading[key]||[]).length),
