@@ -164,19 +164,24 @@ async function releaseReviewLayout(scan, mutation, stage=()=>{}) {
     check(review.hidden&&JSON.stringify(A.getHome())===saved,'Clear cancellation changed saved Home');
     return {mapHeight:box.height,explicitSave:true,cancelPreserved:true};
   });
-  await record('F1508 actual unsupported ABA Twitches',async capture=>{
-    A.setActiveReport('aba');A.showSection('sec-refreshBtn',{load:false});
-    await A.refresh();await paint();
-    const panel=document.getElementById('twitchesUnavailable');
-    const button=document.getElementById('twitchesChooseRegion');
-    check(!panel.hidden&&document.getElementById('refreshBtn').disabled,'unsupported Twitches offered Refresh');
-    fits(document.getElementById('status'));
-    button.scrollIntoView({block:'center'});await paint();fits(button);
-    capture();
-    button.click();check(!document.getElementById('regionChooser').hidden,'Choose region is not the actual chooser');
-    document.getElementById('regionChooserClose').click();
-    A.setActiveReport('wa');window.scrollTo(0,0);
-    return {unavailable:true,chooseRegion:true};
+  await record('F1762 actual ABA Twitches with unavailable boundaries',async capture=>{
+    const savedFetch=window.fetch;
+    try {
+      window.fetch=(url,options)=>/tigerweb|geo\.statcan/.test(String(url))
+        ?Promise.resolve(new Response('{}',{status:503})):savedFetch.call(window,url,options);
+      A.setActiveReport('aba');A.showSection('sec-refreshBtn',{load:false});
+      await A.refresh();await paint();
+      const button=document.querySelector('#sec-refreshBtn .refreshbtn'),status=document.getElementById('status');
+      check(document.getElementById('twitchesUnavailable').hidden&&!button.disabled&&!document.getElementById('refreshBtn').disabled,
+        'local Twitches must permit manual recovery');
+      check(status.textContent.includes('partial coverage'), 'missing boundaries must not verify an empty result: '+status.textContent);
+      fits(status);
+      button.scrollIntoView({block:'center'});await paint();fits(button);
+      capture();
+      return {partial:true,refresh:true};
+    } finally {
+      window.fetch=savedFetch;A.setActiveReport('wa');window.scrollTo(0,0);
+    }
   });
   await record('F1511/F1524 actual primary hotspot and recent checklist identities',async()=>{
     A.clearSpeciesLookup();

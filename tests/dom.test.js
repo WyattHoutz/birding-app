@@ -10171,7 +10171,7 @@ test('F1292/F1322 TWITCH heading hard-refresh failure retains cards, settles its
   }
 });
 
-test('F1292/F1322 unsupported TWITCH hard refresh cannot acquire live sources', async () => {
+test('F1292/F1322 hard refresh retries boundaries but never acquires unsupported aggregate TWITCH sources', async () => {
   for (const report of ['aba', 'lower48']) {
     const app = await boot({ sample: false, report, fetch: () => [] });
     try {
@@ -10181,7 +10181,10 @@ test('F1292/F1322 unsupported TWITCH hard refresh cannot acquire live sources', 
       const before = app.state.fetches.length;
       for (const id of ['refreshBtn']) app.click(app.$(id).closest('section').querySelector('.refreshbtn'));
       await A.refresh({ fetchLatest: true });
-      assert.equal(app.state.fetches.length, before, 'unsupported action cannot create a live acquisition');
+      const reads=app.state.fetches.slice(before);
+      assert.ok(reads.some(url=>url.includes('esriGeometryEnvelope')));
+      assert.ok(!reads.some(url=>/recent\/notable|ebird\.org\/alert/.test(url)),
+        'without verified boundaries refresh cannot acquire a live rarity feed');
       assert.deepEqual(app.state.errors, []);
     } finally { app.window.close(); }
   }
@@ -18745,7 +18748,8 @@ test('F1446 podium milestones use verified tied scores without inventing skipped
       assert.ok(stop,'each podium threshold must keep its own row');
       if(cutoff<=3) {
         assert.ok(stop.classList.contains('podium-'+cutoff));
-        assert.match(stop.querySelector('.sr-only').textContent,new RegExp(['','Gold','Silver','Bronze'][cutoff]));
+        assert.equal(stop.querySelector('.rankclimb-rank').getAttribute('aria-label'),
+          ['','Gold','Silver','Bronze'][cutoff]+' milestone '+cutoff+', rank '+rank.slice(1));
       } else assert.ok(stop.classList.contains('milestone'));
       assert.equal(stop.querySelector('.rankclimb-number').textContent,rank,
         'a podium target must show the verified actual rank, including ties');
@@ -18985,8 +18989,12 @@ test('F1246 pending regional totals coalesce rerenders and isolate region/day co
     assert.equal(await unknownCount,null);
     assert.equal(cache()['US-WA'],undefined,'F1700 a failed total is not persisted as a poisoned empty count');
     paint('US-WA');paint('US-WA');
+    assert.equal(pending.length,3,'F1763 automatic repaint must not repeat a failed read');
+    const manual=A.ebirderCount('US-WA',period,'manual');
+    paint('US-WA');
     assert.equal(pending.length,4,'a failed count can recover on the same day while pending retries coalesce');
     const recovered=A.ebirderCount('US-WA');
+    assert.equal(recovered,manual);
     pending[3]({value:16871});await recovered;
     day.setDate(day.getDate()+1);paint('US-WA');
     assert.equal(pending.length,5,'a new day must not reuse yesterday');

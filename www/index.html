@@ -3691,7 +3691,6 @@
     .rankclimb-stop.wide .rankclimb-rank { font-size:calc(16px * var(--s)); }
     .rankclimb-cost { font-size:calc(18px * var(--s)); font-weight:850; line-height:1.3; }
     .rankclimb-detail { flex:1 1 calc(100px * var(--s)); min-width:0; padding:3px 0; }
-    .rankclimb-rank .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
     .rankclimb-unavailable:not(.milestone) .rankclimb-rank {
                       outline:1px dashed currentColor; outline-offset:-1px; }
     .rankclimb-unavailable .rankclimb-cost { font-size:calc(14px * var(--s)); }
@@ -22352,10 +22351,10 @@
         if (membershipCache) {
           var values = [code].concat([
             'lat', 'lng', 'lon', 'coordinatesMissing', 'coordinates_missing',
-            'marine', 'offshore', 'locationType', 'loc', 'locName', 'place',
             'county', 'subnational2Code', 'subnational2', 'state', 'subnational1Code',
             'subnational1', 'country', 'countryCode'
           ].map(function (key) { return row[key]; }));
+          if (localMajor(scope)) values.push(row.marine,row.offshore,row.locationType,row.loc || row.locName || row.place);
           if (values.every(function (value) {
             return value == null || typeof value === 'string' || typeof value === 'boolean'
               || typeof value === 'number' && Number.isFinite(value);
@@ -41967,9 +41966,10 @@
               + (badgeMilestone && badgeMilestone <= 3 ? ' podium-' + badgeMilestone : '')
               + (badgeMilestone > 3 ? ' milestone' : '')
               + (stop.rank >= 1000 ? ' wide' : stop.rank >= 100 ? ' three-digit' : '') + '"><div class="rankclimb-head">'
-              + '<span class="rankclimb-rank">' + (badgeMilestone ? milestoneIcon(badgeMilestone) : '')
-              + (badgeMilestone && badgeMilestone <= 3 ? '<span class="sr-only">'
-                + ['','Gold','Silver','Bronze'][badgeMilestone] + ' milestone ' + badgeMilestone + ', </span>' : '')
+              + '<span class="rankclimb-rank"' + (badgeMilestone && badgeMilestone <= 3
+                ? ' role="img" aria-label="' + ['','Gold','Silver','Bronze'][badgeMilestone]
+                  + ' milestone ' + badgeMilestone + ', rank ' + stop.rank + '"' : '') + '>'
+              + (badgeMilestone ? milestoneIcon(badgeMilestone) : '')
               + '<span class="rankclimb-number">' + (stop.rank === null ? '—' : '#' + esc(rankNum(stop.rank))) + '</span></span><div class="rankclimb-detail">'
               + '<span class="rankclimb-cost">'
               + (stop.current ? 'You are here' : stop.unavailable ? (badgeMilestone <= 3 ? 'Score unknown' : 'Score not loaded')
