@@ -352,7 +352,8 @@
       coverage = 'Retained evidence from an older sampled source; current-page coverage not verified';
     }
     return '<p data-feed-context><b>Current feed:</b> ' + count + '.'
-      + (context.limited ? ' Limited coverage.' : '') + mega + '</p>'
+      + (context.limited ? ' Limited coverage.' : '') + mega
+      + (context.categories ? ' ' + escapeWith(escapeHtml,context.categories) : '') + '</p>'
       + (coverage ? '<p><b>Mass flock coverage:</b> ' + escapeWith(escapeHtml, coverage)
         + '. Regional maxima are not exhaustive and can hide other flocks; large counts do not'
         + ' by themselves establish seasonal rarity.</p>' : '');

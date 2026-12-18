@@ -238,6 +238,7 @@
       ],
       "how": [
         "List mode keeps one row per checklist across the available rarity wave; Grouped mode combines the same evidence by bird and place.",
+        "With ABA Area or Lower 48 selected, Twitches checks up to eight intersecting state or province notable feeds within your Home chase radius. Only public, in-range reports in the listing area qualify. Watch birds are excluded. Missing boundaries, failed feeds and request caps limit coverage. This is separate from Mega.",
         "The full-width top List | Group bar defaults to List when no preference is saved, and preserves deliberate selection. Newest and Nearest, Unseen and All, chase-radius and Statewide remain independent persisted controls.",
         "List keeps the full medium card. Group uses the shared large species card with a high-quality photo, scientific name and codes, mileage/age beside the bird identity, and New/Rare/review status together below. Numbered hotspots and checklists follow without empty reserved rows.",
         "Statewide merges the state's public RBA with the geographic rarity feeds; if that RBA is unavailable, the screen says coverage is incomplete rather than pretending the nearby feed is statewide.",
@@ -333,6 +334,7 @@
       ],
       "how": [
         "Outside Hawaii, genuinely unseen reports within the existing fresh window rank first, older genuine needs within seven days second, and Watch-only places last. A genuinely unseen watched bird is still a genuine need.",
+        "For ABA Area and Lower 48, use the approved Home, Here or Find anchor. Beyond the 50 km geographic feed, eligible state and province hotspot directories supply additional places within your chase radius. Up to eight local county feeds contribute; missing sources do not prove an empty area.",
         "Within each tier, preserve the existing score and distance ordering: rarities weigh three and watched species weigh 0.25. Bird detail is alphabetical.",
         "Distance is measured from home, matching the report.",
         "Locations whose names explicitly identify an offshore, pelagic, moving-ferry, open-water, or strait trip leave this daily-drive board and remain available on the matching trip board.",

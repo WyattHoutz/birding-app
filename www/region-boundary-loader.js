@@ -279,7 +279,7 @@
       pointInflight[key] = pending;
       return pending;
     }
-    async function travelParents(point, miles, current) {
+    async function travelParents(point, miles, current, countries) {
       var angle = miles * 1.609344 / 6371, degrees = 180 / Math.PI;
       var north = point.lat + angle * degrees, south = point.lat - angle * degrees;
       if (!(miles > 0) || north >= 90 || south <= -90) throw new Error('Travel envelope unavailable');
@@ -288,7 +288,7 @@
       var spans = west < -180 ? [[west + 360,180],[-180,east]]
         : east > 180 ? [[west,180],[-180,east - 360]] : [[west,east]];
       var parents = new Set(), failed = false;
-      await Promise.all(['US','CA'].map(async function (country) {
+      await Promise.all((countries || ['US','CA']).map(async function (country) {
         var ca = country === 'CA', ids = ca ? CA : US, field = ca ? 'PRUID' : 'GEOID';
         for (var span of spans) {
           if (!current()) return;

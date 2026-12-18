@@ -138,6 +138,13 @@ async function rankClimbLayout(scan, mutation) {
             contrast:contrast(getComputedStyle(badge).color,getComputedStyle(badge).backgroundColor)}));
         check(badges.every(badge=>badge.contrast>=4.5),'readable rank badge theme contrast',{mode,badges});
         palette.at(-1).badges = badges;
+        ['rgb(230, 159, 0)','rgb(220, 227, 234)','rgb(242, 216, 191)'].forEach((fill,index)=>{
+          const badge=root.querySelector('[data-rank-milestone="'+(index+1)+'"] .rankclimb-rank');
+          if (!badge || badge.closest('.current')) return;
+          const style=getComputedStyle(badge);
+          check(style.backgroundColor===fill && contrast(style.color,fill)>=4.5,
+            'F1761 trophy milestone fill and contrast',{mode,index,actual:style.backgroundColor});
+        });
       }
     } finally {
       if (theme===null) html.removeAttribute('data-theme');
@@ -266,6 +273,10 @@ async function rankClimbLayout(scan, mutation) {
     }
     check(document.querySelector('.rankclimb .current .rankclimb-number').textContent==='#3',
       'F1496 checklist leaderboard owns the current ladder rank',{});
+    for(const [selector,fill] of [['.podium-1','rgb(230, 159, 0)'],['.podium-2','rgb(220, 227, 234)'],['.current','rgb(34, 34, 34)']]){
+      const badge=document.querySelector('.rankclimb '+selector+' .rankclimb-rank');
+      check(badge && getComputedStyle(badge).backgroundColor===fill,'F1761 checklist medal or current position',selector);
+    }
     check(document.querySelector('.rankclimb').textContent.includes('+5 checklists')
       && !document.querySelector('.ranknearby .rankclimb-next'),
       'F1496 checklist score gaps and Info-only next step',{});

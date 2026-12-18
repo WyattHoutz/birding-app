@@ -18743,6 +18743,10 @@ test('F1446 podium milestones use verified tied scores without inventing skipped
     function milestone(ladder, cutoff, rank, cost) {
       const stop = ladder.querySelector('[data-rank-milestone="'+cutoff+'"]');
       assert.ok(stop,'each podium threshold must keep its own row');
+      if(cutoff<=3) {
+        assert.ok(stop.classList.contains('podium-'+cutoff));
+        assert.match(stop.querySelector('.sr-only').textContent,new RegExp(['','Gold','Silver','Bronze'][cutoff]));
+      } else assert.ok(stop.classList.contains('milestone'));
       assert.equal(stop.querySelector('.rankclimb-number').textContent,rank,
         'a podium target must show the verified actual rank, including ties');
       assert.equal(stop.querySelector('.rankclimb-cost').textContent,cost,
@@ -94620,6 +94624,7 @@ async function localCountyControl(options={}) {
       if(/data\/obs\/US-WA-061\/recent/.test(url)) return state.county||[rows[2]];
       return [];
     }});
+  app.window.localStorage.setItem(app.window.__app.chaseMiKey(),'30');
   await seedSeen(app,[],[],rows.map(row=>({code:row.speciesCode,name:row.comName})));
   app.window.__app.showSection('sec-destBtn',{load:false});
   return {app,point,state,rows};
@@ -95169,6 +95174,7 @@ test('F1756 only incomplete counties lose ratings; partial fresh rows supersede 
     await A.runColdPatchScan({force:true});
     assert.match(app.$('coldResults').textContent,/New quiet park/);
     assert.match(app.$('coldStatus').textContent,/7\/14 dated feeds.*partial/);
+    assert.doesNotMatch(app.$('coldStatus').textContent,/empty/i);
     state.failedCounty=counties[1];
     await A.runColdPatchScan({force:true});
     assert.match(app.$('coldStatus').textContent,/retained/i);
@@ -95239,7 +95245,8 @@ test('F1610 actual native-style restart restores only the matching qualified sna
     const result=await A.LOADERS.coldBtn.fn();
     assert.ok(result);
     assert.equal(second.app.$('coldResults').textContent,retained);
-    assert.match(second.app.$('coldStatus').textContent,/failed.*not a verified empty/);
+    assert.match(second.app.$('coldStatus').textContent,/failed.*coverage/);
+    assert.doesNotMatch(second.app.$('coldStatus').textContent,/empty/i);
     assert.deepEqual(second.app.state.errors,[]);
   }finally{second.app.window.close();}
 });
@@ -95478,6 +95485,13 @@ test('F1757 ABA checked reports and open Info follow actual source outcomes, not
   await openBirdGenHelp(app);
   const info=()=>app.$('appSheet').querySelector('[data-feed-context]').textContent;
   assert.match(info(),/No qualifying alerts.*Limited coverage.*Mega snapshot unavailable/i);
+  assert.match(info(),/Unavailable \(not checked\):.*SENSITIVE/);
+  assert.match(app.$('surgeResults').querySelector('[data-unavailable-categories]').textContent,/SENSITIVE/);
+  const inventory=kind=>app.$('appSheet').querySelector('[data-inventory-kind="'+kind+'"]').textContent;
+  assert.match(inventory('need'),/Checked.*0 input/);
+  assert.match(inventory('cascade'),/Unavailable.*not checked/);
+  assert.match(inventory('mass'),/Limited/);
+  assert.doesNotMatch(inventory('sensitive'),/0 input/);
   assert.doesNotMatch(app.$('appSheet').querySelector('.doctechnical .doclist').textContent,/Top 100|Code 3/);
   render({});
   assert.doesNotMatch(summary(),/Checked:/);
@@ -96042,7 +96056,7 @@ test('F1723 actual aggregate Today retains seven-day places and Watch without ad
       }
       if(mode==='sparse') assert.ok(app.$('destResults').querySelector('[data-loc="L172310"]'),
         'the existing seen-Watch exception remains eligible');
-      assert.match(app.document.querySelector('.scoutinstatus').textContent,/7-day local feeds within 31 mi/);
+      assert.match(app.document.querySelector('.scoutinstatus').textContent,/7-day local feeds within 35 mi/);
       assert.equal(JSON.stringify(A.getHome()),home,'temporary anchors never rewrite saved Home');
       assert.equal(A.activeScope().cacheIdentity,scope,'local acquisition never replaces the selected major region');
       assert.deepEqual(app.state.errors,[]);
@@ -96397,23 +96411,227 @@ test('F1506 saved Home shortcut uses actual county polygons without GPS and reje
   } finally {app.window.close();}
 });
 
-test('F1508 unsupported ABA Twitches explains capability and opens the real chooser while Washington still loads', async()=>{
-  const app=await boot({sample:false,report:'aba',fetch:url=>/api\.ebird|ebird\.org\/alert/.test(url)?[]:null});
+test('F1763 failed automatic counts stop across reentry but manual and separate scopes recover',async t=>{
+  let reads=0,value=null;
+  const app=await boot({sample:false,report:'aba',fetch:url=>{
+    if(url.includes('/ebirders/count')) { reads++; return {value}; }
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,year=String(new Date().getFullYear());
+  const read=()=>A.ebirderCount('aba',year,'auto');
+  const before=reads;
+  await Promise.all([read(),read()]);
+  for(let i=0;i<12;i++) await read();
+  assert.equal(reads,before+1);
+  assert.equal(A.cachedEbirderCount('aba',year),null);
+  value=17;
+  assert.equal(await A.ebirderCount('lower48',year,'auto'),17);
+  assert.equal(await A.ebirderCount('aba',year,'manual'),17);
+  assert.equal(await read(),17);
+  assert.equal(reads,before+3);
+});
+
+// Synthetic polygons encode the independently established intersection bands,
+// not the positions or existence of the birds returned by the mock provider.
+const borderCases=[
+  ['Ellenburg',44.9028,-73.8354,[35],['US-NY','US-VT','CA-QC','CA-ON'],[0,20,5,30],[2.7,23.4,7.5,32.8]],
+  ['Blaine',48.9937,-122.7471,[5,10,25],['US-WA','CA-BC'],[0,1],[16,8]],
+  ['Parkville',39.22,-94.75,[35],['US-MO','US-KS'],[0,3],[1,7]],
+  ['Vancouver',45.6387,-122.6716,[25],['US-WA','US-OR'],[0,2],[1,8]],
+  ['Portland',45.5231,-122.6765,[25],['US-OR','US-WA'],[0,2],[1,8]],
+  ['Newark',39.6837,-75.7497,[15,10,15,25],['US-DE','US-MD','US-PA','US-NJ'],[0,3,4,12],[1,5,7,14]],
+  ['Cincinnati',39.1031,-84.512,[50,25,10,50],['US-OH','US-KY','US-IN'],[0,1,16],[1,3,48.1]]
+];
+async function borderFixture(report,[name,lat,lng,radii,codes,edges,distances]){
+  const ids={NY:'36',VT:'50',QC:'24',ON:'35',WA:'53',BC:'59',MO:'29',KS:'20',OR:'41',
+    DE:'10',MD:'24',PA:'42',NJ:'34',OH:'39',KY:'21',IN:'18'};
+  const state={feeds:[],counties:[],directories:[],fail:'',hold:null};
+  const rows=codes.map((code,i)=>({speciesCode:'borderbird'+i,comName:'Border Bird '+i,
+    lat:lat+distances[i]/69.1,lng,locName:'Border Park '+i,locId:'L18000'+i,subId:'S18000'+i,
+    obsDt:recentObsStamp(),howMany:1,locationPrivate:false,countryCode:code.slice(0,2),
+    subnational1Code:code,subnational2Code:code+'-001'}));
+  let app;
+  app=await boot({report,sample:false,storage:{'ebird_home_lat:shared-v1':String(lat),
+    'ebird_home_lng:shared-v1':String(lng)},fetch:url=>{
+    if(app && /api\.ebird/.test(url)) app.window.__app.fgSchedReset(Date.now());
+    if(/tigerweb|geo\.statcan/.test(url)){
+      const q=new URL(url).searchParams,ca=url.includes('statcan'),field=ca?'PRUID':'GEOID';
+      const members=codes.filter(code=>code.startsWith(ca?'CA':'US'));
+      const id=code=>ids[code.slice(3)];
+      if(q.get('geometryType')==='esriGeometryEnvelope')return {features:members.map(code=>({attributes:{[field]:id(code)}}))};
+      const point=q.get('geometryType')==='esriGeometryPoint';
+      if(point&&ca)return {type:'FeatureCollection',features:[]};
+      const code=point?codes[0]:members.find(c=>q.get('where').includes("'"+id(c)+"'"));
+      if(!point && code===state.unknown)return {__status:503};
+      if(!code)return {type:'FeatureCollection',features:[]};
+      const south=lat+(edges[codes.indexOf(code)]||-5)/69.1;
+      return {type:'FeatureCollection',features:[{type:'Feature',properties:point?
+        {STATE:id(code),COUNTY:'001',GEOID:id(code)+'001',BASENAME:name}:{[field]:id(code),STUSAB:code.slice(3)},
+        geometry:{type:'Polygon',coordinates:[[[lng-1,south],[lng+1,south],[lng+1,lat+1],[lng-1,lat+1],[lng-1,south]]]}}]};
+    }
+    const feed=url.match(/data\/obs\/([A-Z]{2}-[A-Z]{2})\/recent\/notable/);
+    const county=url.match(/data\/obs\/([A-Z]{2}-[A-Z]{2})-001\/recent/);
+    const directory=url.match(/ref\/hotspot\/([A-Z]{2}-[A-Z]{2})\?/);
+    if(feed||county||directory){
+      const code=(feed||county||directory)[1],row=rows[codes.indexOf(code)];
+      (feed?state.feeds:county?state.counties:state.directories).push(code);
+      if(code===state.fail)return {__status:403};
+      if(state.hold && state.hold.code===code && !directory)return state.hold.promise;
+      if(!row)return [];
+      if(feed && state.empty===code)return [];
+      if(feed && state.cap===code)return Array(10000).fill(row);
+      return feed?[row,row,{...row,locationPrivate:true,subId:'Sprivate',comName:'Private Bird'},
+        {...row,speciesCode:'watchbird',comName:'Watch Bird',subId:'Swatch'}]:[row];
+    }
+    if(/ref\/hotspot\/geo/.test(url))return rows.filter((r,i)=>distances[i]<31);
+    if(/data\/obs\/geo\/recent\?/.test(url))return rows.filter((r,i)=>distances[i]<31&&r.subnational1Code!==state.fail);
+    return [];
+  }});
+  const A=app.window.__app;
+  async function select(slug,radius){
+    if(A.getReportSlug()!==slug){A.showSection('settingsPanel');A.setActiveReport(slug);}
+    app.window.localStorage.setItem(A.chaseMiKey(),String(radius));
+    await seedSeen(app,[],[],rows.map(r=>({code:r.speciesCode,name:r.comName})));
+    A.setWatchlist([{code:'watchbird',name:'Watch Bird'}]);
+  }
+  async function twitch(){
+    A.fgSchedReset(Date.now());
+    state.feeds=[];
+    A.showSection('sec-refreshBtn',{load:false});
+    await A.setRarityFilter('year','all');
+    await A.refresh({fetchLatest:true});
+  }
+  async function today(){
+    A.fgSchedReset(Date.now());
+    state.counties=[];state.directories=[];
+    A.showSection('sec-destBtn',{load:false});
+    await A.loadDestinations();
+  }
+  return {app,A,state,select,twitch,today,rows};
+}
+for(const fixture of borderCases) for(const slug of ['aba','lower48']){
+  const [name,lat,lng,radii,codes,edges,distances]=fixture;
+  test(`F1800 F1762 ${name} ${slug} actual feeds and rendered results`,{timeout:120000},async t=>{
+    const {app,A,state,select,twitch,today,rows}=await borderFixture(slug,fixture);
+    t.after(()=>app.window.close());
+    for(const radius of radii){
+      await select(slug,radius);
+      const expected=codes.filter((code,i)=>edges[i]<=radius&&(slug==='aba'||code.startsWith('US')));
+      const shown=expected.filter(code=>distances[codes.indexOf(code)]<=radius);
+      await twitch();
+      assert.deepEqual(state.feeds.sort(),expected.sort(),app.$('status').textContent);
+      const text=app.$('results').textContent;
+      assert.doesNotMatch(text,/Private Bird|Watch Bird/);
+      assert.equal(+app.$('status').querySelector('.twitchhead b').textContent,shown.length,text);
+      codes.forEach((code,i)=>assert.equal(text.includes('Border Bird '+i),shown.includes(code),code+': '+text));
+      await today();
+      assert.deepEqual(state.counties.sort(),shown.slice().sort(),app.document.querySelector('.scoutinstatus')?.textContent);
+      assert.deepEqual(state.directories.sort(),radius>31?expected:[]);
+      rows.forEach((row,i)=>assert.equal(!!app.$('destResults').querySelector('[data-loc="'+row.locId+'"]'),
+        shown.includes(codes[i]),codes[i]+': '+app.$('destResults').textContent));
+      assert.equal(A.getReportSlug(),slug);
+      assert.equal(A.getHome().lat,lat);assert.equal(A.getHome().lng,lng);
+    }
+    assert.deepEqual(app.state.errors,[]);
+  });
+}
+
+test('F1762 unknown boundaries and capped feeds retain only proven reports and disclose gaps',async t=>{
+  const {app,state,select,twitch}=await borderFixture('aba',borderCases[0]);
+  t.after(()=>app.window.close());
+  await select('aba',35);
+  state.unknown='CA-ON';state.empty='CA-QC';state.cap='US-NY';
+  await twitch();
+  assert.deepEqual(state.feeds.sort(),['CA-QC','US-NY','US-VT']);
+  assert.match(app.$('status').textContent,/partial coverage.*CA-ON boundary.*US-NY capped/);
+  assert.equal(app.$('status').querySelector('.twitchhead b').textContent,'2');
+  assert.doesNotMatch(app.$('results').textContent,/Border Bird [23]/);
+});
+for(const menu of ['today','twitch'])test(`F1800 ${menu} moving Vancouver Home to Portland retires old distance and pending rows`,async t=>{
+  const {app,state,select,twitch,today,rows,A}=await borderFixture('aba',borderCases[3]);
+  t.after(()=>app.window.close());
+  await select('aba',25);
+  rows[0].lat=45.95;
+  const load=menu==='today'?today:twitch;
+  const shown=i=>menu==='today'?!!app.$('destResults').querySelector('[data-loc="'+rows[i].locId+'"]'):
+    app.$('results').textContent.includes('Border Bird '+i);
+  let release;
+  state.hold={code:'US-OR',promise:new Promise(resolve=>{release=resolve;})};
+  try{
+    const pending=load();
+    await waitFor(()=>shown(0)&&(menu==='today'?state.counties:state.feeds).includes('US-OR'),'old Home pending');
+    app.window.localStorage.setItem('ebird_home_lat:shared-v1','45.5231');
+    app.window.localStorage.setItem('ebird_home_lng:shared-v1','-122.6765');
+    assert.equal(A.getHome().lat,45.5231);
+    state.hold=null;release([rows[1]]);await pending;
+    await load();
+    assert.equal(shown(0),false);
+    assert.equal(shown(1),true);
+    if(menu==='twitch') assert.deepEqual(state.feeds.sort(),['US-OR','US-WA']);
+  }finally{release([]);}
+});
+for(const fixture of borderCases.slice(0,2)){
+  const [name,,,radii,codes]=fixture;
+  for(const menu of ['today','twitch'])test(`F1800 ${name} ${menu} rejects cached and late foreign rows on switch`,{timeout:90000},async t=>{
+    const {app,A,state,select,twitch,today,rows}=await borderFixture('aba',fixture);
+    t.after(()=>app.window.close());
+    const load=menu==='today'?today:twitch;
+    const radius=radii.at(-1),foreign=codes.find(code=>code.startsWith('CA'));
+    const body=()=>app.$(menu==='today'?'destResults':'results');
+    const shown=i=>menu==='today'?!!body().querySelector('[data-loc="'+rows[i].locId+'"]'):
+      body().textContent.includes('Border Bird '+i);
+    await select('aba',radius);
+    let release;
+    state.hold={code:foreign,promise:new Promise(resolve=>{release=resolve;})};
+    try{
+      const pending=load();
+      await waitFor(()=>(menu==='today'?state.counties:state.feeds).includes(foreign),'held foreign source',30000);
+      await waitFor(()=>shown(0),'progressive US evidence',10000);
+      await select('lower48',radius);
+      release([rows[codes.indexOf(foreign)]]);
+      await pending;
+      state.hold=null;
+      await load();
+      assert.ok(shown(0));
+      assert.ok(!(menu==='today'?state.counties:state.feeds).some(code=>code.startsWith('CA')));
+      codes.forEach((code,i)=>assert.equal(shown(i),code.startsWith('US'),code));
+      await select('aba',radius);
+      await load();
+      codes.forEach((code,i)=>assert.ok(shown(i),code));
+    }finally{release([]);}
+  });
+}
+for(const [fixture,radius,fail] of [[borderCases[1],10,'CA-BC'],[borderCases[1],25,'CA-BC'],[borderCases[6],50,'US-IN']]){
+  test(`F1762 ${fixture[0]} ${radius} mi failed ${fail} is partial, not checked empty`,{timeout:60000},async t=>{
+    const {app,state,select,twitch,today}=await borderFixture('aba',fixture);
+    t.after(()=>app.window.close());
+    await select('aba',radius);state.fail=fail;
+    await twitch();
+    assert.match(app.$('status').textContent,/partial coverage/);
+    assert.ok(app.$('status').textContent.includes(fail+' failed'));
+    assert.equal(+app.$('status').querySelector('.twitchhead b').textContent,radius===10?0:fixture[4].length-1);
+    if(radius===25){
+      await today();
+      assert.match(app.document.querySelector('.scoutinstatus').textContent,/partial coverage/);
+      assert.ok(app.$('destResults').querySelector('[data-loc="L180000"]'));
+    }
+  });
+}
+test('F1762 ABA Twitches prompts for missing Home while Washington still loads', async()=>{
+  const app=await boot({sample:false,home:false,report:'aba',fetch:url=>/api\.ebird|ebird\.org\/alert/.test(url)?[]:null});
   try {
     const A=app.window.__app;
-    assert.equal(app.$('refreshBtn').disabled,true,'initial ABA scope offered an unsupported Refresh');
-    assert.equal(app.$('twitchesUnavailable').hidden,false);
+    assert.equal(app.$('refreshBtn').disabled,false);
+    assert.equal(app.$('twitchesUnavailable').hidden,true);
     A.showSection('sec-refreshBtn',{load:false});
     const before=app.state.fetches.length;
     await A.refresh();await A.refresh({fetchLatest:true});
-    assert.match(app.$('status').textContent,/Rare Bird Alerts are not available for ABA Area/);
+    assert.match(app.$('status').textContent,/Set Home/);
     assert.doesNotMatch(app.$('status').textContent,/hotspot ranking/);
-    assert.equal(app.$('refreshBtn').disabled,true);
-    assert.equal(app.$('twitchesUnavailable').hidden,false);
+    assert.equal(app.$('refreshBtn').disabled,false);
+    assert.equal(app.$('twitchesUnavailable').hidden,true);
     assert.equal(app.state.fetches.length,before,'unsupported refresh acquired a nonexistent feed');
-    app.click(app.$('twitchesChooseRegion'));
-    assert.equal(app.$('regionChooser').hidden,false);
-    app.click(app.$('regionChooserClose'));
     A.showSection('settingsPanel');
     A.setActiveReport('wa');
     assert.equal(app.$('twitchesUnavailable').hidden,true,'supported scope retained an old unavailable panel');

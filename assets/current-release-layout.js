@@ -298,7 +298,7 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         {rank:1,name:'Representative public leader',species:3,checklists:400}
       ]},'US-WA','','');
       for(let attempt=0;attempt<80 && (!held.count||!held.annual);attempt++)await new Promise(resolve=>setTimeout(resolve,25));
-      check(held.count&&held.annual,'F1733 F1712 actual scoped requests are held');
+      check(held.count&&held.annual,'F1733 F1712 actual scoped requests are held: '+Object.keys(held).join(','));
       function sourceReading(state){
         const participant=document.querySelector('.rankparticipants'),share=document.querySelector('.rankcoverage-share');
         check(participant.getAttribute('aria-busy')===String(state==='pending')
@@ -425,7 +425,16 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       window.fetch=function(request,options) {
         const url=String(request);
         let body;
-        if(/tigerweb.+\/5\/query/.test(url)) body={type:'FeatureCollection',features:[{
+        if(/tigerweb.+\/4\/query/.test(url)) body=url.includes('esriGeometryEnvelope')
+          ?{features:[{attributes:{GEOID:'53'}}]}:{type:'FeatureCollection',features:[{
+            type:'Feature',properties:{GEOID:'53',STUSAB:'WA'},geometry:{type:'Polygon',coordinates:[[
+              [point.lng-1,point.lat-1],[point.lng+1,point.lat-1],[point.lng+1,point.lat+1],
+              [point.lng-1,point.lat+1],[point.lng-1,point.lat-1]]]}}]};
+        else if(/statcan.+\/0\/query/.test(url)) body={features:[]};
+        else if(/ref\/hotspot\/US-WA/.test(url)) body=rows;
+        else if(/data\/obs\/US-WA\/recent\/notable/.test(url)) body=rows.map((row,i)=>({
+          ...row,locationPrivate:false,subId:'S1762'+i,obsDt:A.todayStr()+' 00:00'}));
+        else if(/tigerweb.+\/5\/query/.test(url)) body={type:'FeatureCollection',features:[{
           type:'Feature',properties:{GEOID:'53033',BASENAME:'King',STATE:'53',COUNTY:'033'},
           geometry:{type:'Polygon',coordinates:[[
             [point.lng-.1,point.lat-.1],[point.lng+.1,point.lat-.1],
@@ -490,6 +499,12 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       check(document.activeElement===info&&A.activeScope().cacheIdentity===scope
         &&JSON.stringify(A.getHome())===home,'F1728 source work preserves focus and selected listing/Home');
       out.push({...fits('F1728 actual Today complete county coverage'),localCountyGeometry:{state:'complete',cards:2,info:true}});
+      A.showSection('sec-refreshBtn',{load:false});A.fgSchedReset(Date.now());
+      await A.refresh({fetchLatest:true});
+      check(document.querySelector('#status .twitchhead b')?.textContent==='2'
+        && document.getElementById('status').textContent.includes('1/1 checked: US-WA'),
+        'F1762 scoped primary results and jurisdiction coverage: '+document.getElementById('status').textContent);
+      fits('F1762 local Twitches');
       A.showSection('sec-bcBody',{load:false});
       await A.loadUnifiedMigration();
       check(document.querySelectorAll('#bcBody .birdcast-destination').length===2,'F1617 county comparison');

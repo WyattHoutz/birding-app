@@ -3679,7 +3679,7 @@
     .rankclimb-cup { width:calc(23px * var(--s)); height:calc(26px * var(--s)); justify-self:center; }
     .rankclimb-laurel { width:calc(50px * var(--s)); height:calc(38px * var(--s)); justify-self:center; letter-spacing:normal; }
     .rankclimb-stop.win .rankclimb-head { background:linear-gradient(90deg,rgba(230,159,0,.2),rgba(230,159,0,.05)); }
-    .rankclimb-stop.win .rankclimb-rank { color:#222; background:#E69F00; }
+    .rankclimb-stop.podium-1 .rankclimb-rank { color:#222; background:#E69F00; }
     .rankclimb-stop.podium-2 .rankclimb-rank { color:#23303A; background:#DCE3EA; }
     .rankclimb-stop.podium-3 .rankclimb-rank { color:#362719; background:#F2D8BF; }
     .rankclimb-stop.milestone .rankclimb-head { --safe-blue:var(--safe-blue-base); color:var(--ink-base);
@@ -3691,8 +3691,9 @@
     .rankclimb-stop.wide .rankclimb-rank { font-size:calc(16px * var(--s)); }
     .rankclimb-cost { font-size:calc(18px * var(--s)); font-weight:850; line-height:1.3; }
     .rankclimb-detail { flex:1 1 calc(100px * var(--s)); min-width:0; padding:3px 0; }
-    .rankclimb-unavailable:not(.milestone) .rankclimb-rank { color:var(--ink); background:transparent;
-                      outline:1px dashed var(--ink); outline-offset:-1px; }
+    .rankclimb-rank .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    .rankclimb-unavailable:not(.milestone) .rankclimb-rank {
+                      outline:1px dashed currentColor; outline-offset:-1px; }
     .rankclimb-unavailable .rankclimb-cost { font-size:calc(14px * var(--s)); }
     .rankclimb-arrow { display:flex; justify-content:center; width:calc(140px * var(--s)); color:var(--safe-blue); }
     .rankclimb-arrow svg { display:block; width:calc(28px * var(--s)); height:calc(18px * var(--s)); }
@@ -6397,7 +6398,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.45.0';
+      var APP_VERSION = '2.46.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -15225,7 +15226,84 @@
               ? row.__localRbaRegion : region});
         });
       }
+      function localMajor(scope) {
+        return ['aba','lower48'].includes((scope || activeScope()).effectiveRegion);
+      }
+      function memberParent(code, scope) {
+        return publicEvidenceMembership({subnational1Code:code}, scope).state === 'inside';
+      }
+      async function localMajorPlan(scope, home, miles, current) {
+        var resolver = getRegionBoundaryResolver(), eligible = [], gaps = [];
+        async function envelope(radius) {
+          return resolver && resolver.travelParents(home,radius,current,scope.effectiveRegion === 'lower48' ? ['US'] : ['US','CA'])
+            .catch(function () { return null; });
+        }
+        var area = await envelope(miles);
+        if (!area || area.failed) gaps.push('boundary lookup');
+        var candidates = (area ? area.parents : []).filter(function (code) { return memberParent(code,scope); });
+        // Bound polygon downloads as well as primary feeds for continental radii.
+        if (candidates.length > CKL_EVID_MAX) {
+          gaps.push('request limit');
+          for (var radius = miles / 2; radius >= CHASE_MI_MIN && current(); radius /= 2) {
+            var inner = await envelope(radius);
+            if (!inner || inner.failed) break;
+            var near = new Set(inner.parents);
+            candidates.sort(function (a,b) { return Number(near.has(b))-Number(near.has(a)); });
+            if (near.size <= CKL_EVID_MAX) break;
+          }
+        }
+        if (scope.effectiveRegion === 'aba' && candidates.includes('CA-NL')) gaps.push('PM boundary unavailable');
+        await pool(candidates.slice(0, CKL_EVID_MAX), CKL_EVID_CONC, async function (code) {
+          if (!current()) return;
+          var boundary = await resolver.load(code,code).catch(function () { return null; });
+          var reach = boundary && BL.regionReachability(home,boundary,miles);
+          if (!reach || reach.state === 'unknown') gaps.push(code + ' boundary');
+          else if (reach.state === 'reachable') eligible.push({code:code, distance:reach.edgeMi});
+        });
+        eligible.sort(function (a,b) { return a.distance-b.distance || a.code.localeCompare(b.code); });
+        return {codes:eligible.map(function (row) { return row.code; }), gaps:gaps};
+      }
+      async function localTwitchRarity(force, progress) {
+        var scope = activeScope(), home = activeSavedBase(), miles = chaseMaxMi();
+        var key = twitchSourceIdentity(), work = navWork('Local Twitch jurisdictions');
+        function current() { return workCurrent(work) && scopeCurrent(scope) && key === twitchSourceIdentity(); }
+        var plan = await localMajorPlan(scope,home,miles,current);
+        var merged = [], checked = [], started = Date.now(), painting = Promise.resolve();
+        function snapshot(pending) {
+          if (!current()) throw queueCancelledError(work);
+          var partial = plan.gaps.length || !plan.codes.length;
+          return {cv:{merged:merged},t:started,localCoverage:'Home · ' + miles + ' mi · '
+            + checked.length + '/' + plan.codes.length + ' checked: ' + (checked.join(', ') || 'none')
+            + (pending ? ' · loading' : '') + (partial ? ' · partial coverage: '
+              + (plan.gaps.join(', ') || 'no verified jurisdictions') : '')};
+        }
+        await pool(plan.codes,CKL_EVID_CONC,async function (code) {
+          if (!current()) throw queueCancelledError(work);
+          var path = 'data/obs/' + code + '/recent/notable?back=' + BL.CONST.FETCH_BACK + '&detail=full&maxResults=10000';
+          var rows = await ebird(path,false,false,force,work).catch(function () { return null; });
+          if (!current()) throw queueCancelledError(work);
+          if (!Array.isArray(rows)) plan.gaps.push(code + ' failed');
+          else {
+            checked.push(code);
+            if (rows.length >= 10000) plan.gaps.push(code + ' capped');
+            var local = twitchCountyRows(publicEvidenceRows(rows,scope),code).filter(function (row) {
+              var date = BL.parseObsDt(row.obsDt);
+              return !isWatched(row.speciesCode) && date && date <= new Date() && date.getTime() >= started - BL.CONST.FETCH_BACK*86400000
+                && megaLocationPrivate(row) === false && megaHasCoordinates(row)
+                && Number.isFinite(row.lat) && Number.isFinite(row.lng)
+                && haversineMi(home.lat,home.lng,row.lat,row.lng) <= miles;
+            });
+            var records = BL.applyExclusions(BL.mergeSnapshot([{kind:'notable',src:code,rows:local}]),chaseProfile());
+            BL.annotateDistance(records,home);
+            merged = mergeRarityRecords(merged,records);
+          }
+          if (progress) painting = painting.then(function () { return progress(snapshot(true)); });
+        });
+        await painting;
+        return snapshot(false);
+      }
       function getTwitchRarity(force,onProgress) {
+        if (localMajor()) return localTwitchRarity(force,onProgress);
         var region = twitchCountyCode();
         if (!region) return getChaseRarity(force);
         var scope = activeScope(), credential = getKey(), started = Date.now(), sourceIdentity=twitchSourceIdentity();
@@ -15309,7 +15387,7 @@
         });
       }
       function rarityRefreshState(button, pending) {
-        var unavailable = button.id === 'refreshBtn' && !ppteTwitchContext()
+        var unavailable = button.id === 'refreshBtn' && !ppteTwitchContext() && !localMajor()
           && !BL.planFeeds(chaseProfile()).some(function (feed) { return feed.kind === 'notable'; });
         button.disabled = !!pending || unavailable;
         if (button.id === 'refreshBtn') {
@@ -15330,7 +15408,14 @@
         var liveRba = !focusedPpte && BL.planFeeds(chaseProfile()).some(function (feed) {
           return feed.kind === 'notable';
         });
-        if (!focusedPpte && !liveRba) {
+        if (!focusedPpte && localMajor() && !activeSavedBase()) {
+          ++_twitchRefreshGeneration;
+          $('results').innerHTML = '';
+          $('status').textContent = 'Set Home to search for local Twitches within your chase radius.';
+          rarityRefreshState($('refreshBtn'), false);
+          return Promise.resolve(false);
+        }
+        if (!focusedPpte && !liveRba && !localMajor()) {
           ++_twitchRefreshGeneration;
           if ($('results')._twitchList && $('results')._twitchList.stopNotes) $('results')._twitchList.stopNotes();
           $('results').innerHTML = '';
@@ -15376,7 +15461,7 @@
         var startingFilters = focusedPpte ? { year: 'all', distance: 'region' } : rarityFilters();
         var stateSnapshot={rows:list.stateSnapshot ? list.stateSnapshot.rows : [],complete:false};
         var regionalSnapshot=list.regionalSnapshot || {cv:{merged:[]},t:Date.now()};
-        var stateRba = (!focusedPpte && startingFilters.distance === 'region'
+        var stateRba = (!focusedPpte && !localMajor() && startingFilters.distance === 'region'
           ? stateRbaRecords(force, function (message) { if (current() && !list.shown) st.textContent = message; },
             twitchCountyCode() || null, fetchLatest ? false : undefined, current)
           : Promise.resolve({ rows: [], complete: true })).then(async function (value) {
@@ -15474,6 +15559,7 @@
               + (farEligible ? ' · ' + farEligible + ' '
                 + (filters.year === 'unseen' ? 'unseen ' : 'total ') + 'farther out available' : '');
           }
+          if (c.localCoverage) summary = rows.length + ' local results shown · ' + c.localCoverage;
           if (statewideIncomplete) {
             summary += twitchCountyCode()
               ? ' Selected-region RBA check incomplete; showing verified local evidence.'
@@ -15713,7 +15799,7 @@
           }
           var tailRows = [];
           // F128 follow-up: where to go when the radius filtered something out.
-          var stLink = twitchCountyCode() ? countyAlertLink({county:twitchCountyCode()})
+          var stLink = c.localCoverage ? '' : twitchCountyCode() ? countyAlertLink({county:twitchCountyCode()})
             : stateAlertLink((scopeAll[0] || all[0] || {}).county);
           if (filters.distance === 'near' && stLink) {
             tailRows.push('<li class="farhost"><div class="hint">Wider than your radius: '
@@ -18814,6 +18900,16 @@
         }
         if (context.state !== 'ready' && context.state !== 'partial') return paint('unavailable');
         var plan = localPublicCountyPlan(data.hotspots, context);
+        if (localMajor(context.scope) && plan.counties.length > CKL_EVID_MAX) {
+          data.directoryPartial = true;
+          var distances = new Map();
+          plan.places.forEach(function (entry) {
+            var mi = haversineMi(context.anchor.lat,context.anchor.lng,entry.place.lat,entry.place.lng);
+            distances.set(entry.code,Math.min(distances.get(entry.code) ?? Infinity,mi));
+          });
+          plan.counties.sort(function (a,b) { return distances.get(a)-distances.get(b); });
+          plan.counties.length = CKL_EVID_MAX;
+        }
         coverage.total = plan.counties.length;
         coverage.unresolved = plan.unresolved;
         return paint('loading').then(function () {
@@ -18845,7 +18941,7 @@
             });
           });
         }).then(function () {
-          return paint(context.state === 'partial' || coverage.unresolved || coverage.failed.length
+          return paint(context.state !== 'ready' || data.directoryPartial || coverage.unresolved || coverage.failed.length
             ? 'partial' : 'complete');
         });
       }
@@ -18873,7 +18969,7 @@
           return date && date >= cutoff && !(row.location_private || row.locationPrivate)
             && BL.isChaseable(row, {});
         });
-        var radius = Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI);
+        var radius = data.scanMiles || Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI);
         var ranked = BL.destinations(eligible, {
           radiusMi: radius, watch: watchCodes(), travelCfg: _travelZones,
           home: { lat: data.lat, lng: data.lng }
@@ -19028,8 +19124,11 @@
             && (!hosts.today || anchorOwner === anchorOwnerKey());
         }
         work.current = alive;
+        var major = hosts.today && localMajor(scope);
+        var geoMiles = SCOUT_DIST_KM / BL.CONST.KM_PER_MI;
+        var scanMiles = major ? chaseMaxMi() : Math.min(chaseMaxMi(),geoMiles);
         var context = hosts.today ? resolveLocalAcquisitionContext(place,
-          Math.min(chaseMaxMi(), SCOUT_DIST_KM / BL.CONST.KM_PER_MI), {
+          scanMiles, {
             key: [run, work.navGeneration, work.cancelGeneration, anchorOwner].join('|'),
             current: alive
           }) : null;
@@ -19068,13 +19167,38 @@
           (extra || []).forEach(function (x) { o.push(x); });
           return o.join('&');
         };
+        var directoryPartial = false;
+        async function outerPlaces() {
+          if (!major || scanMiles <= geoMiles) return [];
+          var plan = await localMajorPlan(scope,place,scanMiles,alive), extra = [];
+          if (plan.gaps.length || !plan.codes.length) directoryPartial = true;
+          await pool(plan.codes,CKL_EVID_CONC,async function (code) {
+            if (!alive()) return;
+            var sites = await ebird('ref/hotspot/' + code + '?fmt=json',false,false,false,work)
+              .catch(function () { return null; });
+            if (!Array.isArray(sites) || !sites.length) { directoryPartial = true; return; }
+            sites.forEach(function (site) {
+              if (!site || !Number.isFinite(site.lat) || !Number.isFinite(site.lng)) return;
+              var mi = haversineMi(place.lat,place.lng,site.lat,site.lng);
+              if (mi > geoMiles && mi <= scanMiles && publicEvidenceMembership(site,{effectiveRegion:code}).state === 'inside') extra.push(site);
+            });
+          });
+          return extra;
+        }
         var initial = Promise.all([
           ebird('data/obs/geo/recent?' + qs(['includeProvisional=true']), false, false, false, work),
           ebird('data/obs/geo/recent/notable?' + qs(), false, false, false, work),
           ebird('ref/hotspot/geo?lat=' + p.lat + '&lng=' + p.lng + '&dist=' + p.dist
                 + '&back=30&fmt=json', false, false, false, work)
-        ]).then(async function (r) {
+        ].map(function (request) {
+          return !major ? request : request.catch(function () { directoryPartial = true; return []; });
+        })).then(async function (r) {
           if (!alive()) return null;
+          if (major) r = r.map(function (rows) {
+            if (Array.isArray(rows)) return rows;
+            directoryPartial = true;
+            return [];
+          });
           var recent = r[0] || [], notable = r[1] || [], hotspots = r[2] || [];
           // Tag the notable rows before merging so a rarity keeps its star.
           // The two feeds overlap, and the plain feed cannot tell you a bird
@@ -19085,6 +19209,17 @@
             lat: place.lat, lng: place.lng,
             rows: recent.concat(notable), hotspots: hotspots
           };
+          if (major) {
+            data.scanMiles = scanMiles;
+            data.directoryPartial = directoryPartial;
+            data.hotspots = publicEvidenceRows(hotspots,scope);
+            var publicIds = new Set(data.hotspots.filter(function (site) {
+              return !site.locationPrivate && !site.location_private && Number.isFinite(site.lat)
+                && Number.isFinite(site.lng) && haversineMi(place.lat,place.lng,site.lat,site.lng) <= scanMiles;
+            }).map(function (site) { return site.locId; }));
+            data.rows = patchEvidenceAtPlaces(data.rows,data.hotspots,scope,publicEvidenceRows)
+              .filter(function (row) { return row.locId && publicIds.has(row.locId) && megaLocationPrivate(row) !== true; });
+          }
           if (hosts.today) data.localCountyCoverage = {
             state: 'resolving', loaded: 0, total: 0, failed: [], unresolved: 0
           };
@@ -19097,7 +19232,13 @@
         if (!hosts.today) return initial;
         return initial.then(function (data) {
           if (!data || !alive()) return null;
-          return context.then(function (local) {
+          return context.then(async function (local) {
+            if (major && alive() && local && ['ready','partial'].includes(local.state)) {
+              var extra = await outerPlaces();
+              if (!alive()) return null;
+              data.hotspots = data.hotspots.concat(publicEvidenceRows(extra,scope));
+              data.directoryPartial = directoryPartial;
+            }
             return addLocalCountyEvidence(data, local, hosts, work, alive);
           });
         });
@@ -21592,8 +21733,8 @@
           + raritySortControl(prefix + 'Sort')
           + (opts.unseenOnly ? '' : rarityFilterControl(
               prefix + 'Year', 'year', 'unseen', 'Unseen', 'all', 'All'))
-          + rarityFilterControl(prefix + 'Distance', 'distance', 'near',
-              chaseMaxMi() + 'mi', 'region', 'All')
+          + (prefix === 'today' && localMajor() ? '' : rarityFilterControl(prefix + 'Distance', 'distance', 'near',
+              chaseMaxMi() + 'mi', 'region', 'All'))
           // F215. A fourth pair, and it wraps like the other three rather than
           // being crushed — the row is already built for that, because six
           // 44px targets cannot fit 233px however they are styled.
@@ -22211,6 +22352,7 @@
         if (membershipCache) {
           var values = [code].concat([
             'lat', 'lng', 'lon', 'coordinatesMissing', 'coordinates_missing',
+            'marine', 'offshore', 'locationType', 'loc', 'locName', 'place',
             'county', 'subnational2Code', 'subnational2', 'state', 'subnational1Code',
             'subnational1', 'country', 'countryCode'
           ].map(function (key) { return row[key]; }));
@@ -40542,7 +40684,8 @@
               source:location.origin + location.pathname + location.search}});
           }.toString() + ')(' + JSON.stringify(region) + ',' + JSON.stringify(String(period)) + ');';
       }
-      function ebirderCount(regionCode, period) {
+      var _countFailures = new Set();
+      function ebirderCount(regionCode, period, intent) {
         period = period == null ? String(new Date().getFullYear()) : String(period);
         var slot = ebirderCountSlot(regionCode, period);
         if (!slot) return Promise.resolve(null);
@@ -40551,8 +40694,12 @@
         var cache = {};
         try { cache = _persistence.peekJson(EBIRDERS_CACHE_KEY) || {}; } catch (e) {}
         var hit = cache[slot];
-        if (hit && hit.date === countDay && Number.isSafeInteger(hit.n) && hit.n >= 0) return Promise.resolve(hit.n);
+        if (hit && hit.date === countDay && Number.isSafeInteger(hit.n) && hit.n >= 0) {
+          _countFailures.delete(pendingKey);
+          return Promise.resolve(hit.n);
+        }
         if (_ebirderCountPending[pendingKey]) return _ebirderCountPending[pendingKey];
+        if (intent === 'auto' && _countFailures.has(pendingKey)) return Promise.resolve(null);
         var path = 'product/region/' + encodeURIComponent(regionCode) + '/ebirders/count'
           + (String(period) === 'AAAA' ? '' : '?yr=cur');
         var previousEntry = JSON.stringify(hit || null);
@@ -40563,7 +40710,7 @@
           if (!nativeRecoveryAllowed || !owns() || !ibAvail() || scope !== activeScope().cacheIdentity) return Promise.resolve(null);
           var attemptKey = pendingKey + '|' + scope, now = Date.now();
           var attempt = _ebirderCountNativeAttempts[attemptKey];
-          if (attempt != null && now >= attempt && now - attempt < FG_COOLDOWN_MS) return Promise.resolve(null);
+          if (intent !== 'manual' && attempt != null && now >= attempt && now - attempt < FG_COOLDOWN_MS) return Promise.resolve(null);
           Object.keys(_ebirderCountNativeAttempts).forEach(function (key) {
             if (now < _ebirderCountNativeAttempts[key]
                 || now - _ebirderCountNativeAttempts[key] >= FG_COOLDOWN_MS) delete _ebirderCountNativeAttempts[key];
@@ -40636,7 +40783,11 @@
             res(null);
           }, 12000); })
         ]).then(function (n) { return n == null ? nativeCount() : n; })
-          .then(done).finally(function () { delete _ebirderCountPending[pendingKey]; });
+          .then(done).then(function (value) {
+            if (ownsResult() && value == null) _countFailures.add(pendingKey);
+            else _countFailures.delete(pendingKey);
+            return value;
+          }).finally(function () { delete _ebirderCountPending[pendingKey]; });
         return _ebirderCountPending[pendingKey];
       }
 
@@ -41507,6 +41658,7 @@
         syncRankRegionUI();
         var year = personalBoardPeriod();
         var max = 500;
+        if (explicit === true) ebirderCount(region,year,'manual').catch(function () {});
         var url = rankingsUrl(region, year, max);
         var name = getDisplayName();
         var owner = bcProfile();
@@ -41812,10 +41964,12 @@
             return '<li' + (badgeMilestone ? ' data-rank-milestone="' + badgeMilestone + '"' : '')
               + ' class="rankclimb-stop' + (stop.win ? ' win' : '') + (stop.current ? ' current' : '')
               + (stop.unavailable ? ' rankclimb-unavailable' : '')
-              + (stop.rank !== null && stop.rank <= 3 ? ' podium-' + stop.rank : '')
+              + (badgeMilestone && badgeMilestone <= 3 ? ' podium-' + badgeMilestone : '')
               + (badgeMilestone > 3 ? ' milestone' : '')
               + (stop.rank >= 1000 ? ' wide' : stop.rank >= 100 ? ' three-digit' : '') + '"><div class="rankclimb-head">'
               + '<span class="rankclimb-rank">' + (badgeMilestone ? milestoneIcon(badgeMilestone) : '')
+              + (badgeMilestone && badgeMilestone <= 3 ? '<span class="sr-only">'
+                + ['','Gold','Silver','Bronze'][badgeMilestone] + ' milestone ' + badgeMilestone + ', </span>' : '')
               + '<span class="rankclimb-number">' + (stop.rank === null ? '—' : '#' + esc(rankNum(stop.rank))) + '</span></span><div class="rankclimb-detail">'
               + '<span class="rankclimb-cost">'
               + (stop.current ? 'You are here' : stop.unavailable ? (badgeMilestone <= 3 ? 'Score unknown' : 'Score not loaded')
@@ -41961,7 +42115,7 @@
               }
             };
             applyCount(cachedEbirderCount(region, period));
-            ebirderCount(region, period).then(applyCount).catch(function () {});
+            ebirderCount(region, period,'auto').then(applyCount).catch(function () {});
           }
         }
 
@@ -50550,7 +50704,8 @@
               + ' · ' + (source.qualified || 0) + ' qualified fresh · '
               + Math.min(result.coldLimit || 25,ratedColdRows(result).length) + ' shown'
               + (result === retained ? ' (retained)' : '') : '')
-            + (state !== 'complete' ? ' · ' + state + ' coverage; not a verified empty result' : '');
+            + (state !== 'complete' ? ' · ' + state + ' coverage'
+              + (cold && ratedColdRows(result).length ? '' : '; not a verified empty result') : '');
           if (cold && state==='complete' && quickOrigin==='home') {
             setSectionNote($('coldPanel'),historyNote+'<p>'+esc(status.textContent)+'</p>',false);
             status.textContent='';
@@ -50682,7 +50837,8 @@
           if (retained) paint(retained);
           else { host.innerHTML = ''; clearMap(map); }
           status.textContent = (retained ? 'Retained results shown; ' : '')
-            + 'Local history unavailable; not a verified empty result. ' + netErr(error);
+            + 'Local history unavailable'
+            + (cold && retained && ratedColdRows(retained).length ? '. ' : '; not a verified empty result. ') + netErr(error);
           return retained;
         }).finally(function () {
           progressActive = false;
@@ -52627,7 +52783,7 @@
         var cached=cachedEbirderCount(region, period);
         paint(cached,cached==null && supported);
         if (!supported) return Promise.resolve(null);
-        return ebirderCount(region, period).then(function (total) { paint(total); return total; }).catch(function () { paint(null); });
+        return ebirderCount(region, period,'auto').then(function (total) { paint(total); return total; }).catch(function () { paint(null); });
       }
       function renderScorecard(page, common) {
         var scope = activeScope(), year = new Date().getFullYear(), host = $('scorecardResults');
@@ -52904,6 +53060,7 @@
         var navigation = _navGeneration, cancellation = _workCancelGeneration;
         var region = scope.effectiveRegion, key = scorecardKey(region), mode = _scorecardMode;
         var allYears = mode === 'alltime' || mode === 'rolling';
+        if (explicit === true) ebirderCount(region,allYears ? 'AAAA' : String(new Date().getFullYear()),'manual').catch(function () {});
         function current() {
           return run === _scorecardRun && scopeCurrent(scope) && owner === gbifOwner() && !_appUnloading
             && navigation === _navGeneration && cancellation === _workCancelGeneration && mode === _scorecardMode;
@@ -55552,7 +55709,26 @@
             return (error.region ? error.region + ': ' : '') + error.stage + ' — ' + error.reason;
           }).join('; ') };
       }
-      function surgeCategoryInventory(inputs, rows) {
+      function surgeCategoryCoverage(states, sourceState) {
+        var coverage = {};
+        Object.keys(SURGE_KINDS).forEach(function (kind) {
+          var deps = kind === 'sensitive' ? ['sensitive'] : SURGE_CATEGORY_SOURCES[kind];
+          var labels = deps.map(function (key) {
+            var health = surgeLoadingHealth(key,states,sourceState && sourceState.pendingSources,sourceState);
+            var state = states[key === 'sensitive' ? 'mass' : key];
+            if (health.unavailable || !state || state === 'notApplicable') return 'Unavailable';
+            if (health.pending) return 'Loading';
+            if (state === 'partial' || health.limited) return 'Limited';
+            if (state !== 'ok' || health.errors.length) return 'Unchecked';
+            return 'Checked';
+          });
+          coverage[kind] = ['Unavailable','Loading','Unchecked','Limited','Checked'].find(function (label) {
+            return labels.includes(label);
+          });
+        });
+        return coverage;
+      }
+      function surgeCategoryInventory(inputs, rows, coverage) {
         var represented = {};
         (rows || []).forEach(function (row) {
           var kinds = new Set([row.kind].concat((row.reasons || []).map(function (reason) { return reason.kind; })));
@@ -55566,10 +55742,13 @@
           + Object.keys(SURGE_KINDS).sort(function (a, b) {
             return SURGE_KINDS[a].priority - SURGE_KINDS[b].priority;
           }).map(function (kind) {
-            return '<li data-inventory-kind="' + kind + '" data-input-count="' + (inputs[kind] || 0)
+            var known = coverage[kind] === 'Checked' || coverage[kind] === 'Limited';
+            var count = inputs[kind] || (known ? 0 : '');
+            return '<li data-inventory-kind="' + kind + '" data-input-count="' + count
               + '" data-represented-count="' + (represented[kind] || 0) + '"><strong>'
-              + esc(SURGE_KINDS[kind].word) + '</strong>: ' + (inputs[kind] || 0)
-              + ' input candidates; ' + (represented[kind] || 0) + ' represented alerts after combining.</li>';
+              + esc(SURGE_KINDS[kind].word) + '</strong>: ' + coverage[kind]
+              + (count === '' ? '; not checked' : ' · ' + count + ' input candidates')
+              + (known || represented[kind] ? '; ' + (represented[kind] || 0) + ' represented alerts after combining.' : '') + '</li>';
           }).join('') + '</ul></div>';
       }
       function surgeSourceProgress(states, pendingSources, outcome, sourceState, inventory) {
@@ -58814,7 +58993,14 @@
           diagnostics.push(sourceState.ppteCoverage);
         }
         function publishSourceInventory(rows) {
+          var coverage = surgeCategoryCoverage(sourceStates,sourceState);
+          var unavailable = Object.keys(coverage).filter(function (kind) {
+            return coverage[kind] === 'Unavailable';
+          }).map(function (kind) { return SURGE_KINDS[kind].word; });
+          var note = unavailable.length ? 'Unavailable (not checked): ' + unavailable.join(', ') + '.' : '';
+          if (note && getReport().isRarityTracker) checkedHtml += '<p data-unavailable-categories>' + esc(note) + '</p>';
           LANE_DOCS.feed.context = window.BirdInfoDialogs.birdGenContext({
+            categories:note,
             count: rows.length, megaAge: mega ? megaAge(mega.at) : '',
             megaState: groups.pending.includes('mega') && sourceStates.mega !== 'notLoaded'
               ? 'loading' : sourceStates.mega,
@@ -58827,7 +59013,7 @@
             mass:massRows.length, ppte:ppteRows.length, foy:annualFirsts.length };
           migrationRows.forEach(function (row) { inputs[row.kind] = (inputs[row.kind] || 0) + 1; });
           _surgeSourcePresentation = surgeSourceProgress(sourceStates, sourceState && sourceState.pendingSources,
-            sourceState && sourceState.outcome, sourceState, surgeCategoryInventory(inputs, rows));
+            sourceState && sourceState.outcome, sourceState, surgeCategoryInventory(inputs, rows,coverage));
           updateBirdGenSourceDialog(false);
         }
         box.setAttribute('aria-label', 'Bird Gen alerts');
@@ -61864,7 +62050,7 @@
           ppteBtn: 'Nearby notable history and public parties near the saved base; bounded sample',
           massBtn: 'Nearby public count history near the saved base; not regional maxima',
           favResults: 'Your saved places; reports belong to each hotspot',
-          refreshBtn: 'Selected-area rarity reports, not a complete sightings feed',
+          refreshBtn: 'Local state/province rarity reports within Home’s chase radius; not area-wide',
           abaBtn: 'Verified alert coverage; not a complete area-wide feed',
           wxBtn: 'Saved base · US NOAA or Canadian Open-Meteo',
           recentBtn: 'Bounded public county checklists near Home, Here or Find',
@@ -64364,7 +64550,7 @@
         var scope = activeScope();
         var owner = [scope.cacheIdentity, identityRevision(), getDisplayName()].join('|');
         var period = personalBoardPeriod(), name = getDisplayName();
-        ebirderCount(scope.effectiveRegion,period).catch(function(){});
+        ebirderCount(scope.effectiveRegion,period,'auto').catch(function(){});
         var species = cachedRankEntry(scope.effectiveRegion, 'spp');
         var checklists = cachedRankEntry(scope.effectiveRegion, 'cl');
         if (species) recordRankBirdHistory(species, scope.effectiveRegion, period, 'spp', name);
