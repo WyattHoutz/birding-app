@@ -24145,7 +24145,7 @@
           el.id==='proSharedMap' ? [proViewContext(),proPatchRange(),proPatchSort()] : null]);
         var view = _leafletViews[el.id];
         var coldMap = el.id === 'coldMap';
-        if (coldMap || !view || view.context !== viewContext) {
+        if (!view || view.context !== viewContext) {
           view = _leafletViews[el.id] = {context:viewContext,user:false};
         }
         if (_leafletMaps[el.id]) {
@@ -50004,6 +50004,8 @@
           el.appendChild(next);
         }
         if (!top.length) return clearMap($('coldMap'), true);
+        // A new numbered Cold list owns its bounds; a renderer-only repaint does not.
+        delete _leafletViews.coldMap;
         renderMap($('coldMap'),top.map(function (h,i) {
           return {lat:h.lat,lng:h.lng,num:i+1,locName:h.name,placeKey:h.locId};
         }),r._coldOrigin || activeSavedBase(),false);
