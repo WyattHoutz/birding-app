@@ -109,6 +109,47 @@ module.exports = async function coldPatchLayout(scan, preparePersonalFixture, pr
       && !['items','small','clipped','midword','crushed'].some(key=>(coldMeasured[key]||[]).length),
       'F1629 Cold controls/card must fit: '+JSON.stringify(coldMeasured));
     results.push({...coldMeasured,coldOriginGeometry:{modes:controls.map(row=>row.mode)}});
+    const origin={lat:47.75,lng:-122.16};
+    const rows=Array.from({length:26},(_,i)=>({locId:'L1751'+i,name:'Marsh '+i,
+      coldLevel:2,score:100-i,silent:20,allTime:150,dist:i+1,
+      lat:47.8+i*.01,lng:-122.4+i*.018}));
+    function paint(cold,home=origin) {
+      A.renderCold({_coldOnly:true,_coldOrigin:home,hot:[],cold,total:cold.length});
+    }
+    function fitted(n) {
+      const box=map.querySelector('.mapcanvas').getBoundingClientRect();
+      const zoom=map.querySelector('.leaflet-control-zoom').getBoundingClientRect();
+      const pins=[...map.querySelectorAll('.pinbubble')].map(p=>p.getBoundingClientRect());
+      const inside=pins.filter(p=>p.width>0 && p.left>=zoom.right && p.right<=box.right
+        && p.top>=box.top && p.bottom<=box.bottom);
+      check(inside.length===n+1,`F1751 ${inside.length}/${n+1} complete pins including origin`);
+    }
+    paint(rows.slice(0,10)); fitted(10);
+    window.scrollBy(0,40);
+    paint(rows.slice(0,25)); fitted(25);
+    paint(rows.slice(1)); fitted(25);
+    A.showMenu(); A.showSection('coldPanel',{load:false});
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    fitted(25);
+    // A west-edge pin just inside the unpadded zoom step competes with the controls.
+    const span=(map.querySelector('.mapcanvas').clientWidth-56)*360/(256*2**9);
+    paint([{...rows[0],lat:origin.lat,lng:origin.lng-span}]); fitted(1);
+    paint(rows.slice(1));
+    const canvas=map.querySelector('.mapcanvas');
+    canvas.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,clientX:110,clientY:120,button:0,buttons:1,view:window}));
+    canvas.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:110,clientY:420,buttons:1,view:window}));
+    canvas.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,clientX:110,clientY:420,view:window}));
+    map.querySelector('.leaflet-control-zoom-in').click();
+    paint(rows.slice(1));
+    const fit=map.querySelector('[data-fit-cold]');
+    check(fit && !fit.hidden,'F1751 manual viewport offers explicit recovery');
+    fit.click(); fitted(25);
+    map.querySelector('.leaflet-control-zoom-in').click();
+    paint(rows.slice(1),{lat:47.56,lng:-122.3}); fitted(25);
+    const key=[...coldSection.querySelectorAll('.cold-scale span')];
+    check(key.length===3 && key.every(k=>k.offsetWidth && k.scrollWidth<=k.clientWidth+1)
+      && (innerWidth!==402 || parseFloat(getComputedStyle(key[0]).fontSize)>13
+        || key.every(k=>k.offsetTop===key[0].offsetTop)),'F1753 compact readable key');
   } finally {
     if (release) release();
     A.cancelStalledWork(); window.fetch=originalFetch;

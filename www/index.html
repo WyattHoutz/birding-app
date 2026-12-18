@@ -6393,7 +6393,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.43.0';
+      var APP_VERSION = '2.44.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -24051,7 +24051,21 @@
           if (typeof p.onSelect === 'function') marker.on('click', p.onSelect);
           latlngs.push([p.lat, p.lng]);
         });
-        var fitting = false;
+        var fitting = false, fitButton;
+        if (el.id==='coldMap') {
+          fitButton=document.createElement('button');
+          fitButton.type='button';
+          fitButton.dataset.fitCold='';
+          fitButton.textContent='Fit all pins';
+          fitButton.hidden=!view.user;
+          fitButton.onclick=function () {
+            map.stop();
+            view.user=false;
+            fitButton.hidden=true;
+            fit();
+          };
+          el.appendChild(fitButton);
+        }
         if (view.user) map.setView(view.center, view.zoom);
         function fit() {
           if (_leafletMaps[el.id] !== map || canvas.parentNode !== el || !canvas.isConnected) return;
@@ -24060,7 +24074,11 @@
             map.invalidateSize({pan:false});
             if (view.user) return;
             if (latlngs.length === 1) map.setView(latlngs[0], 12);
-            else if (latlngs.length > 1) map.fitBounds(latlngs, { padding: [26, 26], maxZoom: 14, animate:false });
+            else if (latlngs.length > 1 && fitButton) {
+              var zoomControl=map.zoomControl && map.zoomControl.getContainer();
+              var left=zoomControl ? zoomControl.offsetLeft+zoomControl.offsetWidth : 0;
+              map.fitBounds(latlngs, { paddingTopLeft:[26+left,26], paddingBottomRight:[26,26], maxZoom:14, animate:false });
+            } else if (latlngs.length > 1) map.fitBounds(latlngs, { padding: [26, 26], maxZoom: 14, animate:false });
           } catch (e) {}
           finally { fitting = false; }
         }
@@ -24094,6 +24112,7 @@
         map.on('movestart zoomstart', function () {
           if (!fitting && gesture) {
             view.user = true;
+            if (fitButton) fitButton.hidden=false;
             rememberMapView(el.id);
           }
         });
@@ -24200,6 +24219,7 @@
       function savedLocationsIdentity() { return JSON.stringify([getHome(), tempHome()]); }
       function savedBaseAnchors() { return BL.anchorsFor(null, { home: activeSavedBase() }); }
       function savedBaseChanged() {
+        if (getReport().isRarityTracker) resetLocalMigration();
         refreshSavedBaseShortcuts();
         reconcileSavedBase(false);
         resetTransientAnchor();
@@ -46417,6 +46437,7 @@
       }
       function renderBirdcast(now, suppliedSnapshot, localOnly) {
         var el = $('bcBody'); if (!el) return;
+        if (getReport().isRarityTracker) return;
         now = now == null ? new Date() : now;
         var report = getReport();
         if ($('bcRegionLabel')) $('bcRegionLabel').textContent = '· ' + countyLabelStr();
@@ -46481,7 +46502,69 @@
         if (!el) return;
         renderBirdcast(new Date(), _birdcastSnapshot, true);
       }
+      var _localMigrationRun=0;
+      function resetLocalMigration() {
+        ++_localMigrationRun;
+        $('bcRegionLabel').textContent='';
+        $('bcBody').textContent='';
+      }
+      function localMigrationNights(now) {
+        // Two UTC dates back puts the following dawn behind us across the Lower 48.
+        var day=birdcastShiftDate({year:now.getUTCFullYear(),month:now.getUTCMonth()+1,day:now.getUTCDate()},-2);
+        var md=day.month*100+day.day;
+        if (md<301 || md>=1115) day={year:day.year-(md<301 ? 1 : 0),month:11,day:14};
+        else if (md>=615 && md<801) day={year:day.year,month:6,day:14};
+        return [day,Object.assign({},day,{year:day.year-1})];
+      }
+      async function localMigrationNight(code,day) {
+        var night=birdcastIsoDate(day);
+        var url='https://dashboard.birdcast.org/region/'+code+'?night='+night;
+        var response=await fetch(url,{headers:{Accept:'text/html'}});
+        if (!response.ok) return null;
+        var html=await response.text();
+        var label=new Date(night+'T00:00:00Z').toLocaleDateString('en-US',{
+          month:'short',day:'numeric',year:'numeric',timeZone:'UTC'
+        });
+        if (!html.includes('property="og:url" content="'+url+'"')
+            || !html.includes(' - Night of '+label+' - Migration Dashboard - BirdCast</title>')) return null;
+        var count=birdcastCountFromHtml(html);
+        return birdcastDestination(url,'🌙',label,count.birds.toLocaleString('en-US')+' estimated crossings');
+      }
+      async function loadLocalMigration() {
+        resetLocalMigration();
+        var run=_localMigrationRun, body=$('bcBody'), base=activeSavedBase(), key=savedBaseIdentity();
+        var work=navWork('Saved county migration'), scope=activeScope();
+        function current() {
+          return run===_localMigrationRun && workCurrent(work) && scopeCurrent(scope) && key===savedBaseIdentity();
+        }
+        if (!base) return showHomeRequired(body,'Set Home before checking county migration.',false);
+        delete _autoLoaded['sec-bcBody'];
+        body.textContent='Loading saved-base county history…';
+        var geo=await resolveLocalAcquisitionContext(base,chaseMaxMi(),{key:key,current:current}).catch(function () {return null;});
+        if (!current()) return;
+        if (!geo || geo.state!=='ready') {
+          body.textContent='Could not verify the saved county. BirdCast history unavailable.';
+          return;
+        }
+        var code=geo.county.code;
+        if (!/^US-[A-Z]{2}-\d{3}$/.test(code) || /^US-(AK|HI)-/.test(code)) {
+          body.textContent='BirdCast radar history is available only for supported contiguous US counties. No nearby county substituted.';
+          return;
+        }
+        var rows=await Promise.all(localMigrationNights(new Date()).map(function (day) {
+          return localMigrationNight(code,day).catch(function () {return null;});
+        }));
+        if (!current() || !geo.current()) return;
+        $('bcRegionLabel').textContent='· '+geo.county.name+' ('+code+')';
+        var available=rows.filter(Boolean);
+        if (available.length===2) _autoLoaded['sec-bcBody']=true;
+        body.innerHTML='<div class="status">BirdCast · Saved-base county only. Historical estimates, not a forecast.</div>'
+          +'<div class="birdcast-destinations">'+available.join('')+'</div>'
+          +'<div class="hint">'+(available.length===2 ? 'Same calendar night one year apart.'
+            : available.length ? 'Partial history: one night unavailable.' : 'Both nights unavailable. No migration estimate.')+'</div>';
+      }
       function loadUnifiedMigration() {
+        if (getReport().isRarityTracker) return loadLocalMigration();
         var birdcast = Promise.resolve(renderBirdcast());
         var jobs = [birdcast, loadMigration()];
         if (getKey()) jobs.push(loadDueBack());
@@ -49685,8 +49768,7 @@
         var input=r._ownershipInput, scan=input && input.coldScan;
         var more=rated.length>limit && (!scan || !scan.loading && workCurrent(input.ownerWork));
         el.innerHTML=top.length ? '<div class="cold-scale">'
-          +'<span>'+coldCloud(17)+'Cold 0–33%</span><span>'+coldCloud(50)+'Colder 34–66%</span><span>'+coldCloud(84)+'Coldest 67–100%</span>'
-          +'<br>Cold % combines species richness and quiet days. Top score = 100%.</div>'
+          +'<span>'+coldCloud(17)+'Cold</span><span>'+coldCloud(50)+'Colder</span><span>'+coldCloud(84)+'Coldest</span></div>'
           +'<ol class="cold-list">'+top.map(function (h,i) {
           var score=coldRowScore(h);
           var pct=score>0 ? Math.round(100*score/best) : null;
@@ -50031,20 +50113,19 @@
             delete scan.visits[h.locId];
             scan.failed = true;
           }
-          if (workCurrent(work)) $('coldStatus').textContent = 'Checking recent visits · ' + (++done) + ' checked';
+          if (workCurrent(work) && count<10) $('coldStatus').textContent = 'Checking recent visits · ' + (++done) + ' checked';
         }
         // One extra qualified site proves Show more has something to reveal.
         scan.loading=true;
         var count=ratedColdRows(result).length;
-        if (paint && count>=10) paint(result);
         while (pending.length && count<=scan.limit && !scan.incomplete && workCurrent(work)) {
+          if (paint && count>=10) paint(result,count<scan.limit);
           var target=count<10 ? 10 : count<scan.limit ? scan.limit : scan.limit+1;
           await pool(pending.splice(0,Math.min(10,target-count)),LOC_SPECIES_CONC,check);
           if (!workCurrent(work)) break;
           result=patchHotspotResult(raw,input);
           count=ratedColdRows(result).length;
           if (scan.failed) break;
-          if (paint && count>=10 && count<=scan.limit && pending.length) paint(result);
         }
         scan.loading=false;
         return result;
@@ -50082,13 +50163,14 @@
             limit:opts.more ? opts.more.coldScan.limit+10 : 25 },
           cacheKey: coldHotspotCacheKey(scope),
           reportSlug: getReportSlug(), force: !!opts.force, patchScope: scope, ownerWork: work };
-        function paint(result) {
+        function paint(result, expanding) {
           if (!workCurrent(work)) return false;
           ownedColdHotspotResult(result, input);
           renderCold(result);
           _coldPatchLocation = coldLocationIdentity();
           var count=Math.min(result.coldLimit || 25,ratedColdRows(result).length);
-          if (status) status.textContent = quickOrigin==='home' ? '' : count + ' overlooked gem'
+          if (status) status.textContent = expanding ? count + ' shown · Loading more…'
+            : quickOrigin==='home' ? '' : count + ' overlooked gem'
             + (count === 1 ? '' : 's') + ' in ' + scope.label
             + ' within ' + input.coldScan.radius + ' mi · ranked by richness and days since last known activity'
             + (result.patchWithheld ? ' · ' + result.patchWithheld
@@ -50148,8 +50230,8 @@
               }
               if (!opts.more && !opts.force && cachedResult && input.coldScan.checked.size)
                 input.coldScan.limit=cachedResult.coldLimit || 25;
-              var result = await checkColdActivity(raw, input, function (partial) {
-                if (!cachedResult || ratedColdRows(partial).length>=ratedColdRows(cachedResult).length) paint(partial);
+              var result = await checkColdActivity(raw, input, function (partial, expanding) {
+                if (!cachedResult || ratedColdRows(partial).length>=ratedColdRows(cachedResult).length) paint(partial, expanding);
               });
               if (!workCurrent(work)) return null;
               if (store.raw !== raw) store.rawAt = Date.now();
@@ -50183,7 +50265,10 @@
             return null;
           }).finally(function () {
             if (window.document && !_appUnloading && generation === _coldScanGeneration
-                && $('coldBtn')) $('coldBtn').disabled = false;
+                && $('coldBtn')) {
+              $('coldBtn').disabled = false;
+              if (status && status.textContent.endsWith(' shown · Loading more…')) status.textContent='';
+            }
           });
       }
       var _localHistoryEntries = new Map();
@@ -61640,12 +61725,12 @@
           todBtn: 'Dawn and dusk near saved base',
           excBtn: 'Public patches by travel time',
           patchBtn: 'Local county leaderboard and recent public sample near saved base',
-          iconicBtn: 'Local county sample near Home, Here or Find; not area-wide'
+          iconicBtn: 'Local county sample near Home, Here or Find; not area-wide',
+          bcBody: 'BirdCast history for the saved US county; not area-wide'
         };
         if (supported[item.at]) return { available: true, label: supported[item.at] };
         var unavailable = {
           foyBtn: 'Matching regional annual-first history',
-          bcBody: 'Matching regional migration baselines',
         };
         if (unavailable[item.at]) return {
           available: false, label: 'Unavailable for this broader region',
@@ -61801,6 +61886,7 @@
         });
       }
       function showLoaderHomeRequired(section, spec) {
+        if (getReport().isRarityTracker && section._at === 'bcBody') return false;
         if (getReport().isRarityTracker && section._at === 'excBtn' && anchorPoint()) return false;
         if (!spec.needsHome || activeSavedBase()) return false;
         var status = section.querySelector('.status');
@@ -61927,7 +62013,7 @@
         try {
           if (showLoaderHomeRequired(sec, spec)) return;
           if (spec.reachability && !spec.stagedPerformance
-              && !(getReport().isRarityTracker && ['wxBtn','excBtn'].includes(sec._at))) {
+              && !(getReport().isRarityTracker && ['wxBtn','excBtn','bcBody'].includes(sec._at))) {
             return ensureRegionReachability(chaseMaxMi(), navWork('Home reachability'))
               .then(function (result) {
                 if (_appUnloading || !window.document
@@ -61946,7 +62032,7 @@
               return autoLoad(sec);
             });
           }
-          if (!(getReport().isRarityTracker && ['destBtn','hotBtn','coldBtn','todBtn','excBtn'].includes(sec._at))
+          if (!(getReport().isRarityTracker && ['destBtn','hotBtn','coldBtn','todBtn','excBtn','bcBody'].includes(sec._at))
               && (spec.needsCountyScope || sec._needs === 'county')
               && (getReport().custom || getReport().generic) && !getCountyView() && !hasCounties()) {
             return ensureCountyAcquisitionScope(anchorPoint(), chaseMaxMi())
@@ -65242,6 +65328,7 @@
       MENU_BADGES.targetsBtn = menuChaseBadge;
       MENU_BADGES.easyBtn = menuChaseBadge;
       function birdcastMenuBadge(now) {
+        if (getReport().isRarityTracker) return null;
         var state = birdcastAlertState(now);
         if (!state) return null;
         return {
@@ -67699,6 +67786,7 @@
           || isCustomSlug(slug)));
         if (!valid) slug = '';
         if (slug && slug === getReportSlug()) { syncRegionNav(); return; }
+        resetLocalMigration();
         cancelHomeLookup();
         if (slug) localStorage.setItem(K.report, slug);
         else localStorage.removeItem(K.report);

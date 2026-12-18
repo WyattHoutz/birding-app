@@ -60067,11 +60067,14 @@ test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on deman
     lat:47.75+(29-i)*.003,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
     numSpeciesAllTime:500-i*10,latestObsDt:recentObsStamp(i===0?14:i===1?15:31)}));
   const days=[[14,14,15,16,29],[15,29],[30],[7,8,9],[6]];
+  let resume;
+  const gate=new Promise(resolve=>{resume=resolve;});
   const app=await boot({sample:false,fetch(url){
     if(url.includes('ref/hotspot/US-WA-033')) return sites;
     if(url.includes('data/obs/US-WA-033/recent?')) return [14,14].map((d,i)=>({...sites[0],
       speciesCode:'sp'+i,obsDt:recentObsStamp(d)}));
     const id=url.match(/product\/lists\/(L\d+)\?/)?.[1];
+    if(id===sites[12].locId) return gate.then(()=>[{locId:id,subId:'S1234',isoObsDate:recentObsStamp(45)}]);
     if(id) return (days[sites.findIndex(s=>s.locId===id)] || [45]).map((day,i)=>({
       locId:id,subId:'S'+(1234+i),isoObsDate:recentObsStamp(day)}));
     return [];
@@ -60088,7 +60091,13 @@ test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on deman
     if(size)paints.push(size);
   });
   observer.observe(app.$('coldResults'),{childList:true});
-  await A.runColdPatchScan();
+  const pending=A.runColdPatchScan();
+  try {
+    await waitFor(()=>app.state.fetches.some(url=>url.includes('product/lists/'+sites[12].locId+'?')),'held expansion');
+    assert.equal(app.$('coldResults').querySelectorAll('[data-hsloc]').length,10);
+    assert.equal(app.$('coldStatus').textContent,'10 shown · Loading more…');
+  } finally {resume();}
+  await pending;
   observer.disconnect();
   const list=app.$('coldResults'),sort=app.$('coldSort');
   const ids=()=>[...list.querySelectorAll('[data-hsloc]')].map(node=>node.dataset.hsloc);
@@ -60113,7 +60122,12 @@ test('F1744 F1739 F1746 Cold verifies 10 then 25 automatically, expands on deman
   };
   assert.equal(paints[0],10);
   assertRated(25);
-  assert.match(list.textContent,/Cold 0–33%.*Colder 34–66%.*Coldest 67–100%/);
+  assert.equal(list.querySelector('.cold-scale').textContent,'ColdColderColdest');
+  const firstPage=ids();
+  app.click(sort.querySelector('[data-cold-sort=distance]'));
+  assert.deepEqual(ids(),firstPage.slice().sort().reverse(),'Distance preserves ranked page, not the closer lookahead');
+  assert.ok(!ids().includes(sites[27].locId));
+  app.click(sort.querySelector('[data-cold-sort=rank]'));
   const clouds=[...list.querySelectorAll('.cold-scale .cold-cloud')];
   assert.deepEqual(clouds.map(icon=>icon.querySelectorAll('.cold-flake').length),[1,2,3]);
   const fills=clouds.map(coldFill);
@@ -95292,6 +95306,66 @@ async function majorChecklistFixture(options={}) {
   await seedSeen(app,[],[]);
   return {app,state,rows,counties,point};
 }
+
+for(const report of ['aba','lower48']) test('F1617 '+report+' uses only the saved county and paired historical nights',async t=>{
+  const calls=[];
+  const {app,state,point}=await majorChecklistFixture({report,async patchSource(url,state){
+    if(!url.startsWith('https://dashboard.birdcast.org/'))return [];
+    calls.push(url);
+    if(state.hold)await state.hold;
+    if(state.fail)return {__status:503};
+    const date=new URL(url).searchParams.get('night');
+    const label=new Date(date+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+    const source=state.partial && calls.length%2===0?url.replace('WA-011','OR-051'):url;
+    return `<title>Clark County, Washington - Night of ${state.invalid?'Jan 1, 2000':label} - Migration Dashboard - BirdCast</title>
+      <meta property="og:url" content="${source}"><span id="total-passed">0</span><span class="is-visuallyHidden">1234</span><span>Birds crossed Clark County this night (est.)</span>`;
+  }});
+  const A=app.window.__app,body=app.$('bcBody');
+  t.after(()=>app.window.close());
+  A.showSection('sec-bcBody');
+  assert.equal(body.hidden,false);
+  await waitFor(()=>body.querySelectorAll('[data-href]').length===2,'actual Migration menu load');
+  assert.equal(calls.length,2,body.textContent);
+  const dates=calls.map(url=>url.split('night=')[1]).sort();
+  assert.equal(+dates[1].slice(0,4)-dates[0].slice(0,4),1);
+  assert.equal(dates[0].slice(4),dates[1].slice(4));
+  assert.ok(calls.every(url=>url.includes('/US-WA-011?')));
+  assert.equal(body.querySelectorAll('[data-href]').length,2,body.textContent);
+  assert.match(body.textContent,/1,234/);
+  assert.doesNotMatch(body.textContent,/tonight|forecast available/i);
+  state.partial=true;
+  await A.loadUnifiedMigration();
+  assert.match(body.textContent,/partial/i);
+  assert.equal(body.querySelectorAll('[data-href]').length,1);
+  state.invalid=true;
+  await A.loadUnifiedMigration();
+  assert.match(body.textContent,/unavailable/i);
+  assert.doesNotMatch(body.textContent,/1,234/);
+  state.fail=true;
+  await A.loadUnifiedMigration();
+  assert.match(body.textContent,/unavailable/i);
+  state.fail=state.invalid=state.partial=false;
+  let release;
+  state.hold=new Promise(resolve=>{release=resolve;});
+  const pending=A.loadUnifiedMigration();
+  await waitFor(()=>calls.length===10,'held county nights');
+  assert.equal(await A.saveTempHome({...point,lat:point.lat+.1,label:'Moved base'}),true);
+  release();await pending;
+  assert.doesNotMatch(body.textContent,/1,234|Clark|Loading/);
+});
+
+test('F1617 no borrowed US migration when Canadian or unresolved',async t=>{
+  for(const canadian of [true,false]){
+    const {app,state}=await majorChecklistFixture({canadian});
+    t.after(()=>app.window.close());
+    state.boundaryFailed=!canadian;
+    const A=app.window.__app;
+    A.showSection('sec-bcBody',{load:false});
+    await A.loadUnifiedMigration();
+    assert.match(app.$('bcBody').textContent,canadian?/contiguous US/i:/verify/i);
+    assert.ok(!app.state.fetches.some(url=>url.includes('birdcast.org')));
+  }
+});
 
 async function majorEventFixture(canadian,report) {
   const observations=[],details=new Map();

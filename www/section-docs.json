@@ -431,6 +431,7 @@
       "how": [
         "A hotspot needs at least 100 all-time species to qualify — an overlooked gem has to be a gem first.",
         "Rank favors species richness, then weights days since the latest known report up to 30 days. Distance shows the nearest of the same places first.",
+        "The radius is a maximum, not a minimum. We check higher scores first. Distance reorders the displayed ranks; it does not search for the closest hotspots. A closer place may still be unchecked, lack evidence or rank lower. After moving the map, use Fit all pins to restore the full view.",
         "Cold % compares each score with the best rated hotspot in this scan (100%). Rank uses the unrounded score: all-time species squared times the square root of one plus quiet days, capped at 30 days. The percentage can change as more places qualify. It is not a probability.",
         "Each public reporting date counts once across sources: 1 point at 0–14 days, ½ point at 15–29 days, none earlier. A report less than seven days ago or more than 2½ points rules a place out.",
         "Clouds turn a deeper blue as Cold % rises. ❄ Cold: 0–33%. ❄❄ Colder: 34–66%. ❄❄❄ Coldest: 67–100%. The day count shows how long ago the last known report was.",
@@ -673,6 +674,7 @@
       "report": "## 🌙 Nightly Migration — BirdCast reports",
       "summary": "One Migration watch combining tonight's expected migrants, observed arrivals, predicted arrivals and departures.",
       "inputs": [
+        "ABA and Lower 48 show only BirdCast history for the verified contiguous US county containing Home or Temp Home. Compare a completed seasonal night with the same date a year earlier. Missing nights are not zeros. Forecasts, arrival predictions and migration alerts below apply only to supported ordinary reports.",
         "The active report's local date, saved Home coordinates, and Home county.",
         "The current forecast level from BirdCast's public location-alert service.",
         "The previous night's estimated county migration count and BirdCast's own county-specific High classification from its public dashboard.",

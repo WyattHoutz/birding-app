@@ -434,6 +434,12 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
         }]};
         else if(/statcan.+\/4\/query/.test(url)) body={type:'FeatureCollection',features:[]};
         else if(/ref\/hotspot\/geo/.test(url)) body=rows;
+        else if(url.startsWith('https://dashboard.birdcast.org/region/US-WA-033?night=')) {
+          const label=new Date(url.split('night=')[1]+'T00:00:00Z').toLocaleDateString('en-US',
+            {month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+          return Promise.resolve(new Response(`<title>King County, Washington - Night of ${label} - Migration Dashboard - BirdCast</title>
+            <meta property="og:url" content="${url}"><span id="total-passed">0</span><span class="is-visuallyHidden">2907500</span><span>Birds crossed King County this night (est.)</span>`));
+        }
         else if(/data\/obs\/US-WA-033\/recent/.test(url)) body=[rows[0]];
         else if(/data\/obs\/US-WA-061\/recent/.test(url)) return delayed.then(value=>
           new Response(JSON.stringify(value),{status:200,headers:{'Content-Type':'application/json'}}));
@@ -484,6 +490,10 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       check(document.activeElement===info&&A.activeScope().cacheIdentity===scope
         &&JSON.stringify(A.getHome())===home,'F1728 source work preserves focus and selected listing/Home');
       out.push({...fits('F1728 actual Today complete county coverage'),localCountyGeometry:{state:'complete',cards:2,info:true}});
+      A.showSection('sec-bcBody',{load:false});
+      await A.loadUnifiedMigration();
+      check(document.querySelectorAll('#bcBody .birdcast-destination').length===2,'F1617 county comparison');
+      fits('F1617 saved county BirdCast history');
     } finally {
       if(release) release([]);
       A.cancelStalledWork();window.fetch=fetch;A.setActiveReport('wa');A.setCountyView('');
