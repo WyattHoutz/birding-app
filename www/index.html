@@ -19107,6 +19107,23 @@
       // and the Find… anchor sheet. Written as an extraction, not a second
       // implementation: there is still exactly one geo fetch, one distance,
       // one back-window and one slot. "temporary is the feature."
+      async function outerMajorPlaces(scope,place,scanMiles,work,alive) {
+        var geoMiles = SCOUT_DIST_KM / BL.CONST.KM_PER_MI;
+        var plan = await localMajorPlan(scope,place,scanMiles,alive), extra = [];
+        var partial = !!plan.gaps.length || !plan.codes.length;
+        await pool(plan.codes,CKL_EVID_CONC,async function (code) {
+          if (!alive()) return;
+          var sites = await ebird('ref/hotspot/' + code + '?fmt=json',false,false,false,work)
+            .catch(function () { return null; });
+          if (!Array.isArray(sites) || !sites.length) { partial = true; return; }
+          sites.forEach(function (site) {
+            if (!site || !Number.isFinite(site.lat) || !Number.isFinite(site.lng)) return;
+            var mi = haversineMi(place.lat,place.lng,site.lat,site.lng);
+            if (mi > geoMiles && mi <= scanMiles && publicEvidenceMembership(site,{effectiveRegion:code}).state === 'inside') extra.push(site);
+          });
+        });
+        return {sites:publicEvidenceRows(extra,scope),partial:partial};
+      }
       function scoutAtPlace(place, run, hosts) {
         var report = getReportSlug(), scope = activeScope(), work = navWork('Find scouting');
         hosts = hosts || {};
@@ -19167,23 +19184,6 @@
           return o.join('&');
         };
         var directoryPartial = false;
-        async function outerPlaces() {
-          if (!major || scanMiles <= geoMiles) return [];
-          var plan = await localMajorPlan(scope,place,scanMiles,alive), extra = [];
-          if (plan.gaps.length || !plan.codes.length) directoryPartial = true;
-          await pool(plan.codes,CKL_EVID_CONC,async function (code) {
-            if (!alive()) return;
-            var sites = await ebird('ref/hotspot/' + code + '?fmt=json',false,false,false,work)
-              .catch(function () { return null; });
-            if (!Array.isArray(sites) || !sites.length) { directoryPartial = true; return; }
-            sites.forEach(function (site) {
-              if (!site || !Number.isFinite(site.lat) || !Number.isFinite(site.lng)) return;
-              var mi = haversineMi(place.lat,place.lng,site.lat,site.lng);
-              if (mi > geoMiles && mi <= scanMiles && publicEvidenceMembership(site,{effectiveRegion:code}).state === 'inside') extra.push(site);
-            });
-          });
-          return extra;
-        }
         var initial = Promise.all([
           ebird('data/obs/geo/recent?' + qs(['includeProvisional=true']), false, false, false, work),
           ebird('data/obs/geo/recent/notable?' + qs(), false, false, false, work),
@@ -19232,11 +19232,11 @@
         return initial.then(function (data) {
           if (!data || !alive()) return null;
           return context.then(async function (local) {
-            if (major && alive() && local && ['ready','partial'].includes(local.state)) {
-              var extra = await outerPlaces();
+            if (major && scanMiles > geoMiles && alive() && local && ['ready','partial'].includes(local.state)) {
+              var extra = await outerMajorPlaces(scope,place,scanMiles,work,alive);
               if (!alive()) return null;
-              data.hotspots = data.hotspots.concat(publicEvidenceRows(extra,scope));
-              data.directoryPartial = directoryPartial;
+              data.hotspots = data.hotspots.concat(extra.sites);
+              data.directoryPartial = directoryPartial || extra.partial;
             }
             return addLocalCountyEvidence(data, local, hosts, work, alive);
           });
