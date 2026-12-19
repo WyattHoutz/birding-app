@@ -94905,6 +94905,10 @@ async function majorHistoryFixture(options={}) {
         if(state.geoHold) await state.geoHold;
         return state.empty?[]:sites.concat(state.extraPlaces||[]);
       }
+      if(options.patchSource){
+        const result=await options.patchSource(url,state);
+        if(result!==undefined)return result;
+      }
       const registry=url.match(/ref\/hotspot\/((?:US|CA)-[^?]+)/);
       if(registry) return state.missingRegistry?[]:sites.filter(site=>site.subnational2Code===registry[1])
         .map(site=>({...site,...(state.unknown||state.mixed&&site===sites[0]?{latestObsDt:''}:{}),
@@ -96104,6 +96108,160 @@ for(const report of ['aba','lower48'])test(`F1820 ${report} verified Mega and Ye
     assert.equal(app.state.fetches.slice(offset).filter(url=>url.includes(source)).length,
       cold&&source!=='spplist'?1:0,source);
   }
+});
+
+for(const report of ['aba','lower48'])test(`F1831 ${report} cold successful notable paints while recent is held or invalid`,async t=>{
+  let release,mode='held',pending;
+  let gate=new Promise(resolve=>{release=resolve;});
+  const {app,rows,point}=await majorChecklistFixture({report,async patchSource(url){
+    if(url.includes('alert/summary'))return megaAlertHtml([]);
+    if(url.includes('top100?'))return dualRankFixture('spp',[],report,String(new Date().getFullYear()));
+    const loc=rows[0].loc;
+    const bird={speciesCode:'ruff',comName:'Ruff',obsDt:recentObsStamp(0,0),
+      subId:'S18310',obsId:'OBS18310',locId:loc.locId,locName:loc.name,locationPrivate:false,
+      lat:loc.latitude,lng:loc.longitude,countryCode:'US',subnational1Code:'US-WA',
+      subnational2Code:'US-WA-011',obsValid:true,obsReviewed:true};
+    if(url.includes('geo/recent/notable'))return [...Array.from({length:4},(_,i)=>({...bird,
+      subId:'S18310'+i,obsId:'OBS18310'+i,userDisplayName:'Synthetic independent party '+i,
+      groupId:'G18310'+i,numObservers:1,obsDt:recentObsStamp(0,0,i)})),bird,bird,
+      {...bird,speciesCode:'privateleak',comName:'Private leak',locationPrivate:true},
+      {...bird,speciesCode:'oldleak',comName:'Old leak',obsDt:recentObsStamp(10)}];
+    if(url.includes('geo/recent')){
+      if(mode==='held')await gate;
+      return mode==='invalid'?{}:[];
+    }
+    return [];
+  }});
+  const A=app.window.__app,box=app.$('surgeResults');
+  let clock=Date.now();
+  app.window.Date.now=()=>clock+=1000;
+  try{
+    await seedSeen(app,[],[],[{code:'ruff',name:'Ruff'}]);
+    const bridge=notificationBridge(app);
+    await A.initBirdGenNotifications();
+    app.click(app.$('birdGenNotifyToggle'));
+    await waitFor(()=>/On for this profile/.test(app.$('birdGenNotifyStatus').textContent),'native fixture opt-in');
+    app.window.localStorage.setItem(A.chaseMiKey(),'10');
+    A.showSection('sec-surgeBtn',{load:false});
+    pending=A.loadSurge();
+    await waitFor(()=>box.querySelector('[data-alert-kind="need"][data-species-code="ruff"]'),
+      'independently qualified notable before recent settles').catch(error=>{
+        throw new Error(error.message+'; '+box.textContent.slice(0,1100)+'; '
+          +JSON.stringify(app.state.fetches)+'; '+JSON.stringify(A.loadSurgeRetained())
+          +'; '+JSON.stringify(app.window.__dbg.buf.slice(-8)));
+      });
+    assert.equal(box.querySelectorAll('[data-alert-kind="need"]').length,1);
+    assert.equal(box.dataset.sourceObservations,'partial');
+    assert.match(box.querySelector('[data-checked-reports]').textContent,/Checking.*recent/i);
+    assert.equal(box.querySelectorAll('[data-alert-kind="twitch"]').length,0,
+      'pending acquisition cannot establish newness');
+    mode='invalid';release();await pending;
+    assert.equal(box.dataset.sourceObservations,'partial');
+    assert.equal(box.querySelectorAll('[data-alert-kind="need"]').length,1);
+    assert.equal(box.querySelectorAll('[data-alert-kind="twitch"]').length,0);
+    assert.equal(bridge.syncs.flatMap(sync=>sync.events||[]).length,0,
+      'incomplete positive cards cannot become native notifications');
+    assert.doesNotMatch(box.textContent,/Private leak|Old leak/);
+    const offset=app.state.fetches.length;
+    A.fgWindowReset();A.fgSchedReset(app.window.Date.now());
+    await A.loadSurge(null,false,{fullRefresh:true,force:true});
+    assert.equal(box.dataset.sourceObservations,'partial');
+    assert.equal(box.querySelectorAll('[data-alert-kind="need"]').length,1);
+    assert.equal(app.state.fetches.slice(offset).filter(u=>u.includes('geo/recent/notable')).length,1);
+    mode='held';gate=new Promise(resolve=>{release=resolve;});
+    const retiredOffset=app.state.fetches.length;
+    A.fgWindowReset();A.fgSchedReset(app.window.Date.now());
+    pending=A.loadSurge(null,false,{fullRefresh:true,force:true});
+    await waitFor(()=>app.state.fetches.slice(retiredOffset).some(u=>/geo\/recent\?/.test(u)),
+      'held refreshed owner before moving Home');
+    assert.equal(await A.saveTempHome({...point,lat:point.lat+.1,label:'Moved test base'}),true);
+    release();await pending;
+    assert.equal(box.querySelectorAll('[data-alert-kind="need"]').length,0,
+      'late source cannot revive old-base cards');
+  }finally{release();if(pending)await pending;app.window.close();}
+});
+
+for(const report of ['aba','lower48'])test(`F1831 ${report} checked empty and invalid sources stay distinct`,async()=>{
+  let invalid=false;
+  const {app,state}=await majorChecklistFixture({report,patchSource(url){
+    if(url.includes('geo/recent'))return invalid?{}:[];
+    return [];
+  }}),A=app.window.__app,box=app.$('surgeResults');
+  let clock=Date.now();
+  app.window.Date.now=()=>clock+=1000;
+  try{
+    app.window.localStorage.setItem(A.chaseMiKey(),'10');
+    A.showSection('sec-surgeBtn',{load:false});
+    async function load(){
+      A.fgWindowReset();A.fgSchedReset(app.window.Date.now());
+      await A.loadSurge(null,false,{fullRefresh:true,force:true});
+      assert.equal(box.querySelectorAll('[data-alert-kind]').length,0);
+    }
+    await load();
+    assert.equal(box.dataset.sourceObservations,'ok');
+    assert.match(box.querySelector('[data-checked-reports]').textContent,/Checked.*Recent/);
+    invalid=true;await load();
+    assert.equal(box.dataset.sourceObservations,'failed');
+    assert.match(box.querySelector('[data-checked-reports]').textContent,/Failed.*Recent/);
+    invalid=false;state.directoryFailed=true;await load();
+    assert.equal(box.dataset.sourceObservations,'failed','public directory is mandatory');
+  }finally{app.window.close();}
+});
+
+for(const report of ['aba','lower48'])test(`F1831 ${report} owned Busy paints without waiting for observations`,async()=>{
+  let release,pending,hold=false;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const {app}=await majorHistoryFixture({report,async patchSource(url){
+    if(hold&&url.includes('data/obs/geo/recent'))await gate;
+  }}),A=app.window.__app;
+  try{
+    A.showSection('hotPanel',{load:false});
+    const completed=await A.LOADERS.hotBtn.fn();
+    assert.equal(completed.busy.length,1);
+    hold=true;
+    A.fgWindowReset();A.fgSchedReset(app.window.Date.now());
+    const offset=app.state.fetches.length,box=app.$('surgeResults');
+    A.showSection('sec-surgeBtn',{load:false});
+    pending=A.loadSurge();
+    await waitFor(()=>box.querySelector('[data-alert-kind="hotspot"]'),
+      'owned Busy independently of held observations');
+    assert.equal(box.dataset.sourceHotspots,'partial');
+    assert.equal(box.dataset.sourceObservations,'loading');
+    assert.equal(app.state.fetches.slice(offset).filter(u=>/product\/lists|checklist\/view/.test(u)).length,0);
+    release();await pending;
+    assert.equal(box.querySelectorAll('[data-alert-kind="hotspot"]').length,1);
+  }finally{release();if(pending)await pending;app.window.close();}
+});
+
+for(const report of ['aba','lower48'])test(`F1831 ${report} cold Cascade keeps its verified local directory instead of a held area index`,async()=>{
+  const date=new Date(),year=date.getFullYear();date.setHours(0,0,0,0);
+  const day=date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+  const board=Array.from({length:6},(_,i)=>({name:'Birder '+i,rank:i+1,profileId:'P'+i,
+    species:200-i,checklists:400-i,recent:`Chestnut-collared Longspur (${day})`}));
+  let release,pending;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const {app,rows}=await majorChecklistFixture({report,async patchSource(url){
+    if(url.includes('top100?'))return dualRankFixture('spp',board,report,String(year));
+    if(/ref\/hotspot\/(?:aba|lower48)\?/.test(url)){await gate;return [];}
+    const loc=rows[0].loc;
+    if(url.includes('geo/recent'))return [{speciesCode:'chclon',comName:'Chestnut-collared Longspur',
+      obsDt:formatObsStamp(date),subId:'S18312',obsId:'OBS18312',
+      locId:loc.locId,locName:loc.name,locationPrivate:false,lat:loc.latitude,lng:loc.longitude,
+      countryCode:'US',subnational1Code:'US-WA',subnational2Code:'US-WA-011',
+      obsValid:true,obsReviewed:true}];
+    return [];
+  }});
+  const A=app.window.__app,box=app.$('surgeResults');
+  try{
+    A.showSection('sec-surgeBtn',{load:false});
+    pending=A.loadSurge();
+    await waitFor(()=>box.dataset.sourceLeaderboard==='partial'
+      &&box.querySelector('[data-alert-kind="cascade"]'),'settled verified local Cascade');
+    assert.match(box.querySelector('[data-alert-kind="cascade"]').textContent,/Chestnut-collared Longspur/);
+    assert.equal(app.state.fetches.filter(u=>/ref\/hotspot\/(?:aba|lower48)\?/.test(u)).length,0);
+    assert.equal(app.state.fetches.filter(u=>u.includes('top100?')).length,1);
+    release();await pending;
+  }finally{release();if(pending)await pending;app.window.close();}
 });
 
 test('F1823 blocked cold Mega and leaderboard reads stay unchecked and do not loop',async t=>{

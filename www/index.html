@@ -6408,7 +6408,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.52.0';
+      var APP_VERSION = '2.53.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -60660,35 +60660,61 @@
           geoDistKm: Math.min(50, Math.ceil(chaseMaxMi() * 1.609344))
         }) : profile;
       }
-      function aggregateBirdGenObservations(force, current, sectionId, notableOnly) {
+      function aggregateBirdGenObservations(force, current, sectionId, notableOnly, onProgress) {
         var scope = activeScope(), anchor = activeSavedBase(), radius = chaseMaxMi();
         var profile = birdGenObservationProfile();
         var feeds = BL.planFeeds(profile, 7).filter(function (feed) {
           return !notableOnly || feed.kind === 'notable';
-        }), rows = {}, states = {};
+        }).sort(function (a, b) {
+          return Number(b.kind === 'notable') - Number(a.kind === 'notable');
+        }), rows = {}, states = {}, directory = null;
         var work = navWork('Nearby Bird Gen observations', sectionId);
         work.current = current;
         var catalogKm = Math.max.apply(Math, feeds.map(function (feed) { return feed.params.dist; }));
+        feeds.forEach(function (feed) { states[feed.file] = 'loading'; });
+        function snapshot() {
+          if (!current() || !scopeCurrent(scope)) throw queueCancelledError(work);
+          if (!directory || !feeds.some(function (feed) { return states[feed.file] === 'ok'; })) {
+            throw new Error('Nearby Bird Gen feeds returned no verified source');
+          }
+          var projected = {};
+          feeds.forEach(function (feed) {
+            if (states[feed.file] === 'ok') projected[feed.file] = easyPublicObservations(
+              rows[feed.file], directory, scope, anchor, radius, true);
+          });
+          var complete = feeds.every(function (feed) { return states[feed.file] === 'ok'; });
+          var cv = computeChaseRows(profile, getReportSlug(), projected, null);
+          cv.destinations = [];
+          return {profile:profile,rows:projected,cv:cv,feedStates:Object.assign({},states),
+            t:Date.now(),aggregateNearby:true,feedComplete:complete,coverageKm:catalogKm,
+            partial:!complete || catalogKm + 0.01 < radius * 1.609344};
+        }
+        function progress() {
+          if (onProgress && directory && current() && scopeCurrent(scope)
+              && feeds.some(function (feed) { return states[feed.file] === 'ok'; })
+              && feeds.some(function (feed) { return states[feed.file] === 'loading'; })) {
+            onProgress(snapshot());
+          }
+        }
         var catalog = ebird('ref/hotspot/geo?lat=' + BL.round4(anchor.lat)
           + '&lng=' + BL.round4(anchor.lng) + '&dist=' + catalogKm + '&fmt=json',
-          false, !!force, !!force, work);
-        return Promise.all([catalog].concat(feeds.map(function (feed) {
-          return ebird(BL.requestUrl(feed), false, false, !!force, work);
-        }))).then(function (results) {
-          if (!current() || !scopeCurrent(scope)) throw queueCancelledError(work);
-          if (!results.every(Array.isArray)) throw new Error('Nearby Bird Gen feeds returned an invalid source');
-          feeds.forEach(function (feed, index) {
-            rows[feed.file] = easyPublicObservations(results[index + 1], results[0],
-              scope, anchor, radius, true);
-            states[feed.file] = 'ok';
+          false, !!force, !!force, work).then(function (result) {
+            if (!Array.isArray(result)) throw new Error('Nearby Bird Gen directory returned an invalid source');
+            directory = result;
+            progress();
           });
-          var cv = computeChaseRows(profile, getReportSlug(), rows, null);
-          cv.destinations = [];
-          return { profile: profile, rows: rows, cv: cv, feedStates: states,
-            t: Date.now(), aggregateNearby: true,
-            feedComplete: true, coverageKm: catalogKm,
-            partial: catalogKm + 0.01 < radius * 1.609344 };
-        });
+        return Promise.all([catalog].concat(feeds.map(function (feed) {
+          return ebird(BL.requestUrl(feed), false, false, !!force, work).then(function (result) {
+            if (!Array.isArray(result)) throw new Error('Invalid observation feed');
+            rows[feed.file] = result;
+            states[feed.file] = 'ok';
+          }).catch(function (error) {
+            states[feed.file] = 'failed';
+            if (current() && !(error && error.queueCancelled)) {
+              dbg('warn', 'Bird Gen nearby ' + feed.kind + ' feed: ' + netErr(error));
+            }
+          }).then(progress);
+        }))).then(snapshot);
       }
       var _birdGenFeedbackPending = {};
       function birdGenFeedback(kind, start, prepare) {
@@ -61171,6 +61197,21 @@
           return observed;
         }
         function acquireObserved(recover, fresh) {
+          var progress = Promise.resolve();
+          function acceptAggregateReports(res) {
+            if (!aggregate || !res.aggregateNearby) return;
+            var distinct = new Map();
+            Object.values(res.rows).forEach(function (feed) {
+              feed.forEach(function (row) {
+                var at = surgeTimeValue(row.obsDt);
+                if (row.obsValid === true && /^S\d+$/.test(row.subId) && row.speciesCode
+                    && at > 0 && at <= Date.now() && Date.now()-at <= BL.SURGE.WINDOW_H*3600000) {
+                  distinct.set([row.subId,row.speciesCode,row.locId,row.obsDt].join('|'),row);
+                }
+              });
+            });
+            localReports = Array.from(distinct.values());
+          }
           localReports = null;
           attemptStates.observations = 'loading';
           pendingSources.observations = true;
@@ -61180,24 +61221,22 @@
             var work = fullRefresh ? navWork('Full Bird Gen observations', 'menuPanel') : null;
             if (work) work.current = current;
             if (aggregate) return aggregateBirdGenObservations(!!fresh, current,
-              fullRefresh ? 'menuPanel' : 'sec-surgeBtn');
-            return getChaseRarity(fresh === 'failed' ? 'failed' : fresh ? 'notable' : false,
-              false, work, observationRetryFeeds);
-          }).then(function (res) {
-            if (!current()) throw queueCancelledError({ label: 'Bird Gen observations' });
-            if (aggregate && res.aggregateNearby) {
-              var distinct = new Map();
-              Object.values(res.rows).forEach(function (feed) {
-                feed.forEach(function (row) {
-                  var at = surgeTimeValue(row.obsDt);
-                  if (row.obsValid === true && /^S\d+$/.test(row.subId) && row.speciesCode
-                      && at > 0 && at <= Date.now() && Date.now()-at <= BL.SURGE.WINDOW_H*3600000) {
-                    distinct.set([row.subId,row.speciesCode,row.locId,row.obsDt].join('|'),row);
-                  }
+              fullRefresh ? 'menuPanel' : 'sec-surgeBtn', false, function (res) {
+                progress = progress.then(async function () {
+                  if (!current()) return;
+                  acceptAggregateReports(res);
+                  var observed = await surgeObservedResultAsync(res, Date.now(), recover, current);
+                  if (current()) paintObserved(observed);
+                }).catch(function (error) {
+                  if (current()) dbg('warn', 'Bird Gen nearby progress: ' + netErr(error));
                 });
               });
-              localReports = Array.from(distinct.values());
-            }
+            return getChaseRarity(fresh === 'failed' ? 'failed' : fresh ? 'notable' : false,
+              false, work, observationRetryFeeds);
+          }).then(async function (res) {
+            await progress;
+            if (!current()) throw queueCancelledError({ label: 'Bird Gen observations' });
+            acceptAggregateReports(res);
             return surgeObservedResultAsync(res, Date.now(), recover, current);
           }).catch(function (error) {
             if (!(error && error.queueCancelled)) {
@@ -61372,7 +61411,7 @@
           }, retry ? surgeModel.ppte.failedRegions : null, retry ? surgeModel.ppte : null, waveGeography);
         });
         var rr = Object.assign({}, rankPrimaryRegion(), { max: 500, rowLimit: 500 });
-        var pCascades = sourceTask(countySource, 'leaderboard', function (retry) {
+        var pCascades = sourceTask(aggregate ? readySource : countySource, 'leaderboard', function (retry) {
           if (!current()) {
             return { state: 'cancelled', rows: [] };
           }
@@ -61435,6 +61474,7 @@
             });
         }, function (result) {
           if (!current() || !result.rows || !result.rows.length) return result;
+          if (aggregate) return result;
           if (result === cachedCascades && result.rows.every(function (cascade) {
             return Array.isArray(cascade.publicHotspots);
           })) return result;
@@ -61446,7 +61486,7 @@
               });
             });
         });
-        var pConverge = sourceTask(countySource, 'hotspots', function (retry) {
+        var pConverge = sourceTask(aggregate ? surgeReadySources(afterPaint, acquired) : countySource, 'hotspots', function (retry) {
           if (!current()) {
             return { state: 'cancelled', rows: [] };
           }
