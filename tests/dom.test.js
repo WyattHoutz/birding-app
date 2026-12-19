@@ -30208,12 +30208,13 @@ test('F675 a later Find selection wins over a delayed Here result', async () => 
   app.$('anchorFind').value = 'Ann Arbor';
   app.click(app.$('anchorFindGo'));
   await confirmAnchorFind(app);
-  await waitFor(() => A.anchorLabel() === 'Ann Arbor', 'Find to become the active anchor');
+  await waitFor(() => A.anchorPoint()?.lat === 42.281 && A.anchorPoint()?.lng === -83.743,
+    'the confirmed Find coordinates to become the active anchor');
 
   locationOk({ coords: { latitude: 42.5, longitude: -84.5 } });
   await pending;
   assert.equal(A.getHome(), null, 'the superseded location result must not save Home');
-  assert.equal(A.anchorLabel(), 'Ann Arbor',
+  assert.match(A.anchorLabel(), /^Ann Arbor(?:,|$)/,
     'the superseded location result must not replace the newer Find anchor');
   A.setCountySeed({
     'US-MI': {
@@ -77212,7 +77213,8 @@ test('F1137 Nearby is click-only and filters loaded patches using confirmed unse
     assert.equal(cards().length, 27, 'the final deliberate batch is no larger than ten');
     assert.equal(geoCalls.length, 1, 'filters and expansion must not widen or repeat acquisition');
     assert.equal(geoCalls[0].searchParams.get('dist'), '32');
-    assert.equal(geoCalls[0].searchParams.get('back'), '30');
+    assert.equal(geoCalls[0].searchParams.has('back'), false,
+      'directory membership includes quiet places; species evidence keeps its own dated window');
     await waitFor(() => cards().every(card => card.hasAttribute('data-unseen-n')),
       'last deliberate batch to hydrate', 30000);
     app.window.localStorage.removeItem(A.bcReal(A.personalListKey(A.personalListOwner())));
@@ -99967,8 +99969,7 @@ test('F241: the scout answers with hotspots only inside a Patches section, and w
 
 test('the place search is wired to the fetch, not only to the ranking', () => {
   // The bug was a MISSING CALL, so the guard is about the call being there.
-  // Both submit paths — the Find... sheet that serves the Go birding
-  // sections, and Quick outing's own place box — must scout.
+  // Shared Find scouts non-patch sections; Nearby uses its own map and cards.
   const findStart=HTML.indexOf("showExcludedSheet('rank-from-place'");
   const findEnd=HTML.indexOf('\n      function syncAnchorSwitches()',findStart);
   assert.ok(findStart>=0 && findEnd>findStart,'the shared Find handler has semantic boundaries');
@@ -99980,8 +99981,10 @@ test('the place search is wired to the fetch, not only to the ranking', () => {
 
   const quick = HTML.slice(HTML.indexOf('function quickFindPlace()'),
                            HTML.indexOf('function loadQuickOuting('));
-  assert.match(quick, /autoScoutForAnchor\(found\)/,
-    'and so does Quick outing\u2019s own place box');
+  assert.match(quick, /loadQuickOuting\('find'\)/,
+    'Nearby Find loads its own place consumer');
+  assert.doesNotMatch(quick, /autoScoutForAnchor/,
+    'Nearby Find must not duplicate its scan with inline Scout');
 
   // THREE CALLS, whatever the distance. The behavioural half above can only
   // observe the first — the fetch stub never settles, so the queue never
