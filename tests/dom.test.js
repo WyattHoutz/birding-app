@@ -57882,8 +57882,8 @@ test('Happening now paints from the notable feeds, not after 40 species calls', 
   assert.match(src,
     /var countySource = surgeReadySources\(\s*Promise\.all\(\[pCountyScope, pCachedSources, pObservedStarted\]\)/,
     'optional product/list hotspot calls can jump ahead of the priority observation source');
-  assert.match(src, /var pConverge = sourceTask\(countySource, 'hotspots',/,
-    'hotspot work must use the observed-start/cache/county readiness gate');
+  assert.match(src, /var pConverge = sourceTask\(aggregate \? surgeReadySources\(afterPaint, acquired\) : countySource, 'hotspots',/,
+    'regional hotspot acquisition must retain the county gate; aggregate owned reuse must not wait for observations');
   assert.doesNotMatch(src,
     /var pConverge = Promise\.all\(\[pCachedSources, pObserved\]\)\.then/,
     'hotspot convergence waits for observation responses instead of only request startup');
@@ -88260,8 +88260,8 @@ test('F721 Bird Gen starts independent hotspot work without waiting for observat
   assert.match(source,
     /var countySource = surgeReadySources\(\s*Promise\.all\(\[pCountyScope, pCachedSources, pObservedStarted\]\)/,
     'independent hotspot convergence does not start after observation requests are queued');
-  assert.match(source, /var pConverge = sourceTask\(countySource, 'hotspots',/,
-    'hotspot convergence must use the shared ready-source gate');
+  assert.match(source, /var pConverge = sourceTask\(aggregate \? surgeReadySources\(afterPaint, acquired\) : countySource, 'hotspots',/,
+    'regional hotspot acquisition and aggregate owned reuse must keep their distinct readiness gates');
   assert.doesNotMatch(source,
     /var pConverge = Promise\.all\(\[pCachedSources,\s*pObserved\]\)/,
     'Bird Gen restored the full observation-response barrier');
