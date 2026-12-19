@@ -2155,6 +2155,9 @@
     .leaflet-div-icon { background: transparent; border: none; }
     .pinbubble { width: calc(24px * var(--s)); height: calc(24px * var(--s)); border-radius: 50%; background: var(--pin, #e5484d); color: #fff; font-weight: 800; font-size: calc(12px * var(--s)); line-height: calc(24px * var(--s) - 4px); text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.4); border: 2px solid #fff; box-sizing: border-box; }
     .pinbubble.home { background: var(--accent); }
+    #quickMap .pinbubble.richness { width: 100%; border-radius: 1em; }
+    #quickChoices button, #anchorChoices button { width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    #quickOptions label, #quickOptions select { max-width: 100%; min-width: 0; }
     .dest .rank { display: inline-flex; align-items: center; justify-content: center; width: calc(22px * var(--s)); height: calc(22px * var(--s)); border-radius: 999px; background: #e5484d; color: #fff; font-size: calc(12px * var(--s)); font-weight: 800; margin-right: 8px; vertical-align: middle; }
     .dest .name { vertical-align: middle; }
     .dest .sp { font-size: calc(13px * var(--s)); color: var(--muted); margin-top: 4px; }
@@ -2856,6 +2859,8 @@
     .surgecounts { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 8px; }
     .surgecategory { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; max-width: 100%; }
     .surgecategory .pressicon svg { display: block; width: 1.2em; height: 1.2em; }
+    .surgecategory[data-category-state="unavailable"] .surgecount { max-width: 100%; white-space: normal; }
+    .surgecategory[data-category-state="unavailable"] .presslabel { white-space: normal; overflow-wrap: anywhere; }
     .surgeretry { min-width: 30px; min-height: 30px; padding: 3px 7px;
       border: 1px solid var(--line); border-radius: var(--btn-radius-pill);
       background: var(--card); color: var(--ink); font: inherit; }
@@ -5079,8 +5084,14 @@
         <button id="quickHereFind" class="secondary" type="button">Find</button>
         <button id="quickFindCancel" class="secondary" type="button">Cancel Find</button>
       </div>
+      <div id="quickChoices"></div>
       <div id="quickSpeciesScopeRow"></div>
-      <div id="quickStatus" class="status">Recently active eBird hotspots from a 32-km scan near Home, closest first (needs Home set).</div>
+      <div class="row" id="quickOptions">
+        <label>Sort <select id="quickSort"><option value="near">Closest first</option><option value="species">Most species</option></select></label>
+        <label>Within <select id="quickRadius"><option value="">Full 32 km</option><option value="1">1 mi</option><option value="5">5 mi</option><option value="10">10 mi</option></select></label>
+      </div>
+      <div id="quickStatus" class="status">eBird hotspots within 32 km of Home, closest first (needs Home set).</div>
+      <p class="hint">Pins show all-time species counts, not recent sightings. ? means unknown.</p>
       <div id="quickMap"></div>
       <ul id="quickResults" class="obs dest"></ul>
     </section>
@@ -6397,7 +6408,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.51.0';
+      var APP_VERSION = '2.52.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -10389,7 +10400,8 @@
           return {
             lat: parseFloat(el.getAttribute('data-lat')),
             lng: parseFloat(el.getAttribute('data-lng')),
-            locName: el.getAttribute('data-loc-name') || ''
+            locName: el.getAttribute('data-loc-name') || '',
+            richness: el.getAttribute('data-richness')
           };
         }).filter(function (p) { return isFinite(p.lat) && isFinite(p.lng); });
         map.innerHTML = '';
@@ -24126,8 +24138,14 @@
       // is ambiguous.
       var PIN_TONES = ['#e5484d', '#1f6feb', '#b45309', '#0f766e', '#1f2937'];
       function pinTone(i) { return PIN_TONES[((i | 0) % PIN_TONES.length + PIN_TONES.length) % PIN_TONES.length]; }
-      function pinIcon(label, home, tone) {
+      function pinIcon(label, home, tone, richness) {
         var z = Math.round(24 * getUiScale());
+        if (richness != null) {
+          var width = Math.round(Math.max(32, 12 + 9 * richness.length) * getUiScale());
+          return L.divIcon({className:'leaflet-div-icon',
+            html:'<div class="pinbubble richness" style="--pin:' + tone + '">' + esc(richness) + '</div>',
+            iconSize:[width,z], iconAnchor:[width/2,z/2]});
+        }
         var style = /^#[0-9a-fA-F]{6}$/.test(String(tone || '')) ? ' style="--pin:' + tone + '"' : '';
         return L.divIcon({ className: 'leaflet-div-icon', html: '<div class="pinbubble' + (home ? ' home' : '') + '"' + style + '>' + label + '</div>', iconSize: [z, z], iconAnchor: [z / 2, z / 2] });
       }
@@ -24208,10 +24226,17 @@
             title: originLabel, alt: originLabel }).addTo(map);
           latlngs.push([h.lat, h.lng]);
         }
+        var peak = points.reduce(function (max,p) { return Math.max(max, Number(p.richness) || 0); }, 0);
         points.forEach(function (p, i) {
           var number = p.num || (i + 1), label = number + (p.locName ? ': ' + p.locName : '');
+          var color = tone;
+          if (p.richness != null) {
+            label += p.richness === '?' ? ', species total unknown' : ', ' + p.richness + ' species all-time';
+            color = p.richness === '?' ? '#444444' : 'hsl(202,100%,'
+              + Math.round(35 - 20 * Number(p.richness) / (peak || 1)) + '%)';
+          }
           var marker = L.marker([p.lat, p.lng], {
-            icon: pinIcon(String(number), false, tone), title: label, alt: label
+            icon: pinIcon(String(number), false, color, p.richness), title: label, alt: label
           });
           if (p.placeKey) {
             marker.on('add', function () {
@@ -24237,7 +24262,16 @@
             map.invalidateSize({pan:false});
             if (view.user) return;
             if (latlngs.length === 1) map.setView(latlngs[0], 12);
-            else if (latlngs.length > 1 && coldMap) {
+            else if (el.id === 'quickMap' && h && h.name === 'find') {
+              var center = L.latLng(h.lat,h.lng);
+              var bounds = L.latLngBounds(latlngs);
+              // Reflect the extrema around Find so a one-sided cluster cannot move the origin.
+              var projected = map.project(center,0);
+              [bounds.getNorthWest(),bounds.getSouthEast()].forEach(function (corner) {
+                bounds.extend(map.unproject(projected.multiplyBy(2).subtract(map.project(corner,0)),0));
+              });
+              map.setView(center,Math.min(14,map.getBoundsZoom(bounds,false,L.point(52,52))),{animate:false});
+            } else if (latlngs.length > 1 && coldMap) {
               var zoomControl=map.zoomControl && map.zoomControl.getContainer();
               var left=zoomControl ? zoomControl.offsetLeft+zoomControl.offsetWidth : 0;
               map.fitBounds(latlngs, { paddingTopLeft:[26+left,26], paddingBottomRight:[26,26], maxZoom:14, animate:false });
@@ -34195,7 +34229,10 @@
           var la = +h.lat, ln = +h.lng;
           var n = (h.lat != null && h.lng != null)
             ? BirdLogic.nearestAnchor(anchors, la, ln) : null;
-          return { locId: h.locId, locName: h.locName || 'Unknown location', lat: la, lng: ln, n: h.numSpeciesAllTime || 0, latest: h.latestObsDt || '', dist: n ? n.dist : null, anchor: n ? n.name : null };
+          var count = h.numSpeciesAllTime;
+          return { locId: h.locId, locName: h.locName || 'Unknown location', lat: la, lng: ln,
+            n: Number.isSafeInteger(count) && count >= 0 ? count : null,
+            latest: h.latestObsDt || '', dist: n ? n.dist : null, anchor: n ? n.name : null };
         });
         // One row per hotspot: two geo scans (home + a distant work) overlap.
         var byId = {}, uniq = [];
@@ -34233,7 +34270,9 @@
         return rows.length + ' hotspot' + (rows.length === 1 ? '' : 's')
           + ' near '
           + ((anchor && anchor.label) || 'the selected place')
-          + ' \u00b7 ' + QUICK_OUTING_SCAN_KM + '-km scan \u00b7 closest first'
+          + ' \u00b7 ' + QUICK_OUTING_SCAN_KM + '-km scan'
+          + ($('quickRadius').value ? ' · within ' + $('quickRadius').value + ' mi' : '')
+          + ($('quickSort').value === 'species' ? ' · most species all-time' : ' · closest first')
           + (freshness || (' \u00b7 updated ' + nowTime()));
       }
       function renderQuickSpeciesScope() {
@@ -34285,7 +34324,7 @@
           isFinite(lat) ? lat.toFixed(5) : '',
           isFinite(lng) ? lng.toFixed(5) : '',
           QUICK_OUTING_SCAN_KM,
-          30
+          'directory'
         ].join(':');
       }
 
@@ -34320,6 +34359,7 @@
       }
 
       function resetTransientAnchor() {
+        $('quickChoices').replaceChildren();
         clearInlineScout();
         ++_quickLoadGeneration;
         quickOrigin = 'home';
@@ -34654,20 +34694,26 @@
         });
       }
 
+      function findPoint(r) {
+        return Object.assign({},r,{fullLabel:[r.label,r.detail].filter(Boolean).join(', ')});
+      }
       function quickFindPlace() {
         var generation = ++_anchorResolveGeneration;
         var q = ($('quickHerePlace').value || '').trim();
+        var report = getReportSlug(), navigation = _navGeneration;
+        function current() {
+          return generation === _anchorResolveGeneration && report === getReportSlug()
+            && navigation === _navGeneration && q === $('quickHerePlace').value.trim();
+        }
         $('quickStatus').textContent = 'Looking up \u201C' + q + '\u201D\u2026';
-        resolveFound(q).then(function (found) {
-          if (generation !== _anchorResolveGeneration) return;
-          $('quickHereRow').hidden = true;
+        chooseSavedLocation(q,false,$('quickChoices'),current,function (point) {
+          quickFound = findPoint(point);
           clearInlineScout();
-          loadQuickOuting('find');
-          // Same reason as the Find… sheet: re-ranking cannot show you a bird
-          // that was never fetched. Scout the place you actually named.
-          autoScoutForAnchor(found);
+          return loadQuickOuting('find');
+        }).then(function (result) {
+          if (current() && result === false) $('quickStatus').textContent = 'Choose a match for ' + q + '.';
         }).catch(function (e) {
-          if (generation === _anchorResolveGeneration) $('quickStatus').textContent = e.message || String(e);
+          if (current()) $('quickStatus').textContent = e.message || String(e);
         });
       }
 
@@ -34697,6 +34743,8 @@
         var btns = [$('quickBtn'), $('quickHereBtn')];
         btns.forEach(function (b) { if (b) b.disabled = true; });
         var results = $('quickResults'), map = $('quickMap');
+        var options = $('quickOptions');
+        options.onchange = null;
         var cacheKey = quickCacheKey(a);
         var preserve = results.getAttribute('data-quick-context') === cacheKey
           && !!results.querySelector('.hscard');
@@ -34746,6 +34794,13 @@
             + ' outside or unverifiable in ' + scopeOwner.label + ' withheld; local scan, not area-wide' : '';
           var top = buildQuickOuting(places,
             [{ name: a.name, lat: a.lat, lng: a.lng }], scopeOwner);
+          var originalFreshness = freshness;
+          options.onchange = function () { if (current()) paint(hs, originalFreshness); };
+          var radius = Number($('quickRadius').value);
+          if (radius) top = top.filter(function (h) { return h.dist <= radius; });
+          if ($('quickSort').value === 'species') top.sort(function (x,y) {
+            return (y.n == null ? -1 : y.n) - (x.n == null ? -1 : x.n) || x.dist - y.dist;
+          });
           freshness = (freshness || '') + coverage;
           results.setAttribute('data-quick-context', cacheKey);
           if (!top.length) {
@@ -34754,9 +34809,10 @@
             _quickPaintFreshness = freshness || '';
             results.innerHTML = '';
             map.innerHTML = '';
-            st.textContent = withheld ? 'No verified in-area hotspots from the '
+            st.textContent = radius ? quickStatusText(top,a,freshness)
+              : withheld ? 'No verified in-area hotspots from the '
               + QUICK_OUTING_SCAN_KM + '-km scan near ' + a.label + '.' + freshness
-              : freshness || ('No recently active eBird hotspots in the '
+              : freshness || ('No eBird hotspots in the '
               + QUICK_OUTING_SCAN_KM + '-km scan near '
               + a.label + '.');
             return Promise.resolve(top);
@@ -34767,17 +34823,19 @@
           st.textContent = quickStatusText(top, a, freshness);
           function renderQuickCard(h, i) {
             var scored = quickPatchSpeciesFromChase(cachedChaseForScope(), h.locId, scopeOwner);
-            return hotspotCard({
+            var card = hotspotCard({
               n: i + 1, locId: h.locId, locName: h.locName, lat: h.lat, lng: h.lng,
               distMi: h.dist,
               latest: h.latest,
               species: scored,
               speciesDays: scored ? LOC_SPECIES_DAYS : QUICK_LOC_SPECIES_DAYS,
               facts: [
-                h.n + ' species all-time',
+                h.n == null ? 'All-time total unknown' : h.n + ' species all-time',
                 h.latest ? 'latest ' + esc(fmtDate(h.latest)) : ''
               ]
             });
+            card.setAttribute('data-richness',h.n == null ? '?' : String(h.n));
+            return card;
           }
           function repaintQuickMap() {
             if (current()) applyQuickSpeciesScope();
@@ -34818,7 +34876,7 @@
             paint(cached.rows, cachedStatus(cached, false));
           }
           return ebird('ref/hotspot/geo?lat=' + a.lat + '&lng=' + a.lng
-            + '&dist=' + QUICK_OUTING_SCAN_KM + '&back=30&fmt=json',
+            + '&dist=' + QUICK_OUTING_SCAN_KM + '&fmt=json',
             false, false, false, enrichmentWork);
         }).then(function (hs) {
           if (!current() || hs == null) return null;
@@ -40752,7 +40810,8 @@
               var headings, depth = 0;
               while (card && card !== document.body && depth < 4) {
                 if (card.querySelectorAll('.PlaceStats-stats').length !== 1) return rejectHeading('multiple-cards');
-                headings = card.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]');
+                headings = Array.from(card.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]'))
+                  .filter(function (heading) { return !stats.contains(heading); });
                 if (headings.length) break;
                 card = card.parentElement;
                 depth++;
@@ -56780,7 +56839,8 @@
             var state = status(kind);
             var label = (state.loading ? '⌛ ' : '') + counts[kind]
               + (state.retry.length ? ' ⚠' : '');
-            if (state.unavailable) label = (counts[kind] ? counts[kind] + ' retained · ' : '') + 'Unavailable';
+            if (state.unavailable) label = SURGE_KINDS[kind].word + ' · '
+              + (counts[kind] ? counts[kind] + ' retained · ' : '') + 'Unavailable';
             var accessibleLabel = (state.unavailable && !counts[kind] ? '' : counts[kind] + ' ') + SURGE_KINDS[kind].word;
             return '<span class="surgecategory" data-category-state="'
               + (state.loading ? 'loading' : state.failed ? 'failed'
@@ -60524,13 +60584,18 @@
         _localSourceAttempts[key] = {scope:scope.cacheIdentity,at:now};
         return true;
       }
-      async function acquireSelectedMega(scope,reports,current) {
+      async function acquireSelectedMega(scope,reports,current,reasons) {
         var lane = selectedMegaLane(reports);
         if (lane && lane.state !== 'stale') return {state:lane.state};
         var sid = getAbaSid(), owner = gbifOwner(), region = getRegion(), previous = _selectedMega;
         if (sid !== 'SN10489' || !reports || !reports.some(function (r) {
           return r.obsReviewed === true && isSpeciesSeen(r.speciesCode,r.comName) === false;
-        })) return {state:lane ? lane.state : 'unavailable'};
+        })) {
+          if (!lane) reasons.mega = sid !== 'SN10489' ? 'Select the ABA Code 3+ alert in Mega.'
+            : !reports ? 'Nearby reports unavailable for Mega matching.'
+            : 'Mega not checked: no reviewed nearby report matched a personal target.';
+          return {state:lane ? lane.state : 'unavailable'};
+        }
         function owns() {
           return current() && scopeCurrent(scope) && owner === gbifOwner()
             && sid === getAbaSid() && region === getRegion() && previous === _selectedMega;
@@ -61244,7 +61309,7 @@
         }
         var pMega = sourceTask(readySource, 'mega', function (retry) {
           if (!current()) return false;
-          if (aggregate) return acquireSelectedMega(loadScope,localReports,current);
+          if (aggregate) return acquireSelectedMega(loadScope,localReports,current,reasons);
           var result = lazyRefreshMegaSnapshot(paintSurgeModel, refreshSources || retry, current,
             !!retry || fullRefresh && !autoload);
           paintSurgeModel();
@@ -70185,6 +70250,7 @@
             '<input id="anchorFind" type="search" placeholder="Name a place\u2026" '
             + 'autocomplete="off" style="width:100%;box-sizing:border-box" />'
             + '<p class="hint" id="anchorFindMsg" role="status" aria-live="polite"></p>'
+            + '<div id="anchorChoices"></div>'
             + '<div id="anchorFindPreview" class="evnote" hidden>'
             + '<b>Resolved location</b><p id="anchorFindAddress"></p>'
             + '<p class="hint" id="anchorFindCoordinates"></p></div>'
@@ -70205,6 +70271,7 @@
           }
           findInput.addEventListener('input', function () {
             ++findRequest;
+            $('anchorChoices').replaceChildren();
             pendingFind = null;
             findPreview.hidden = true;
             findMessage.textContent = '';
@@ -70235,7 +70302,7 @@
               // looks at the place you named. Fires here, on submit, not on
               // every keystroke.
               if (!open || (open.id !== 'sec-destBtn' && open.id !== 'sec-recentBtn'
-                  && open.id !== 'coldPanel')) {
+                  && open.id !== 'coldPanel' && open.id !== 'sec-quickBtn')) {
                 autoScoutForAnchor(found);
               }
               return;
@@ -70245,8 +70312,9 @@
             findPreview.hidden = true;
             findGo.disabled = true;
             findMessage.textContent = 'Looking up \u201C' + q + '\u201D\u2026';
-            resolveFound(q, {preview:true}).then(function (found) {
+            chooseSavedLocation(q,false,$('anchorChoices'),function () { return findCurrent(request); },function (point) {
               if (!findCurrent(request)) return;
+              var found = findPoint(point);
               pendingFind = {query:q,place:found};
               $('anchorFindAddress').textContent = found.fullLabel;
               $('anchorFindCoordinates').textContent = found.lat.toFixed(5) + ', ' + found.lng.toFixed(5);
@@ -70255,6 +70323,11 @@
               findGo.disabled = false;
               findGo.textContent = 'Use this location';
               findGo.focus();
+            }).then(function (result) {
+              if (result === false && findCurrent(request)) {
+                findGo.disabled = false;
+                findMessage.textContent = '';
+              }
             }).catch(function (e) {
               if (!findCurrent(request)) return;
               findGo.disabled = false;
@@ -70391,6 +70464,10 @@
       $('quickFindCancel').addEventListener('click', closeTemporaryFind);
       $('quickHereBtn').addEventListener('click', quickUseHere);
       $('quickHereFind').addEventListener('click', quickFindPlace);
+      $('quickHerePlace').addEventListener('input', function () {
+        ++_anchorResolveGeneration;
+        $('quickChoices').replaceChildren();
+      });
       $('quickHerePlace').addEventListener('keydown', function (ev) {
         if (ev.key === 'Enter') { ev.preventDefault(); quickFindPlace(); }
       });
@@ -70759,7 +70836,11 @@
           var origin = val.slice(6);
           showSection('sec-quickBtn');
           if (origin === 'here') quickUseHere();
-          else loadQuickOuting(origin);
+          else {
+            ++_anchorResolveGeneration;
+            $('quickChoices').replaceChildren();
+            loadQuickOuting(origin);
+          }
           return;
         }
         showSection(val, { userNavigation: true });

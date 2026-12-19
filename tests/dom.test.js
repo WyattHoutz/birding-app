@@ -440,7 +440,7 @@ test('F1566 Nearby held storage and empty failed unreadable paths preserve owned
           assert.match(app.$('quickStatus').textContent,/Cached results shown.*could not reach eBird/);
         } else {
           assert.equal(cards.length,0);
-          assert.match(app.$('quickStatus').textContent,/No recently active/);
+          assert.match(app.$('quickStatus').textContent,/No eBird hotspots/);
         }
         assert.equal(app.$('quickBtn').disabled,false);
       }
@@ -38594,7 +38594,7 @@ test('F472/F1137 Nearby names its finite 32-km scan when no hotspot is returned'
   await app.window.__app.loadQuickOuting('home');
   assert.equal(app.document.querySelectorAll('#quickResults [data-hsloc]').length, 0);
   assert.match(app.$('quickStatus').textContent,
-    /No recently active eBird hotspots in the 32-km scan near Home: Saved Home \(legacy\)\./);
+    /No eBird hotspots in the 32-km scan near Home: Saved Home \(legacy\)\./);
   app.window.close();
 });
 
@@ -77062,6 +77062,59 @@ test('F474/F1137 Nearby retains its place scan and exposes All/Unseen without a 
   app.window.close();
 });
 
+test('F1826 F1827 F1828 Nearby selects a place and sorts quiet hotspots before paging', async t => {
+  const scans=[];
+  const app=await boot({storage:{ebird_home_lat:'46.60',ebird_home_lng:'-120.45'},fetch(url){
+    if (/photon/.test(url)) return {features:[-120,-121.99].map(lng=>({
+      geometry:{coordinates:[lng,47.74]},properties:{name:'Duvall',state:'Washington',countrycode:'US'}
+    }))};
+    if (!/ref\/hotspot\/geo/.test(url)) return [];
+    const query=new URL(url).searchParams;
+    scans.push(query);
+    if(query.has('back')) return [];
+    return Array.from({length:14},(_,i)=>({
+      locId:['L10993287','L894677'][i]||'L'+i,locName:['Hoover','Lord Hill'][i]||'Patch '+i,
+      lat:47.74+(i<2?[.003,.024][i]:i*.005),lng:-121.99,subnational1Code:'US-WA',
+      latestObsDt:'2025-09-26',numSpeciesAllTime:i===0?undefined:i>=12?201:25
+    }));
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  A.showSection('sec-quickBtn',{load:false});
+  const L=app.window.L,create=L.map;
+  let map;
+  L.map=function(...args){map=create.apply(this,args);return map;};
+  const saved=JSON.stringify([A.getHome(),A.tempHome()]);
+  app.$('quickHerePlace').value='Duvall';app.click(app.$('quickHereFind'));
+  await waitFor(()=>app.$('quickChoices').children.length===3,'two choices');
+  assert.equal(scans.length,0);
+  app.click(app.$('quickChoices').lastElementChild);
+  const ids=()=>[...app.$('quickResults').querySelectorAll('[data-hsloc]')].map(el=>el.dataset.hsloc);
+  await waitFor(()=>ids().length===10,'quiet hotspots');
+  assert.equal(ids()[0],'L10993287');
+  assert.ok(ids().includes('L894677'));
+  assert.equal(scans[0].get('lng'),'-121.99');
+  assert.ok(map.getCenter().distanceTo([47.74,-121.99])<1,'map centers on chosen place');
+  assert.equal(scans[0].get('dist'),'32');
+  assert.equal(app.document.querySelector('.scoutinline'),null);
+  assert.equal(JSON.stringify([A.getHome(),A.tempHome()]),saved);
+  assert.ok(!A.quickCacheKey(A.quickAnchor('find')).endsWith(':30'));
+  const pins=()=>[...app.$('quickMap').querySelectorAll('.richness')].map(el=>el.textContent);
+  assert.equal(pins()[0],'?');
+  function change(id,value){
+    app.$(id).value=value;
+    app.$(id).dispatchEvent(new app.window.Event('change',{bubbles:true}));
+  }
+  change('quickSort','species');
+  assert.deepEqual(ids().slice(0,2),['L12','L13']);
+  assert.deepEqual(pins().slice(0,2),['201','201']);
+  change('quickRadius','1');
+  assert.deepEqual(ids(),['L2','L10993287']);
+  assert.deepEqual(pins(),['25','?']);
+  assert.notEqual(...[...app.$('quickMap').querySelectorAll('.richness')].map(el=>el.style.getPropertyValue('--pin')));
+  assert.equal(scans.length,1);
+});
+
 test('Nearby Patches progressively shows 10 cards and keeps the map in sync', async () => {
   const app = await boot({
     storage: { ebird_home_lat: '46.60', ebird_home_lng: '-120.45' },
@@ -91518,6 +91571,27 @@ test('F1639 Find previews the resolved address before pointer or Enter confirmat
  }
 });
 
+test('F1826 shared Find waits for a selected match and confirmation',async t=>{
+  const app=await boot({sample:false,fetch(url){
+    return /photon/.test(url)?{features:[-120,-121.99].map(lng=>({
+      geometry:{coordinates:[lng,47.74]},properties:{name:'Duvall',state:'Washington',countrycode:'US'}
+    }))}:[];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  A.showSection('sec-recentBtn',{load:false});
+  const before=JSON.stringify(A.anchorPoint());
+  app.click(app.$('sec-recentBtn').querySelector('[data-anchor="find"]'));
+  app.$('anchorFind').value='Duvall';app.click(app.$('anchorFindGo'));
+  await waitFor(()=>app.$('anchorChoices').children.length===3,'ambiguous place');
+  assert.equal(app.$('anchorFindPreview').hidden,true);
+  app.click(app.$('anchorChoices').lastElementChild);
+  assert.equal(JSON.stringify(A.anchorPoint()),before);
+  assert.match(app.$('anchorFindCoordinates').textContent,/-121.99000/);
+  app.click(app.$('anchorFindGo'));
+  assert.equal(A.anchorPoint().lng,-121.99);
+});
+
 test('F1639 Find rejects edited or closed previews and reports lookup errors', async () => {
  let release;
  const app=await boot({sample:false,fetch(url) {
@@ -94272,6 +94346,8 @@ test('F1824 wrapped statistics bind to one heading, never a sibling period or ro
   return boot({sample:false,fetch:()=>[]}).then(app=>{
     try{
       for(const [html,period,expected] of [[cards,year,123456],[cards,'AAAA',789012],
+        [cards.replaceAll('<a class="StatsIcon','<h3>Participants</h3><a class="StatsIcon'),year,123456],
+        [cards.replaceAll('<a class="StatsIcon','<h3>Participants</h3><a class="StatsIcon'),'AAAA',789012],
         [cards.replace('123,456','123K'),year,'inexact-count'],
         [cards.replace('This Year','This Year 2020'),year,'wrong-heading'],
         [cards.replaceAll('<section>','').replaceAll('</section>',''),year,'wrong-heading'],
@@ -96343,6 +96419,9 @@ for(const report of ['aba','lower48'])test(`F1814 ${report} Bird Gen stays usabl
   assert.match(info.querySelector('[data-source-status="birdcast"]').textContent,/Mar 1.*Nov 15/);
   assert.doesNotMatch(info.textContent,/no supported regional feed/i);
   assert.doesNotMatch(box.querySelector('[data-count-kind="mega"]').getAttribute('aria-label'),/^0 /);
+  assert.match(box.querySelector('[data-count-kind="mega"]').textContent,/MEGA.*Unavailable/);
+  assert.match(info.querySelector('[data-source-status="mega"]').textContent,
+    /no reviewed nearby report|Select the ABA Code 3\+|Nearby reports unavailable/i);
   for(const kind of ['mega','migration','cascade','hotspot','foy','sensitive']){
     assert.match(info.querySelector(`[data-inventory-kind="${kind}"]`).textContent,/Unavailable.*not checked/);
   }
