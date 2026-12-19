@@ -24,6 +24,7 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
   };
   try {
     A.cancelStalledWork();A.setActiveReport('wa');A.setCountyView('');
+    localStorage.setItem(A.homeKey('lng'),'-122.16');
     A.applyCapturedIdentity({status:'ok',displayName:'Sample Birder',profileId:'representative-owner'});
     const taxa=Array.from({length:40},(_,i)=>({code:'nearbyreview'+i,name:'Synthetic Nearby bird '+i}));
     await preparePersonalFixture(A,window,{yearList:[]},taxa);
@@ -73,7 +74,9 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
       while(host.querySelector('.progressive-more'))host.querySelector('.progressive-more').click();
       const actual=[...host.querySelectorAll('[data-hsloc]')].map(card=>card.dataset.hsloc).sort();
       check(JSON.stringify(actual)===JSON.stringify(directory.map(row=>row.locId).sort()),
-        'complete qualified output must survive progressive batches');
+        'complete qualified output must survive progressive batches '+JSON.stringify({
+          anchor:A.quickAnchor('home'),radius:document.getElementById('quickRadius').value,
+          actual:actual.length,expected:directory.length,status:document.getElementById('quickStatus').textContent}));
       const measured=scan('F1566 Nearby '+count+' '+mode);
       measured.nearbyLoading={count,mode,places:actual.length,firstCardMs,
         elapsedMs:performance.now()-start,firstFrameBeforeCards:true};
