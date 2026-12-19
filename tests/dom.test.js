@@ -94264,6 +94264,31 @@ test('F1733 failed native counts respect the existing provider cooldown without 
   }finally{app.window.close();}
 });
 
+test('F1824 wrapped statistics bind to one heading, never a sibling period or rounded display',()=>{
+  const year=String(new Date().getFullYear());
+  const cards=participantCards('aba',year,'123,456','789,012')
+    .replace('This Year '+year,'This Year<span>'+year+'</span>')
+    .replaceAll('</h2>','</h2><div class="wrapper">').replaceAll('</section>','</div></section>');
+  return boot({sample:false,fetch:()=>[]}).then(app=>{
+    try{
+      for(const [html,period,expected] of [[cards,year,123456],[cards,'AAAA',789012],
+        [cards.replace('123,456','123K'),year,'inexact-count'],
+        [cards.replace('This Year','This Year 2020'),year,'wrong-heading'],
+        [cards.replaceAll('<section>','').replaceAll('</section>',''),year,'wrong-heading'],
+        [cards.replace('eBirding','Region Stats</h2><h2>eBirding'),year,'wrong-heading']]){
+        const page=new JSDOM(html,{url:'https://ebird.org/region/aba'+(period==='AAAA'?'':'?yr=cur'),
+          runScripts:'outside-only'});
+        try{
+          let reply;
+          page.window.mobileApp={postMessage:m=>{reply=m.detail;}};
+          page.window.eval(app.window.__app.buildRegionCountInject('aba',period));
+          assert.equal(reply.data?.count??reply.parseStatus,expected);
+        }finally{page.window.close();}
+      }
+    }finally{app.window.close();}
+  });
+});
+
 test('F1733 rendered statistics reject rounded, malformed, ambiguous and unmatched card totals',async()=>{
   const app=await boot({sample:false,fetch:()=>[]});
   const A=app.window.__app,year=String(new Date().getFullYear());
@@ -94602,7 +94627,7 @@ test('F1390 aggregate unavailable observation capability is not a failed or succ
       if(slug!=='wa') {
         assert.equal(app.$('surgeResults').dataset.sourcesComplete,'false');
         const status=surgeSourceRoot(app).querySelector('[data-source-status="observations"]');
-        assert.match(status.textContent,/Unavailable for this listing area/);
+        assert.match(status.textContent,/Unavailable: Local evidence could not be verified/);
         assert.equal(status.querySelector('[data-source-retry]'),null);
         assert.ok(app.document.querySelector('[data-category-state="unavailable"]'));
         assert.equal(app.state.fetches.some(url=>/data\/obs\/US\//.test(url)),false);
@@ -95932,7 +95957,8 @@ test('F1617 no borrowed US migration when Canadian or unresolved',async t=>{
   }
 });
 
-for(const report of ['aba','lower48'])test(`F1820 ${report} verified Mega and Year board join only dated public reports`,async t=>{
+for(const cold of [false,true])
+for(const report of ['aba','lower48'])test(`F1820 ${report} verified Mega and Year board join only dated public reports F1823 cold=${cold}`,async t=>{
   const date=new Date(),year=date.getFullYear();
   date.setHours(0,0,0,0);
   const stamp=formatObsStamp(date),day=date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
@@ -95955,15 +95981,17 @@ for(const report of ['aba','lower48'])test(`F1820 ${report} verified Mega and Ye
   t.after(()=>app.window.close());
   const A=app.window.__app,box=app.$('surgeResults');
   await seedSeen(app,[],[],birds.map(([code,name])=>({code,name})));
-  A.showSection('sec-abaBtn',{load:false});
-  await A.loadAbaAlert();
-  assert.match(app.$('abaResults').textContent,/Ruff/,app.$('abaStatus').textContent);
-  await A.fetchRank({region:report,max:500,rowLimit:500,metric:'spp'},year,A.getDisplayName(),true);
+  if(!cold){
+    A.showSection('sec-abaBtn',{load:false});
+    await A.loadAbaAlert();
+    assert.match(app.$('abaResults').textContent,/Ruff/,app.$('abaStatus').textContent);
+    await A.fetchRank({region:report,max:500,rowLimit:500,metric:'spp'},year,A.getDisplayName(),true);
+  }
   const offset=app.state.fetches.length;
   A.showSection('sec-surgeBtn',{load:false});
   for(wrong of [false,true]){
     A.fgWindowReset();A.fgSchedReset(Date.now());
-    await A.loadSurge(null,false,{fullRefresh:true,force:true});
+    await A.loadSurge(null,false,cold&&!wrong?{}:{fullRefresh:true,force:true});
     const info=surgeSourceRoot(app);
     for(const kind of ['mega','cascade']){
       const row=info.querySelector(`[data-inventory-kind="${kind}"]`);
@@ -95971,7 +95999,37 @@ for(const report of ['aba','lower48'])test(`F1820 ${report} verified Mega and Ye
     }
     app.$('appSheet').querySelector('.sheetclose').click();
   }
-  assert.equal(app.state.fetches.slice(offset).some(url=>/alert\/summary|top100|spplist/.test(url)),false);
+  for(const source of ['alert/summary','top100','spplist']){
+    assert.equal(app.state.fetches.slice(offset).filter(url=>url.includes(source)).length,
+      cold&&source!=='spplist'?1:0,source);
+  }
+});
+
+test('F1823 blocked cold Mega and leaderboard reads stay unchecked and do not loop',async t=>{
+  const {app,rows}=await majorChecklistFixture({report:'aba',patchSource(url){
+    if(/top100|alert\/summary/.test(url))return {__status:403};
+    const loc=rows[0].loc;
+    if(url.includes('geo/recent'))return [{speciesCode:'ruff',comName:'Ruff',obsDt:recentObsStamp(0,0),
+      subId:'S18231',obsId:'OBS18231',locId:loc.locId,locName:loc.name,locationPrivate:false,
+      lat:loc.latitude,lng:loc.longitude,countryCode:'US',subnational1Code:'US-WA',
+      subnational2Code:'US-WA-011',obsValid:true,obsReviewed:true}];
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  await seedSeen(app,[],[],[{code:'ruff',name:'Ruff'}]);
+  A.showSection('sec-surgeBtn',{load:false});
+  for(let i=0;i<2;i++){
+    A.fgWindowReset();A.fgSchedReset(Date.now());
+    await A.loadSurge();
+    const box=app.$('surgeResults');
+    assert.equal(box.dataset.sourceMega,'failed');
+    assert.equal(box.dataset.sourceLeaderboard,'failed');
+    assert.equal(box.querySelectorAll('[data-alert-kind="mega"],[data-alert-kind="cascade"]').length,0);
+  }
+  for(const source of ['alert/summary','top100']){
+    assert.equal(app.state.fetches.filter(url=>url.includes(source)).length,1,source);
+  }
 });
 
 for(const [report,canadian] of [['aba',false],['lower48',false],['aba',true]])test(`F1820 ${report} point forecast Canadian=${canadian}`,async t=>{
@@ -95999,6 +96057,9 @@ for(const [report,canadian] of [['aba',false],['lower48',false],['aba',true]])te
   if(canadian){await read('unavailable',0);assert.equal(calls,0);return;}
   await read('ok',1);
   assert.match(box.textContent,/BirdCast.*2026-09-15/);
+  for(const provider of ['tigerweb','geo.statcan']){
+    assert.equal(app.state.fetches.filter(url=>url.includes(provider)&&url.includes('/query')).length,1,provider);
+  }
   const plugin=app.window.Capacitor.Plugins.FullReport,resolveZone=plugin.baseTimeZone;
   plugin.baseTimeZone=async()=>null;
   await read('unavailable',0);
@@ -96012,6 +96073,7 @@ for(const [report,canadian] of [['aba',false],['lower48',false],['aba',true]])te
   duplicate=true;code=3;await read('failed',0);
   clock.now=Date.parse('2026-12-18T18:00:00Z');
   await read('unavailable',0);
+  assert.match(surgeSourceRoot(app).querySelector('[data-source-status="birdcast"]').textContent,/Outside.*season/);
   assert.equal(calls,4);
 });
 
@@ -96277,6 +96339,10 @@ for(const report of ['aba','lower48'])test(`F1814 ${report} Bird Gen stays usabl
     details:state.detailReads,historic:reads.filter(u=>u.includes('/historic/')).length,states:box.dataset}));
   for(const key of ['Mega','Birdcast','Leaderboard','Hotspots','Foy'])assert.equal(box.dataset['source'+key],'unavailable');
   const info=surgeSourceRoot(app);
+  assert.match(info.querySelector('[data-source-status="hotspots"]').textContent,/Complete Busy Patches/);
+  assert.match(info.querySelector('[data-source-status="birdcast"]').textContent,/Mar 1.*Nov 15/);
+  assert.doesNotMatch(info.textContent,/no supported regional feed/i);
+  assert.doesNotMatch(box.querySelector('[data-count-kind="mega"]').getAttribute('aria-label'),/^0 /);
   for(const kind of ['mega','migration','cascade','hotspot','foy','sensitive']){
     assert.match(info.querySelector(`[data-inventory-kind="${kind}"]`).textContent,/Unavailable.*not checked/);
   }

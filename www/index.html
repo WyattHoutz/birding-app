@@ -6397,7 +6397,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.50.0';
+      var APP_VERSION = '2.51.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -14706,7 +14706,7 @@
           : massFlockAlerts(evidence,{now:now,home:base,maxMi:localEventRadius(),localScope:scope});
         return Object.assign({},value,{rows:rows,evidenceRows:evidence,hotspots:hotspots});
       }
-      async function localEventSource(kind, force, current) {
+      async function localEventSource(kind, force, current, geography) {
         var scope = activeScope(), base = activeSavedBase(), owner = surgeRetainedContext();
         var identity = _identityGeneration, revision = identityRevision(), credential = getKey();
         var work = navWork('Nearby ' + kind);
@@ -14721,7 +14721,8 @@
           coverage:'Public county evidence near the saved base is unavailable.'};
         if (!base) return result;
         var radius = localEventRadius();
-        var context = await resolveLocalAcquisitionContext(base,radius,{key:owner,current:work.current});
+        var context = await (geography ? geography() :
+          resolveLocalAcquisitionContext(base,radius,{key:owner,current:work.current}));
         check();
         if (!context || !['ready','partial'].includes(context.state)) {
           if (context && context.failedCountries && context.failedCountries.length) result.state = 'failed';
@@ -14893,8 +14894,8 @@
         return projectLocalEvents(kind,result,scope);
       }
 
-      function loadPpteAlertSource(force, current, onResult, retryRegions, previous) {
-        if (getReport().isRarityTracker) return localEventSource('ppte',force,current);
+      function loadPpteAlertSource(force, current, onResult, retryRegions, previous, geography) {
+        if (getReport().isRarityTracker) return localEventSource('ppte',force,current,geography);
         var scope = activeScope(), parent = String(getReport().stateCode || '');
         var owner = surgeRetainedContext();
         var retrying = Array.isArray(retryRegions) && previous && previous.sourceOwner === owner;
@@ -39664,6 +39665,8 @@
                   .includes(d.parseStatus) ? d.parseStatus : 'unknown';
                 var channel = ['mobileApp','webkit'].includes(d.transport) ? d.transport : 'unknown';
                 var receipt = channel + ' · parse=' + status;
+                if (status === 'wrong-heading' && ['multiple-cards','missing','ambiguous','position','text','year']
+                    .includes(d.headingIssue)) receipt += ' · heading=' + d.headingIssue;
                 if (sourceShapeLast !== receipt) trace('bridge receipt', receipt);
                 sourceShapeLast = receipt;
                 if (d.ok) finish(null, d.data);
@@ -40401,6 +40404,7 @@
         var generation = (_rankFetchGeneration[ck] || 0) + 1;
         _rankFetchGeneration[ck] = generation;
         var urls = rankingsUrlVariants(rr.region, year, rr.max, metric), lastErr = null;
+        if (rr.singleAttempt) urls = urls.slice(0,1);
         function attempt(i) {
           if (!rankRequestOwnerCurrent(rr)) return Promise.reject(rankSupersededError(rr, 'http-attempt', true));
           if (i >= urls.length) return Promise.reject(lastErr || new Error('Could not read the leaderboard.'));
@@ -40743,9 +40747,26 @@
                   && a.querySelector('.StatsIcon-label')?.textContent.trim() === 'eBirders';
               });
               if (links.length !== 1) return waiting(links.length ? 'ambiguous' : 'missing-link');
-              var card = links[0].closest('.PlaceStats-stats').parentElement;
-              var heading = annual ? 'eBirding This Year ' + period : 'Region Stats';
-              if (!card || !card.textContent.replace(/\s+/g,' ').includes(heading)) return waiting('wrong-heading');
+              var stats = links[0].closest('.PlaceStats-stats'), card = stats.parentElement;
+              function rejectHeading(issue) { send({ok:false,parseStatus:'wrong-heading',headingIssue:issue}); }
+              var headings, depth = 0;
+              while (card && card !== document.body && depth < 4) {
+                if (card.querySelectorAll('.PlaceStats-stats').length !== 1) return rejectHeading('multiple-cards');
+                headings = card.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]');
+                if (headings.length) break;
+                card = card.parentElement;
+                depth++;
+              }
+              if (!headings || !headings.length) return rejectHeading('missing');
+              if (headings.length !== 1) return rejectHeading('ambiguous');
+              if (stats.contains(headings[0]) || !(headings[0].compareDocumentPosition(stats) & 4)) {
+                return rejectHeading('position');
+              }
+              var title = headings[0].textContent.replace(/\s+/g,' ').trim();
+              var annualHeading = /^eBirding This Year\s*(\d{4})$/.exec(title);
+              if (annual ? !annualHeading || annualHeading[1] !== period : title !== 'Region Stats') {
+                return rejectHeading(annual && annualHeading ? 'year' : 'text');
+              }
               var text = links[0].querySelector('.StatsIcon-stat-count')?.textContent.trim();
               if (!text) return waiting('missing-count');
               var count = Number(text.replace(/,/g,''));
@@ -47671,7 +47692,8 @@
         return f && f.owner === savedBaseIdentity() && scopeCurrent(f.scope)
           && age >= 0 && age < BIRDCAST_REFRESH_MS && f.clock.current() ? f : null;
       }
-      async function checkPointForecast(force, current) {
+      async function checkPointForecast(force, current, geography, reasons) {
+        delete reasons.birdcast;
         var base = activeSavedBase(), owner = savedBaseIdentity(), scope = activeScope();
         var plugin = reportPdfPlugin(), timer;
         if (!force && base && plugin && plugin.baseTimeZone && currentPointForecast()) return 'ok';
@@ -47679,7 +47701,7 @@
         clearTimeout(_localForecastTimer);
         if (!base || !plugin || !plugin.baseTimeZone) return 'unavailable';
         function owns() { return current() && scopeCurrent(scope) && owner === savedBaseIdentity(); }
-        var geo = await resolveLocalAcquisitionContext(base,localEventRadius(),{key:owner,current:owns});
+        var geo = await geography();
         if (!owns() || !geo || geo.state !== 'ready' || geo.countryCode !== 'US'
             || !/^US-(?!AK-|HI-)[A-Z]{2}-\d{3}$/.test(geo.county && geo.county.code)
             || BL.regionMembership({countryCode:'US',subnational1Code:geo.county.code.slice(0,5),
@@ -47693,7 +47715,11 @@
         finally { clearTimeout(timer); }
         var date = clock.today.split('-').map(Number);
         var local = {year:date[0],month:date[1],day:date[2]};
-        if (!owns() || !birdcastSeasonFor(local).active) return 'unavailable';
+        if (!owns()) return 'unavailable';
+        if (!birdcastSeasonFor(local).active) {
+          reasons.birdcast = 'Outside the saved base’s forecast season (Mar 1–Jun 15 or Aug 1–Nov 15).';
+          return 'unavailable';
+        }
         var result = await pointForecast(base,'Saved base',local,owns);
         if (!owns() || !clock.current()) return 'unavailable';
         if (!result.value) {
@@ -55999,11 +56025,25 @@
         return 'ok';
       }
 
-      function surgeSourceWarning(states) {
+      function surgeUnavailableReason(key, sourceState) {
+        if (getReport().isRarityTracker) {
+          if (sourceState && sourceState.reasons && sourceState.reasons[key]) return sourceState.reasons[key];
+          return ({
+            mega:'No verified local match source. Check Mega and refresh Bird Gen.',
+            leaderboard:'No usable dated Year board and nearby reports. Check Year Top 100.',
+            hotspots:'Complete Busy Patches for this base and list, then refresh Bird Gen.',
+            birdcast:'Requires a verified contiguous-US base and local night, Mar 1–Jun 15 or Aug 1–Nov 15.',
+            foy:'Complete area-wide first dates for the year are unavailable.',
+            sensitive:'Local daily counts cannot establish the monthly Sensitive inventory.'
+          })[key] || 'Local evidence could not be verified.';
+        }
+        return 'No supported regional feed for this listing area.';
+      }
+      function surgeSourceWarning(states, sourceState) {
         var unavailable = [];
         Object.keys(SURGE_SOURCE_LABELS).forEach(function (key) {
           var state = states[key], label = SURGE_SOURCE_LABELS[key];
-          if (state === 'unavailable') unavailable.push(label + ' unavailable for this listing area; no supported regional feed');
+          if (state === 'unavailable') unavailable.push(label + ' unavailable: ' + surgeUnavailableReason(key,sourceState));
           if (state === 'notableOnly') {
             unavailable.push(label + ' checked notable sightings only; other observations retained');
           }
@@ -56217,7 +56257,7 @@
                   pending: 'Loading',
                   blocked: 'Not requested; saved base does not reach this region',
                   loaded: 'Loaded', skipped: 'Not applicable',
-                  unavailable: 'Unavailable for this listing area; no supported regional feed' }[group])
+                  unavailable: 'Unavailable: ' + esc(surgeUnavailableReason(key,sourceState)) }[group])
                 + (kinds.length > 1 ? ' <small>Supports: ' + kinds.map(function (kind) {
                   return esc(SURGE_KINDS[kind].word);
                 }).join(', ') + '.</small>' : '')
@@ -56741,7 +56781,7 @@
             var label = (state.loading ? '⌛ ' : '') + counts[kind]
               + (state.retry.length ? ' ⚠' : '');
             if (state.unavailable) label = (counts[kind] ? counts[kind] + ' retained · ' : '') + 'Unavailable';
-            var accessibleLabel = counts[kind] + ' ' + SURGE_KINDS[kind].word;
+            var accessibleLabel = (state.unavailable && !counts[kind] ? '' : counts[kind] + ' ') + SURGE_KINDS[kind].word;
             return '<span class="surgecategory" data-category-state="'
               + (state.loading ? 'loading' : state.failed ? 'failed'
                 : state.unavailable ? 'unavailable'
@@ -56752,7 +56792,8 @@
                 label:label, ariaLabel:accessibleLabel + (state.loading ? ', loading, results not complete' : '')
                   + (state.failed ? ', unresolved loading error' : state.retry.length
                     ? state.limited ? ', Partially loaded' : ', incomplete' : '')
-                  + (state.unavailable ? ', unavailable for this listing area; no supported regional feed' : '')
+                  + (state.unavailable ? ', unavailable. ' + surgeUnavailableReason(
+                    kind === 'sensitive' ? kind : SURGE_CATEGORY_SOURCES[kind][0],sourceState) : '')
                   + '. Filter alerts.',
                 pressed:_surgeCategory === kind})
               + (state.retry.length ? '<button type="button" class="surgeretry"'
@@ -58656,7 +58697,7 @@
             && context === surgeSourceContext(false);
         };
         var diagnostics = {}, started = Date.now(), pageRows = 0;
-        if (getReport().isRarityTracker) return localEventSource('mass',force,work.current);
+        if (getReport().isRarityTracker) return localEventSource('mass',force,work.current,options.geography);
         var directoryState = 'not needed', controller = null;
         var url = massHighCountPageUrl(scope.effectiveRegion);
         var acquiredInventory = null, inventoryRows = null, inventoryCoverage = null;
@@ -59361,7 +59402,8 @@
         var cascadePairs = surgeCascadePairs(cascades);
         var sourceStates = surgeSourceStates(mega, sourceState);
         if (getReport().isRarityTracker && sourceState && sourceState.localReports) {
-          sourceStates.mega = mega ? mega.state : 'unavailable';
+          if (mega) sourceStates.mega = mega.state;
+          else if (sourceStates.mega !== 'failed' && sourceStates.mega !== 'loading') sourceStates.mega = 'unavailable';
         }
         var point = getReport().isRarityTracker && currentPointForecast();
         if (getReport().isRarityTracker && sourceStates.birdcast === 'ok' && !point) sourceStates.birdcast = 'unavailable';
@@ -59395,7 +59437,7 @@
           .concat(birdGenSensitiveRows(migrationNow)).filter(function (row) {
             return row.kind !== 'migration' || row.migrationLevel === 'High';
           });
-        var diagnostics = [surgeSourceWarning(sourceStates)];
+        var diagnostics = [surgeSourceWarning(sourceStates,sourceState)];
         if (sensitiveHistoryStatus()) diagnostics.push(sensitiveHistoryStatus());
         var ppteRows = consolidatePpteEvents(sourceState && sourceState.ppteRows || []);
         var twitchRows = sourceState && sourceState.twitchRows || [];
@@ -60475,13 +60517,53 @@
         lane.state = s.failed ? 'stale' : 'partial';
         return lane;
       }
-      async function localCascadeEpisodes(scope,reports) {
+      var _localSourceAttempts = {};
+      function admitLocalSource(key, scope) {
+        var now = Date.now(), last = _localSourceAttempts[key];
+        if (last && last.scope === scope.cacheIdentity && now >= last.at && now-last.at < FG_COOLDOWN_MS) return false;
+        _localSourceAttempts[key] = {scope:scope.cacheIdentity,at:now};
+        return true;
+      }
+      async function acquireSelectedMega(scope,reports,current) {
+        var lane = selectedMegaLane(reports);
+        if (lane && lane.state !== 'stale') return {state:lane.state};
+        var sid = getAbaSid(), owner = gbifOwner(), region = getRegion(), previous = _selectedMega;
+        if (sid !== 'SN10489' || !reports || !reports.some(function (r) {
+          return r.obsReviewed === true && isSpeciesSeen(r.speciesCode,r.comName) === false;
+        })) return {state:lane ? lane.state : 'unavailable'};
+        function owns() {
+          return current() && scopeCurrent(scope) && owner === gbifOwner()
+            && sid === getAbaSid() && region === getRegion() && previous === _selectedMega;
+        }
+        if (!admitLocalSource('mega',scope)) return {state:lane ? lane.state : 'failed'};
+        var controller = new AbortController();
+        var timer = setTimeout(function () {controller.abort();},20000);
+        try {
+          var list = await fetchMegaAlertRows('https://ebird.org/alert/summary?sid='
+            + encodeURIComponent(sid) + '&sortBy=obsDt&o=desc',sid,
+            {signal:controller.signal,current:owns,allowBrowser:false});
+          if (!owns()) return {state:'cancelled'};
+          _selectedMega = {scope:scope,owner:owner,region:region,sid:sid,at:Date.now(),
+            rows:publicEvidenceRows(list,scope),sourceCount:list.length};
+          return {state:'partial'};
+        } finally { clearTimeout(timer); }
+      }
+      async function localCascadeEpisodes(scope,reports,current) {
         var unavailable = {state:'unavailable',rows:[]};
-        if (!reports) return unavailable;
+        if (!reports || !reports.length) return unavailable;
         await loadRankCache();
-        if (!scopeCurrent(scope)) return unavailable;
-        var request = ownedRankRequest({region:scope.effectiveRegion,max:500,rowLimit:500,metric:'spp'});
+        if (!current() || !scopeCurrent(scope)) return unavailable;
+        var request = ownedRankRequest({region:scope.effectiveRegion,max:500,rowLimit:500,metric:'spp',
+          alive:current,singleAttempt:true,joinInflight:true});
         var entry = rankRetainedForDisplay(request,scope.year,getDisplayName());
+        if (!entry || entry.date !== todayStr()) {
+          if (!admitLocalSource('leaderboard',scope)) return {state:'failed',rows:[]};
+          var data = await fetchRank(request,scope.year,getDisplayName(),true);
+          if (!current() || !rankRequestCurrent(request)) return unavailable;
+          if (!data || data.profile !== request.ownerProfile || data.ownerRevision !== request.ownerRevision
+              || !rankSourceMatches(data,request.region,scope.year,'spp') || !rankRowsConsistent(data,'spp')) return unavailable;
+          entry = {date:todayStr(),data:data};
+        }
         if (!entry || entry.date !== todayStr() || !(Date.parse(entry.data.readAt) <= Date.now())
             || easyDayKey(new Date(entry.data.readAt)) !== todayStr()) return unavailable;
         var profiles = new Set(), names = new Set();
@@ -60652,7 +60734,7 @@
             releasePerformance();
           }
         };
-        var acquired = surgeAcquiredSources(), birdcastState = 'loading', localReports = null;
+        var acquired = surgeAcquiredSources(), birdcastState = 'loading', localReports = null, reasons = {};
         var attemptStates = {}, pendingSources = {}, sourceTasks = {}, runningSources = {};
         var retrySequence = 0;
         var observationRetryFeeds = {};
@@ -60941,7 +61023,7 @@
             Object.assign({}, states, {
               massCoverage: surgeModel.mass.coverage, massSource: surgeModel.mass,
               boundedScope: surgeModel.convergence.boundedScope, hotspotsSource: surgeModel.convergence,
-              localReports:localReports,
+              localReports:localReports, reasons:reasons,
               deferPhotos: !renderReady,
               pendingSources: Object.assign({}, pendingSources),
               outcome: terminalOutcome,
@@ -61152,9 +61234,17 @@
         var readySource = surgeReadySources(pObservedStarted, acquired);
         var countySource = surgeReadySources(
           Promise.all([pCountyScope, pCachedSources, pObservedStarted]), acquired);
+        var pendingGeography;
+        function waveGeography() {
+          if (!pendingGeography) {
+            pendingGeography = resolveLocalAcquisitionContext(activeSavedBase(),localEventRadius(),
+              {key:loadRetainedContext,current:current}).finally(function () {pendingGeography = null;});
+          }
+          return pendingGeography;
+        }
         var pMega = sourceTask(readySource, 'mega', function (retry) {
           if (!current()) return false;
-          if (aggregate) return { state: (selectedMegaLane(localReports) || {}).state || 'unavailable' };
+          if (aggregate) return acquireSelectedMega(loadScope,localReports,current);
           var result = lazyRefreshMegaSnapshot(paintSurgeModel, refreshSources || retry, current,
             !!retry || fullRefresh && !autoload);
           paintSurgeModel();
@@ -61162,7 +61252,7 @@
         });
         var pBirdcast = sourceTask(readySource, 'birdcast', function (retry) {
           if (!current()) return null;
-          if (aggregate) return checkPointForecast(refreshSources || retry,current).then(function (state) {
+          if (aggregate) return checkPointForecast(refreshSources || retry,current,waveGeography,reasons).then(function (state) {
             birdcastState = state;
             return {state:state};
           });
@@ -61205,7 +61295,7 @@
             publishSource('mass', result);
           }, { section: fullRefresh ? 'menuPanel' : 'sec-surgeBtn',
             current: current, allowBrowser: !!retry || !autoload,
-            retrySource: retry ? surgeModel.mass : null });
+            geography:waveGeography, retrySource: retry ? surgeModel.mass : null });
         });
         var pPpte = sourceTask(aggregate ? readySource : countySource, 'ppte', function (retry) {
           if (!current()) return { state: 'cancelled', rows: [] };
@@ -61214,14 +61304,14 @@
           }
           return loadPpteAlertSource(force || retry, current, function (result) {
             publishSource('ppte', result);
-          }, retry ? surgeModel.ppte.failedRegions : null, retry ? surgeModel.ppte : null);
+          }, retry ? surgeModel.ppte.failedRegions : null, retry ? surgeModel.ppte : null, waveGeography);
         });
         var rr = Object.assign({}, rankPrimaryRegion(), { max: 500, rowLimit: 500 });
         var pCascades = sourceTask(countySource, 'leaderboard', function (retry) {
           if (!current()) {
             return { state: 'cancelled', rows: [] };
           }
-          if (aggregate) return localCascadeEpisodes(loadScope,localReports);
+          if (aggregate) return localCascadeEpisodes(loadScope,localReports,current);
           if (!retry && cachedCascades && cachedCascades.state === 'ok') {
             var cachedCcLo = (cachedCascades.rows || []).filter(isCascadeTraceTarget)[0];
             traceCascadeDecision('board', {
@@ -68630,6 +68720,7 @@
         _birdcastSnapshot = null;
         _localForecast = null;
         _selectedMega = null;
+        _localSourceAttempts = {};
         clearTimeout(_localForecastTimer);
         _birdcastSnapshotP = null;
         invalidateMegaViews();
