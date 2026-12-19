@@ -633,7 +633,7 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           'local patch consumer fits: '+JSON.stringify(reading));
         out.push({...reading,localPatchGeometry:{consumer:button}});
       }
-      const checklistFetch=window.fetch,now=window.Date.now,base=Date.now();
+      const checklistFetch=window.fetch,now=window.Date.now,base=new Date().setHours(12,0,0,0);
       const stamp=date=>date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')
         +'-'+String(date.getDate()).padStart(2,'0')+' '+String(date.getHours()).padStart(2,'0')
         +':'+String(date.getMinutes()).padStart(2,'0');

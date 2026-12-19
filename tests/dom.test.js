@@ -95222,7 +95222,7 @@ test('F1609 Life travel uses Here without replacing saved Home or widening Lower
 });
 
 test('F1618 retries only missing pairs and keeps a complete sample through a failed notable refresh',async()=>{
-  const {app,state,point}=await majorHistoryFixture({solar:true}),A=app.window.__app;
+  const {app,state,point}=await majorHistoryFixture({solar:true,now:Date.UTC(2026,11,16,20)}),A=app.window.__app;
   app.window.Capacitor={Plugins:{FullReport:{baseTimeZone:async()=>({...point,country:'US',zone:'America/Los_Angeles'})}}};
   try {
     A.showSection('sec-todBtn',{load:false});
@@ -95234,7 +95234,8 @@ test('F1618 retries only missing pairs and keeps a complete sample through a fai
     }
     state.partialPair=true;
     await sample();
-    assert.match(status.textContent,/Partial sample · 20\/21/);
+    assert.match(status.textContent,/Partial sample · 20\/21/,
+      'synthetic sampling clock: '+new Date(app.window.Date.now()).toISOString());
     assert.match(app.$('todResults').textContent,/20 nights of 20 days/);
     await sample();
     assert.match(status.textContent,/Sampled · 21\/21/);
@@ -95279,7 +95280,7 @@ test('F1618 saved US and Canadian bases use local dates and paired public county
 });
 
 test('F1618 unverified zones, broken pairs and retired reads cannot manufacture a night sample',async()=>{
-  const {app,state,point}=await majorHistoryFixture({solar:true});
+  const {app,state,point}=await majorHistoryFixture({solar:true,now:Date.UTC(2026,11,16,20)});
   const A=app.window.__app;
   let place={...point,country:'CA',zone:'America/Vancouver'},release;
   app.window.Capacitor={Plugins:{FullReport:{baseTimeZone:async()=>place}}};
@@ -95295,7 +95296,8 @@ test('F1618 unverified zones, broken pairs and retired reads cannot manufacture 
     state.badPair=true;
     app.click(button);
     await waitFor(()=>!button.disabled,'failed earliest reads',15000);
-    assert.match(app.$('todStatus').textContent,/failed · 0\/21/);
+    assert.match(app.$('todStatus').textContent,/failed · 0\/21/,
+      'synthetic sampling clock: '+new Date(app.window.Date.now()).toISOString());
     assert.equal(app.$('todResults').textContent,'');
     state.badPair=false;
     state.hold=new Promise(resolve=>{release=resolve;});
@@ -95310,6 +95312,27 @@ test('F1618 unverified zones, broken pairs and retired reads cannot manufacture 
     assert.equal(app.$('todStatus').textContent,'Retired');
     assert.deepEqual(app.state.errors,[]);
   } finally {if(release)release();app.window.close();}
+});
+
+test('F1618 a genuine saved-base midnight retires a held solar sample',async t=>{
+  let clock=Date.UTC(2026,11,16,7,30),release;
+  const {app,state,point}=await majorHistoryFixture({solar:true,now:clock}),A=app.window.__app;
+  t.after(()=>{if(release)release();app.window.close();});
+  app.window.Date.now=()=>clock+=1000;
+  app.window.Capacitor={Plugins:{FullReport:{
+    baseTimeZone:async()=>({...point,country:'US',zone:'America/Los_Angeles'})
+  }}};
+  state.hold=new Promise(resolve=>{release=resolve;});
+  A.showSection('sec-todBtn',{load:false});
+  await A.LOADERS.todBtn.fn();
+  app.click(app.$('todLocal'));
+  await waitFor(()=>app.state.fetches.some(url=>url.includes('/historic/')),'held pre-midnight solar source');
+  clock=Date.UTC(2026,11,16,8,5);
+  release();state.hold=null;
+  await waitFor(()=>!app.$('todLocal').disabled,'retired midnight sample');
+  assert.match(app.$('todStatus').textContent,/date changed at your saved base/);
+  assert.equal(app.$('todResults').querySelector('.todrow'),null);
+  assert.doesNotMatch(app.$('todStatus').textContent,/Sampled · 21\/21/);
 });
 
 test('F1729 actual shared history refresh shows owned settled progress while requests are held',async()=>{
