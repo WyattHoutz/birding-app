@@ -1387,6 +1387,12 @@ const AUDIT = `<script>
       finish(out);
       return;
     }
+    if (${process.env.AUDIT_FOCUS === 'vnext-controls'}) {
+      try { out.push(...await vnextControlsLayout(scan)); }
+      catch(error) { out.push({label:'vNext controls',fixtureError:String(error.stack || error)}); }
+      finish(out);
+      return;
+    }
     if (${process.env.AUDIT_FOCUS === 'checklist-observers'}) {
       try { out.push(...await checklistObserverLayout(scan)); }
       catch(error) { out.push({label:'F1591 checklist observers',fixtureError:String(error.stack || error)}); }
@@ -5785,12 +5791,13 @@ const AUDIT = `<script>
   const birdGenRenderLayout = ${require('./birdgen-render-layout').toString()};
   const checklistObserverLayout = ${require('./checklist-observer-layout').toString()};
   const nearbyLoadingLayout = ${require('./nearby-loading-layout').toString()};
+  const vnextControlsLayout = ${require('./vnext-controls-layout').toString()};
   const submenuBrandLayout = ${require('./submenu-brand-layout').toString()};
   const candidateAlertsLayout = ${require('./candidate-alerts-layout').toString()};
   const prepareRankBirdReview = ${require('./rank-bird-review').toString()};
   const rankBirdLayout = ${require('./rank-bird-layout').toString()};
   async function finish(out) {
-    if (!${['pro-history','debug-capture','batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','patches-forward','current-release','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
+    if (!${['pro-history','debug-capture','batch','logout','forward','ticks','maps','rank-climb','next-release','scope-headers','hotfix','release-review','bird-reports','top100-sync','bird-gen-render','submenu-brand','candidate-alerts','rank-birds','alert-locations','patch-boundaries','cold-patches','patches-forward','current-release','today-loading','retained-writer','saved-locations','settings-locations','home-here','checklist-observers','nearby-loading','vnext-controls','setup-acquisition','recent-checklists'].includes(process.env.AUDIT_FOCUS)}) {
     try { out.push(...await proHistoryLayout(scan)); }
     catch(error) { out.push({label:'F1653 Pro history',fixtureError:String(error.stack || error)}); }
     if (!out.some(function (result) { return result.fixtureError; })) {
@@ -5912,6 +5919,10 @@ const AUDIT = `<script>
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
       catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
+    }
+    if (!out.some(function (result) { return result.fixtureError; })) {
+      try { out.push(...await vnextControlsLayout(scan)); }
+      catch(error) { out.push({label:'vNext controls',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
       try { out.push(...await todayLoadingLayout(scan,preparePersonalFixture,auditStage)); }
@@ -6273,6 +6284,11 @@ server.listen(0, '127.0.0.1', () => {
     server.close();
     if (!report) { console.error('audit never reported (page did not run)'); process.exit(3); }
     let bad = 0;
+    if (!process.env.AUDIT_FOCUS && (!report.some(r=>r.spuhReportEntries===2)
+        || !report.some(r=>r.vnextControls&&r.vnextControls.pins===12))) {
+      console.log('   vNext FIXTURE missing actual spuh report or indexed richness controls');
+      bad++;
+    }
     if (process.env.AUDIT_FOCUS === 'pro-history') {
       console.log(JSON.stringify(report,null,2));
       process.exit(report.length===3 && report.every(r=>r.proHistory && !r.fixtureError
@@ -6302,6 +6318,13 @@ server.listen(0, '127.0.0.1', () => {
       process.exit(report.length===8 && report.every(r=>r.nearbyLoading
         && !r.fixtureError && r.over<=.5 && r.docScrollW<=WIDTH+.5
         && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length)) ? 0 : 1);
+    }
+    if (process.env.AUDIT_FOCUS === 'vnext-controls') {
+      console.log(JSON.stringify(report,null,2));
+      process.exit(report.length===2 && report.some(r=>r.spuhReportEntries===2)
+        && report.some(r=>r.vnextControls&&r.vnextControls.pins===12)
+        && report.every(r=>!r.fixtureError&&r.over<=.5&&r.docScrollW<=WIDTH+.5
+          && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length))?0:1);
     }
     if (process.env.AUDIT_FOCUS === 'checklist-observers') {
       console.log(JSON.stringify(report,null,2));

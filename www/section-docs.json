@@ -357,7 +357,8 @@
       ],
       "how": [
         "Pick the anchor — home, your current location, or a place you search for. Home is the default, which is what the Markdown report uses.",
-        "The app sorts every acquired hotspot by distance, with no second five-mile result cutoff. Its existing 32-km scan covers about 20 miles; it does not widen acquisition.",
+        "Closest / Species (all-time species count) and 1 / 2 / 3 / 5 / 10 mi / Full 32 km are pill controls over the same acquired directory. The default view is 5 mi; Full 32 km restores the whole scan without another request.",
+        "A map pin's number is its visible list position. Color and solid/striped patterns encode labelled all-time species bands; exact counts remain on cards and accessible marker labels. Missing totals are Unknown, not zero.",
         "Unseen filters the loaded patches to places with confirmed unseen or explicit WATCH targets, using the same local species evidence as All. Seen-only and taxonomically unverified history do not qualify.",
         "The app initially shows 10 places; load more deliberately to check up to 10 additional places per click. Scrolling does not load another batch.",
         "The archived Markdown report retains its five-mile, closest-ten snapshot rather than the app's interactive scan and filter.",
@@ -464,6 +465,27 @@
         "One checklist per hotspot, so a site with two great lists appears once."
       ]
     },
+    "spuhReportBtn": {
+      "introduction": "Spuhs and slash labels are uncertain identifications, such as loon sp. or Western/Clark's Grebe. This report finds observation comments or verified media counts on nearby public-hotspot checklists.",
+      "report": null,
+      "summary": "Commented or media-backed uncertain IDs, with source checklists and separately labelled possible birds.",
+      "inputs": [
+        "owned selected-county checklist summaries, or the bounded local public-county sample for major regions",
+        "official checklist details joined by exact checklist/location identity and observation time",
+        "the existing verified spuh/slash taxonomy model"
+      ],
+      "how": [
+        "Discover public-hotspot checklists from the last seven days within Home's chase radius. Check up to eight details per deliberate batch; the checked/available counts describe the sample.",
+        "All IDs / Spuhs / Slashes combine with Comments / Media / Comments-or-media, a minimum observation-comment length, bird code/name/comment search and clickable published order/family/taxon filters. Filtering reuses checked evidence without buying requests.",
+        "Checklist-level notes never qualify a bird. Media counts are evidence of media, not licensed thumbnails; missing metadata stays unknown.",
+        "Possible birds come from published taxonomy, load twenty at a time, and are not confirmed observations. Exact name/code matches in comments are separately labelled text mentions, not identifications."
+      ],
+      "limits": [
+        "This is a bounded public-hotspot sample, not every checklist, a private-history search or an area-wide inventory.",
+        "Unavailable details, incomplete discovery and uncertain candidate membership do not establish absence. Generic bird sp. does not imply a precise identification.",
+        "Candidates and comment mentions never change personal lists, confirmed species totals or rarity alerts."
+      ]
+    },
     "recentBtn": {
       "introduction": "An eBird checklist records the birds someone reported during a visit. This menu shows recent checklists from the selected county feeds, with filters for needed birds and chase distance.",
       "report": "## 📋 Recent checklists — All recent county checklists",
@@ -476,7 +498,8 @@
         "Rows paint as each county feed settles and remain in one list while later counties append.",
         "In the app, Here/Home/Find changes distance ordering, chase-distance filtering and the map origin without changing saved Home/Temp, the selected personal list or the county feeds. The archived report stays Home-based.",
         "Unseen / All filters by whether a checklist contains a proven target for the exact selected personal list. Unknown history never qualifies as unseen. The first use checks checklist details and caches the result. All distances / Within chase distance filters by the active chase-radius setting. Distance, Recent and Species count reorder the same retained checklist rows.",
-        "Numbered map pins follow the selected order. Rows without coordinates remain in All distances and are omitted from the map; they cannot match the chase-distance filter."
+        "Numbered map pins follow the selected order. Rows without coordinates remain in All distances and are omitted from the map; they cannot match the chase-distance filter.",
+        "The status retains acquired, selected-area and visible counts and county-feed progress when filters change. A filtered empty view is not a complete empty source; failed or incomplete coverage stays labelled."
       ],
       "limits": [
         "Each county request is capped at 1200 recent checklists. The report states the observed date span and eBird's measured 2000-row ceiling rather than claiming older checklists do not exist."

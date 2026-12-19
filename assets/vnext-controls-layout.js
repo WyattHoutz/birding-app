@@ -1,0 +1,91 @@
+'use strict';
+
+module.exports = async function vnextControlsLayout(scan) {
+  const A=window.__app, originalFetch=window.fetch, results=[];
+  const originalModel=A.spuhModel(),originalReport=A.getReportSlug(),originalCounty=A.getCountyView();
+  const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+  const saved=new Map(Object.keys(localStorage).map(key=>[key,localStorage.getItem(key)]));
+  const loc={locId:'L183000',name:'Synthetic public park',latitude:47.75,longitude:-122.16,
+    isHotspot:true,countryCode:'US',subnational1Code:'US-WA',subnational2Code:'US-WA-033'};
+  const stamp=A.todayStr()+' 08:00', rows=[0,1].map(i=>({
+    subId:'S183000'+i,locId:loc.locId,isoObsDate:stamp,numSpecies:1,loc}));
+  const totals=[0,15,50,100,150,200,250,300,400,500,600,null];
+  const directory=totals.map((total,i)=>({locId:'L183100'+i,locName:'Synthetic public patch '+i,
+    lat:47.75+(i+1)*.001,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
+    countryCode:'US',latestObsDt:stamp,...(total===null?{}:{numSpeciesAllTime:total})}));
+  let directoryReads=0;
+  function check(ok,message){if(!ok)throw new Error('F1830 F1835 F1836 '+message);}
+  async function until(predicate,message) {
+    const deadline=performance.now()+15000;
+    while(!predicate()){check(performance.now()<deadline,message);await frame();}
+  }
+  window.fetch=function(request,options) {
+    const url=String(request);
+    if(!/api\.ebird\.org/.test(url))return originalFetch.call(this,request,options);
+    let body=[];
+    if(/ref\/hotspot\/geo/.test(url)){body=directory;directoryReads++;}
+    if(/product\/lists\/US-WA-033/.test(url))body=rows;
+    const match=/product\/checklist\/view\/(S183000[01])/.exec(url);
+    if(match)body={subId:match[1],locId:loc.locId,obsDt:stamp,subnational1Code:'US-WA',
+      obs:[match[1].endsWith('0')?{speciesCode:'loon',comments:
+        ('Common Loon or Yellow-billed Loon; the identification remains uncertain. ').repeat(20)}
+        :{speciesCode:'grebes',comments:'Photo evidence.',mediaCounts:{P:3}}]};
+    return Promise.resolve({ok:true,status:200,json:async()=>body,text:async()=>JSON.stringify(body)});
+  };
+  try {
+    A.cancelStalledWork();A.setActiveReport('wa');A.setCountyView('');
+    localStorage.setItem(A.homeKey('lat'),'47.75');localStorage.setItem(A.homeKey('lng'),'-122.16');
+    A.setSpuhModel(window.Spuh.createFromTaxonomy([
+      {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species',order:'Gaviiformes'},
+      {speciesCode:'yebloo',comName:'Yellow-billed Loon',sciName:'Gavia adamsii',category:'species',order:'Gaviiformes'},
+      {speciesCode:'wesgre',comName:'Western Grebe',sciName:'Aechmophorus occidentalis',category:'species'},
+      {speciesCode:'clagre',comName:"Clark's Grebe",sciName:'Aechmophorus clarkii',category:'species'},
+      {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh',order:'Gaviiformes'},
+      {speciesCode:'grebes',comName:"Western/Clark's Grebe",sciName:'Aechmophorus occidentalis/clarkii',category:'slash'}
+    ]));
+    A.showSection('sec-spuhReportBtn',{load:false});document.getElementById('spuhReportBtn').click();
+    await until(()=>!document.getElementById('spuhReportBtn').disabled
+      &&document.querySelectorAll('[data-spuh-report-id]').length===2,'real report load');
+    const section=document.getElementById('spuhReportBtn').closest('section');
+    section.querySelectorAll('details').forEach(details=>{details.open=true;});
+    await frame();await frame();
+    const reportGeometry=scan('F1830 actual comment/media report, expanded taxonomy and candidates');
+    reportGeometry.spuhReportEntries=section.querySelectorAll('[data-spuh-report-id]').length;
+    results.push(reportGeometry);
+    check(section.querySelectorAll('[data-spuh-report-id]').length===2,'original reported IDs survive expansion');
+    A.showSection('sec-quickBtn',{load:false});A.fgWindowReset();A.fgSchedReset(Date.now());
+    await A.loadQuickOuting('home');
+    const host=document.getElementById('quickResults');
+    while(host.querySelector('.progressive-more')){host.querySelector('.progressive-more').click();await frame();}
+    const pins=[...document.querySelectorAll('#quickMap .richness b')];
+    check(pins.length===12,'all deliberately expanded cards have matching pins');
+    check(pins.every((pin,i)=>pin.textContent===String(i+1)),'pin numbers are visible list positions');
+    function luminance(color) {
+      return color.match(/[\d.]+/g).slice(0,3).map(Number).map(value=>{
+        const v=value/255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);
+      }).reduce((sum,value,i)=>sum+value*[.2126,.7152,.0722][i],0);
+    }
+    const contrasts=pins.map(pin=>{
+      const style=getComputedStyle(pin),components=style.backgroundColor.match(/[\d.]+/g).map(Number);
+      check((components.length===3||components[3]===1)&&style.backgroundImage==='none',
+        'number captions have an opaque solid background, not inherited stripes');
+      const a=luminance(style.color),b=luminance(style.backgroundColor);
+      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    });
+    check(contrasts.every(value=>value>=4.5),'solid number captions meet 4.5:1 despite stripe patterns');
+    check(document.querySelector('#quickRadius [data-value="5"][aria-pressed="true"]'),'five-mile default');
+    check(!document.querySelector('#quickOptions select'),'shared pills, not dropdowns');
+    const before=directoryReads;
+    document.querySelector('#quickRadius [data-value="2"]').click();
+    check(directoryReads===before,'distance pills do not acquire another directory');
+    const measured=scan('F1835 F1836 actual pills, indexed pins and labelled richness key');
+    measured.vnextControls={pins:pins.length,minCaptionContrast:Math.min(...contrasts),directoryReads};
+    results.push(measured);
+  } finally {
+    window.fetch=originalFetch;A.setSpuhModel(originalModel);
+    A.setActiveReport(originalReport);A.setCountyView(originalCounty);A.cancelStalledWork();
+    for(const key of Object.keys(localStorage))if(!saved.has(key))localStorage.removeItem(key);
+    for(const [key,value]of saved)localStorage.setItem(key,value);
+  }
+  return results;
+};

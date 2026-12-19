@@ -213,6 +213,14 @@
       "sub": "Recent birds you still need"
     },
     {
+      "at": "spuhReportBtn",
+      "label": "❓ Spuh report",
+      "report": null,
+      "map": null,
+      "sub": "Commented and media-backed uncertain IDs",
+      "why": "app-only: bounded official public-hotspot checklist details with observation comments/media and verified uncertain taxonomy; no report-output acquisition or confirmed-species inference"
+    },
+    {
       "at": "nvResults",
       "label": "❓ Watch List",
       "report": "## ❓ Needs proof — Birds considered unseen",

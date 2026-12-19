@@ -273,6 +273,10 @@ const STUB_SPEC = {
     expects: ['#foyResults li.twitchcard', '#foyResults .thumb'] },
   cklBtn:         { kind: 'checklists',    host: 'cklResults', map: 'cklMap' },
   recentBtn:      { kind: 'checklists',    host: 'recentResults', map: 'recentMap' },
+  spuhReportBtn:  { kind: 'bird', host: 'spuhReportResults',
+    expects: ['#spuhReportResults [data-spuh-report-id]',
+      '#spuhReportResults .reportCandidates[open] .spuhcandidatecard',
+      '#spuhReportTaxonomy button', '#spuhReportEvidence button[aria-pressed="true"]'] },
   convoyBtn:      { kind: 'checklists',    host: 'convoyResults' },
   favResults:     { kind: 'favorites', host: 'favResults', map: 'favMap', minControls: 2,
     expects: ['#favMap .leaflet-marker-icon',
@@ -297,10 +301,10 @@ const SECTION_SHOTS = CONTRACT.menu.map((item) => {
     id: 'section-' + item.at,
     at: item.at,
     title: item.label + (item.sub ? ' — ' + item.sub : ''),
-    freshApp: ['easyBtn','cklBtn','convoyBtn','refreshBtn'].includes(item.at),
+    freshApp: ['easyBtn','cklBtn','convoyBtn','refreshBtn','spuhReportBtn'].includes(item.at),
     kind: spec && spec.kind,
     host: item.at === 'rankBtn' ? 'sec-rankBtn' : spec && spec.host,
-    fullPage: item.at === 'rankBtn' || item.at === 'stakeHsBtn',
+    fullPage: item.at === 'rankBtn' || item.at === 'stakeHsBtn' || item.at === 'spuhReportBtn',
     map: spec && spec.map,
     scrollTo: spec && spec.scrollTo,
     maxHostHeight: spec && spec.maxHostHeight,
@@ -315,7 +319,7 @@ const SECTION_SHOTS = CONTRACT.menu.map((item) => {
            var anchor = document.getElementById(${at});
            var sec = anchor && anchor.closest ? anchor.closest('section') : null;
            if (!sec) throw new Error('no section for ' + ${at});
-           A.showSection(sec.id, {load: !['easyBtn','cklBtn','convoyBtn'].includes(${at})});
+           A.showSection(sec.id, {load: !['easyBtn','cklBtn','convoyBtn','spuhReportBtn'].includes(${at})});
            return FIX.prepare(${at}, spec, A, document, sec,
              ${JSON.stringify(SCALE)});`,
   };
@@ -4329,7 +4333,43 @@ const BOOTSTRAP = `
       return true;
     }
     if (!spec.preserveHost) host.innerHTML = '';
-    if (at === 'cklBtn' || at === 'convoyBtn') {
+    if (at === 'spuhReportBtn') {
+      var previousModel=A.spuhModel(), home=A.getHome(), stamp=A.todayStr()+' 08:00';
+      var publicLoc={locId:'L183000',name:'Synthetic public park',isHotspot:true,
+        latitude:home.lat,longitude:home.lng,countryCode:'US',
+        subnational1Code:'US-WA',subnational2Code:'US-WA-033'};
+      var summaries=[0,1].map(function (i) {return {subId:'S183000'+i,
+        locId:publicLoc.locId,isoObsDate:stamp,numSpecies:1,loc:publicLoc};});
+      window.BirdLogic.planConvoyFeeds(A.getReport()).forEach(function (feed) {
+        A.seedEbirdCache(window.BirdLogic.requestUrl(feed),
+          feed.path.indexOf('US-WA-033')>=0?summaries:[]);
+      });
+      summaries.forEach(function (row,i) {
+        A.seedChecklistView(row.subId,{subId:row.subId,locId:publicLoc.locId,
+          obsDt:stamp,subnational1Code:'US-WA',obs:[i===0
+            ?{speciesCode:'loon',comments:'Possibly Common Loon or Yellow-billed Loon; identification remains uncertain.'}
+            :{speciesCode:'grebes',comments:'',mediaCounts:{P:3}}]});
+      });
+      A.setSpuhModel(window.Spuh.createFromTaxonomy([
+        {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species',order:'Gaviiformes'},
+        {speciesCode:'yebloo',comName:'Yellow-billed Loon',sciName:'Gavia adamsii',category:'species',order:'Gaviiformes'},
+        {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh',order:'Gaviiformes'},
+        {speciesCode:'wesgre',comName:'Western Grebe',sciName:'Aechmophorus occidentalis',category:'species'},
+        {speciesCode:'clagre',comName:"Clark's Grebe",sciName:'Aechmophorus clarkii',category:'species'},
+        {speciesCode:'grebes',comName:"Western/Clark's Grebe",sciName:'Aechmophorus occidentalis/clarkii',category:'slash'}
+      ]));
+      try {
+        await A.LOADERS.spuhReportBtn.fn();
+        if(host.querySelectorAll('[data-spuh-report-id]').length!==2) {
+          throw new Error('Spuh report fixture did not qualify both comment and media evidence: '
+            +document.getElementById('spuhReportStatus').textContent);
+        }
+        host.querySelectorAll('details').forEach(function (details) {details.open=true;});
+        await waitFor(function () {return host.querySelector('.spuhcandidatecard');},
+          'actual possible-bird disclosure');
+        markHost(host,label);
+      } finally {A.setSpuhModel(previousModel);}
+    } else if (at === 'cklBtn' || at === 'convoyBtn') {
       await preparePersonalFixture(A, document.defaultView,
         window.__SEED_BIRDLIST__.seenByReport.wa, [
           {code:'bohwax',name:'Bohemian Waxwing',sci:'Bombycilla garrulus',alpha:'BOWA'},
