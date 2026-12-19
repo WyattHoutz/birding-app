@@ -94283,7 +94283,14 @@ test('F1733 rendered statistics reject rounded, malformed, ambiguous and unmatch
         page.window.eval(code);page.window.eval(code);
         await new Promise(resolve=>setImmediate(resolve));
         if(['wrong-origin','wrong-region','challenge','year','duplicate'].includes(mode)) {
-          assert.equal(reads,0,mode);assert.equal(messages.length,0,mode);
+          assert.equal(reads,0,mode);
+          assert.equal(messages.length,2);
+          for(const {detail} of messages){
+            assert.equal(detail.parseStatus,({year:'wrong-heading',duplicate:'ambiguous'})[mode]||mode);
+            assert.equal(detail.ok,false);
+            assert.equal(detail.terminal,undefined);
+            assert.equal(detail.data,undefined);
+          }
         }else{
           assert.equal(reads,0,mode);
           assert.equal(messages.length,2,mode+': both samples evaluate the same rendered evidence');
@@ -94295,6 +94302,52 @@ test('F1733 rendered statistics reject rounded, malformed, ambiguous and unmatch
       }finally{page.window.close();}
     }
   }finally{app.window.close();}
+});
+
+for(const [report,region] of [['wa','US-WA'],['aba','aba'],['lower48','lower48']])
+test(`F1817 ${region} Home, Top 100 and Scorecard use the same exact period`,async t=>{
+  const app=await boot({report,sample:false,storage:{ebird_display_name:'Synthetic Owner'},
+    fetch:url=>url.includes('/ebirders/count')?{value:url.includes('?yr=cur')?4321:8765}:[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,year=String(new Date().getFullYear());
+  for(const [period,label] of [[year,'4,321'],['AAAA','8,765']]){
+    if(period==='AAAA')await A.setPersonalPeriod('all');
+    const owner=A.personalListOwner(),me={name:'Synthetic Owner',species:3,checklists:4,rank:2};
+    const board={region,period,metric:'spp',profile:owner.profile,ownerRevision:owner.identityRevision,me,rows:[me]};
+    await A.rankCachePut('f1817-'+period,board);
+    A.renderRankings(board,region,'','Synthetic Owner');
+    A.headerIdentityRefresh();
+    A.showSection('sec-scorecardBtn',{load:false});
+    A.renderScorecard(null,null);
+    if(period==='AAAA')app.click(app.$('scorecardResults').querySelector('[data-scorecard-mode="alltime"]'));
+    await waitFor(()=>app.$('scorecardResults').querySelector('.scorecard-participants')?.textContent.includes(label),
+      region+' '+period+' exact Scorecard participants');
+    assert.ok(app.$('rankSummary').querySelector('.rankparticipants').textContent.includes(label));
+    assert.ok(app.$('hdrRankJump').getAttribute('aria-label').includes(label));
+  }
+  assert.equal(app.state.fetches.filter(url=>url.includes('/ebirders/count')).length,2);
+});
+
+test('F1817 throwing mobile bridge falls back to WebKit and distinguishes delayed stats from a challenge',async t=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const year=String(new Date().getFullYear());
+  for(const region of ['aba','US-WA'])for(const period of [year,'AAAA']){
+    const messages=[],page=new JSDOM('<title>Making sure you&#39;re not a bot!</title>',{
+      url:`https://ebird.org/region/${region}${period===year?'?yr=cur':''}`,runScripts:'outside-only'});
+    try{
+      const w=page.window,script=app.window.__app.buildRegionCountInject(region,period);
+      w.mobileApp={postMessage(){throw Error('private exception');}};
+      w.webkit={messageHandlers:{messageHandler:{postMessage:m=>messages.push(m.detail)}}};
+      w.eval(script);
+      w.document.title='Private name';w.eval(script);
+      w.document.body.innerHTML=participantCards(region,year,'4,321','8,765');w.eval(script);
+      assert.deepEqual(messages.map(m=>m.parseStatus),['challenge','missing-stats','ok']);
+      assert.ok(messages.every(m=>m.transport==='webkit'));
+      assert.equal(messages[2].data.count,period===year?4321:8765);
+      assert.doesNotMatch(JSON.stringify(messages),/private/i);
+    }finally{page.window.close();}
+  }
 });
 
 test('F1733 owned native count bridge rejects unavailable mismatched and retired evidence without caching unknown',async()=>{
@@ -95203,6 +95256,49 @@ test('F1729 Busy progress distinguishes current and matched-reference phases and
   }finally{releaseCurrent();releaseReference();app.window.close();}
 });
 
+for(const report of ['aba','lower48'])test(`F1820 ${report} Bird Gen reuses only completed owned Busy evidence`,async t=>{
+  const {app,point}=await majorHistoryFixture({report,canadian:report==='aba'}),A=app.window.__app;
+  t.after(()=>app.window.close());
+  A.showSection('hotPanel',{load:false});
+  const completed=await A.LOADERS.hotBtn.fn();
+  assert.equal(completed.busy.length,1);
+  const scope={...A.activeScope(),publicEvidence:true};
+  const key='bc_local_history_v1:hotBtn:'+A.hotspotContextKey(null,null,null,scope);
+  const saved=await A.zcGet(key);
+  assert.ok(saved?.busyState,JSON.stringify(completed.busyState));
+  const offset=app.state.fetches.length,box=app.$('surgeResults');
+  A.showSection('sec-surgeBtn',{load:false});
+  async function load(expected,count){
+    A.fgWindowReset();A.fgSchedReset(app.window.Date.now());
+    await A.loadSurge(null,false,{fullRefresh:true});
+    assert.equal(box.dataset.sourceHotspots,expected,JSON.stringify(saved));
+    assert.equal(box.querySelectorAll('[data-alert-kind="hotspot"]').length,count);
+    assert.equal(app.state.fetches.slice(offset).filter(u=>/product\/lists|checklist\/view/.test(u)).length,0);
+  }
+  await load('partial',1);
+  assert.match(surgeSourceRoot(app).querySelector('[data-inventory-kind="hotspot"]').textContent,/1 represented/);
+  app.$('appSheet').querySelector('.sheetclose').click();
+  await A.zcPut(key,{...saved,policy:'retired'});
+  await load('unavailable',0);
+  await A.zcPut(key,{...saved,busyState:{...saved.busyState,partiesVerified:false}});
+  await load('unavailable',0);
+  await A.zcPut(key,{...saved,busy:[{...saved.busy[0],referenceCounts:null}]});
+  await load('unavailable',0);
+  await A.zcPut(key,{...saved,busy:[]});
+  await load('partial',0);
+  await A.zcPut(key,saved);
+  let clock=saved.busyState.at+3600000;
+  app.window.Date.now=()=>clock+=1000;
+  await load('stale',1);
+  assert.match(box.querySelector('[data-checked-reports]').textContent,/Earlier results retained:.*Hotspot/);
+  clock=saved.busyState.at+72*3600000;
+  await load('unavailable',0);
+  clock=saved.busyState.at+60000;
+  assert.ok(await A.saveTempHome({...point,lat:point.lat+.02,label:'Moved'}));
+  A.showSection('sec-surgeBtn',{load:false});
+  await load('unavailable',0);
+});
+
 test('F1729 aggregate Busy completion and reentry do not enable the unsupported rarity producer',async()=>{
   const {app}=await majorHistoryFixture(),A=app.window.__app;
   try {
@@ -95836,6 +95932,89 @@ test('F1617 no borrowed US migration when Canadian or unresolved',async t=>{
   }
 });
 
+for(const report of ['aba','lower48'])test(`F1820 ${report} verified Mega and Year board join only dated public reports`,async t=>{
+  const date=new Date(),year=date.getFullYear();
+  date.setHours(0,0,0,0);
+  const stamp=formatObsStamp(date),day=date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+  const board=Array.from({length:6},(_,i)=>({name:'Birder '+i,rank:i+1,profileId:'P'+i,
+    species:200-i,checklists:400-i,recent:`Chestnut-collared Longspur (${day})`}));
+  const birds=[['ruff','Ruff'],['chclon','Chestnut-collared Longspur']];
+  let wrong=false;
+  const {app,rows}=await majorChecklistFixture({report,patchSource(url){
+    if(url.includes('top100?'))return dualRankFixture('spp',board,report,String(year));
+    const loc=rows[0].loc;
+    if(url.includes('alert/summary'))return megaAlertHtml([{code:'ruff',name:'Ruff',place:loc.name,
+      when:day+' 00:00',subId:'S18200',lat:loc.latitude,lng:loc.longitude,count:1}]);
+    if(url.includes('geo/recent'))return birds.map(([speciesCode,comName],i)=>({
+      speciesCode,comName,obsDt:wrong?recentObsStamp(3):stamp,subId:'S1820'+i,obsId:'OBS1820'+i,
+      locId:loc.locId,locName:loc.name,locationPrivate:false,lat:loc.latitude,lng:loc.longitude,
+      countryCode:'US',subnational1Code:'US-WA',subnational2Code:'US-WA-011',obsValid:true,obsReviewed:true
+    }));
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,box=app.$('surgeResults');
+  await seedSeen(app,[],[],birds.map(([code,name])=>({code,name})));
+  A.showSection('sec-abaBtn',{load:false});
+  await A.loadAbaAlert();
+  assert.match(app.$('abaResults').textContent,/Ruff/,app.$('abaStatus').textContent);
+  await A.fetchRank({region:report,max:500,rowLimit:500,metric:'spp'},year,A.getDisplayName(),true);
+  const offset=app.state.fetches.length;
+  A.showSection('sec-surgeBtn',{load:false});
+  for(wrong of [false,true]){
+    A.fgWindowReset();A.fgSchedReset(Date.now());
+    await A.loadSurge(null,false,{fullRefresh:true,force:true});
+    const info=surgeSourceRoot(app);
+    for(const kind of ['mega','cascade']){
+      const row=info.querySelector(`[data-inventory-kind="${kind}"]`);
+      assert.equal(row.dataset.representedCount,wrong?'0':'1',row.textContent+' '+box.textContent.slice(0,500));
+    }
+    app.$('appSheet').querySelector('.sheetclose').click();
+  }
+  assert.equal(app.state.fetches.slice(offset).some(url=>/alert\/summary|top100|spplist/.test(url)),false);
+});
+
+for(const [report,canadian] of [['aba',false],['lower48',false],['aba',true]])test(`F1820 ${report} point forecast Canadian=${canadian}`,async t=>{
+  let code=3,duplicate=false,calls=0;
+  const {app,point}=await majorChecklistFixture({report,canadian,patchSource(url){
+    if(url.includes('alert.birdcast.org/api/')){
+      calls++;
+      assert.ok(url.includes(`${point.lat},${point.lng}`));
+      return {forecastNights:Array(duplicate?2:1).fill({date:'2026-09-15T00:00:00',code,total:100})};
+    }
+    if(url.includes('alert.birdcast.org/?'))return '<script>window.__NUXT__=(function(a){return {birdcastApiKey:a}}("FIXTURE"));</script>';
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,box=app.$('surgeResults'),clock=f1142Clock(app,'2026-09-16T02:00:00Z');
+  app.window.Date.now=()=>clock.now+=1000;
+  app.window.Capacitor={Plugins:{FullReport:{baseTimeZone:async()=>({...point,country:canadian?'CA':'US',zone:'America/Los_Angeles'})}}};
+  A.showSection('sec-surgeBtn',{load:false});
+  async function read(expected,n){
+    A.fgWindowReset();A.fgSchedReset(clock.now);
+    await A.loadSurge(null,false,{fullRefresh:true,force:true});
+    assert.equal(box.dataset.sourceBirdcast,expected);
+    assert.equal(box.querySelectorAll('[data-alert-kind="migration"]').length,n);
+  }
+  if(canadian){await read('unavailable',0);assert.equal(calls,0);return;}
+  await read('ok',1);
+  assert.match(box.textContent,/BirdCast.*2026-09-15/);
+  const plugin=app.window.Capacitor.Plugins.FullReport,resolveZone=plugin.baseTimeZone;
+  plugin.baseTimeZone=async()=>null;
+  await read('unavailable',0);
+  plugin.baseTimeZone=resolveZone;
+  await read('ok',1);
+  clock.now+=16*60000;
+  A.renderSurge([],[],[],[],[],{birdcast:'ok'},[],[],[]);
+  assert.equal(box.querySelectorAll('[data-alert-kind="migration"]').length,0);
+  assert.equal(box.dataset.sourceBirdcast,'unavailable');
+  code=2;await read('ok',0);
+  duplicate=true;code=3;await read('failed',0);
+  clock.now=Date.parse('2026-12-18T18:00:00Z');
+  await read('unavailable',0);
+  assert.equal(calls,4);
+});
+
 async function majorEventFixture(canadian,report) {
   const observations=[],details=new Map();
   const fixture=await majorChecklistFixture({canadian,report,async patchSource(url,state){
@@ -96016,6 +96195,50 @@ for(const kind of ['mass','ppte']) test('F1612 F1613 a moved base retires held c
   assert.equal((await pending).state,'cancelled');
   assert.ok(!A.loadSurgeRetained()?.[kind]);
   assert.ok(!app.state.fetches.some(url=>url.includes('product/checklist/view/')));
+});
+
+for(const report of ['aba','lower48'])test(`F1821 ${report} skips impossible Patagonia sites before allocating details`,async t=>{
+  const {app,observations,counties}=await majorEventFixture(false,report),A=app.window.__app;
+  t.after(()=>app.window.close());
+  const anchor=observations.find(r=>r.subnational2Code===counties[0]&&r.subId.endsWith('3')&&r.speciesCode==='verfly');
+  observations.splice(observations.indexOf(anchor),1);
+  const offset=app.state.fetches.length;
+  const result=await A.loadPpteAlertSource(true,()=>true);
+  const reads=app.state.fetches.slice(offset).filter(u=>u.includes('/checklist/view/'));
+  assert.equal(reads.length,4);
+  assert.ok(reads.every(u=>u.includes('S1751')));
+  assert.ok(result.rows.length>0);
+  assert.ok(result.evidenceRows.every(r=>r.subnational2Code===counties[1]));
+});
+
+test('F1821 resumed Bird Gen preserves one admitted wave and warm reentry reuses completed evidence',async t=>{
+  const {app,state,observations,counties}=await majorEventFixture(false,'aba'),A=app.window.__app;
+  const box=app.$('surgeResults');
+  let release;
+  state.detailGate=new Promise(resolve=>{release=resolve;});
+  state.holdAt=4;state.detailReads=0;
+  observations.splice(observations.findIndex(r=>r.subnational2Code===counties[0]&&r.subId.endsWith('3')&&r.speciesCode==='verfly'),1);
+  t.after(()=>{release();app.window.close();});
+  A.showSection('sec-surgeBtn',{load:false});
+  const start=performance.now(),offset=app.state.fetches.length;
+  const load=()=>A.loadSurge(null,false,{fullRefresh:true,reuseFresh:true});
+  const pending=load();
+  await waitFor(()=>state.detailReads===4,'last eligible detail',90000);
+  for(const hidden of [true,false]){
+    Object.defineProperty(app.document,'hidden',{configurable:true,value:hidden});
+    app.document.dispatchEvent(new app.window.Event('visibilitychange'));
+  }
+  const joined=load();
+  release();await Promise.all([pending,joined]);
+  const elapsed=Math.round(performance.now()-start),reads=app.state.fetches.slice(offset);
+  assert.equal(state.detailReads,4);
+  assert.ok(box.querySelector('[data-alert-kind="ppte"]'));
+  const warm=performance.now(),before=app.state.fetches.length;
+  await load();
+  assert.ok(box.querySelector('[data-alert-kind="ppte"]'));
+  assert.equal(state.detailReads,4);
+  t.diagnostic(JSON.stringify({elapsed,reads:reads.length,warmMs:Math.round(performance.now()-warm),
+    warmReads:app.state.fetches.length-before}));
 });
 
 for(const report of ['aba','lower48'])test(`F1814 ${report} Bird Gen stays usable before last detail`,async t=>{
