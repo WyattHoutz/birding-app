@@ -14759,7 +14759,7 @@ test('F997 a direct rarity consumer cannot inherit the automatic Menu owner', as
       'the actual automatic notable source');
     consumer = A.getChaseRarity(true);
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.match(app.$('recentBirdGenStatus').textContent, /^Refresh cancelled/,
+    assert.equal(app.$('recentBirdGenStatus').textContent, 'Retained results only.',
       'a direct consumer releases the Menu owner before sharing source work');
     assert.equal(app.$('recentBirdGenRefresh').disabled, false);
     release();
@@ -14769,7 +14769,7 @@ test('F997 a direct rarity consumer cannot inherit the automatic Menu owner', as
     A.showMenu();
     assert.equal(app.$('recentBirdGenRefresh').disabled, false,
       'Menu repaint cannot restart an automatic attempt cancelled by other work');
-    assert.match(app.$('recentBirdGenStatus').textContent, /^Refresh cancelled/);
+    assert.equal(app.$('recentBirdGenStatus').textContent, 'Retained results only.');
     assert.deepEqual(app.state.errors, []);
   } finally {
     release();
@@ -20885,7 +20885,8 @@ test('F1573 Menu logo and title join a bounded refresh without replacing Setting
         assert.match(app.$('recentBirdGenStatus').textContent,/Notable sightings checked/);
         assert.equal(app.$('recentBirdGenRows').textContent,retained,'unrefreshed source cards stay visible');
       } else if(interrupt==='navigation') {
-        assert.match(app.$('recentBirdGenStatus').textContent,/cancelled.*retained results kept/);
+        assert.equal(app.$('recentBirdGenStatus').textContent,'Retained results only.');
+        assert.equal(app.$('recentBirdGenRows').textContent,retained);
         assert.doesNotMatch(app.$('recentBirdGenStatus').textContent,/Notable sightings checked/);
       } else assert.equal(app.$('recentBirdGenStatus').textContent,status,'retired context cannot publish status');
       A.showMenu();
@@ -46831,6 +46832,27 @@ test('F1020 F1021 F1034 Recent keeps icon refresh, operable PATAGONIA links and 
     assert.equal(app.$('sec-surgeBtn').hidden, false, 'the non-species action still opens the full feed');
     assert.deepEqual(app.state.errors, []);
   } finally { app.window.close(); }
+});
+
+test('F1819 leaving Menu retires Bird Gen progress without a stale retry on return', async t => {
+  const app = await boot({ sample: false, report: 'aba', fetch: () => [] });
+  t.after(() => app.window.close());
+  const A = app.window.__app;
+  await A.refreshRecentBirdGen(false);
+  for (const full of [false, true]) {
+    for (const rapid of [false, true]) {
+      const pending = full ? A.refreshFullBirdGen() : A.refreshRecentBirdGen(true);
+      assert.equal(app.$('recentBirdGenRefresh').disabled, true);
+      A.showSection('sec-surgeBtn', { load: false });
+      if (!rapid) await pending;
+      A.showMenu();
+      await pending;
+      assert.equal(app.$('recentBirdGenRefresh').disabled, false);
+      assert.doesNotMatch(app.$('recentBirdGenStatus').textContent, /cancelled|retry|checking|refreshing/i);
+      assert.doesNotMatch(app.$('recentBirdGenRows').textContent, /interrupted|retry|checking/i);
+    }
+  }
+  assert.deepEqual(app.state.errors, []);
 });
 
 test('F1022 F1034 actual Menu logs loading, completed-empty, cancellation and failure without dropping retained alerts', async () => {

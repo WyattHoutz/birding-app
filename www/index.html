@@ -6397,7 +6397,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.49.0';
+      var APP_VERSION = '2.49.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -65560,7 +65560,8 @@
           _recentBirdGenFullJob = null;
           if (_appUnloading || !window.document) return;
           button.disabled = false;
-          if (!current() && context === recentBirdGenKey()) {
+          // A missing key redirects to Settings; that interruption still needs attention.
+          if ((nav === _navGeneration || !getKey()) && !current() && context === recentBirdGenKey()) {
             setRecentBirdGenStatus(actionLabel + ' cancelled · retained results kept. Retry the refresh button.');
           }
           updateRecentBirdGenRefreshLabel();
@@ -65688,7 +65689,11 @@
           if (!current() && context === recentBirdGenKey()) {
             if (job.automatic && navigation !== _navGeneration
                 && _recentBirdGenAttempt === context) _recentBirdGenAttempt = '';
-            setRecentBirdGenStatus('Refresh cancelled · retained results kept. Retry the refresh button.');
+            if (navigation === _navGeneration && job.cancelled) {
+              setRecentBirdGenStatus('Retained results only.');
+            } else if (navigation === _navGeneration) {
+              setRecentBirdGenStatus('Refresh cancelled · retained results kept. Retry the refresh button.');
+            }
           }
           updateRecentBirdGenRefreshLabel();
         });
@@ -66026,6 +66031,10 @@
           navHistoryPush(fromId, window.scrollY);
         }
         if (fromId !== id) {
+          if (menuVisible() && ((_recentBirdGenJob && _recentBirdGenJob.current())
+              || (_recentBirdGenFullJob && _recentBirdGenFullJob.current()))) {
+            setRecentBirdGenStatus('Retained results only.');
+          }
           performanceCancelSection(fromId, 'navigation');
           stopColdObservation();
           _navGeneration++;
