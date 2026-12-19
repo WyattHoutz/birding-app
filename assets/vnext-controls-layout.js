@@ -43,10 +43,11 @@ module.exports = async function vnextControlsLayout(scan) {
       {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh',order:'Gaviiformes'},
       {speciesCode:'grebes',comName:"Western/Clark's Grebe",sciName:'Aechmophorus occidentalis/clarkii',category:'slash'}
     ]));
-    A.showSection('sec-spuhReportBtn',{load:false});document.getElementById('spuhReportBtn').click();
+    A.showSection('sec-spuhReportBtn',{load:false});
+    const section=document.getElementById('spuhReportBtn').closest('section');
+    section.querySelector('.refreshbtn').click();
     await until(()=>!document.getElementById('spuhReportBtn').disabled
       &&document.querySelectorAll('[data-spuh-report-id]').length===2,'real report load');
-    const section=document.getElementById('spuhReportBtn').closest('section');
     section.querySelectorAll('details').forEach(details=>{details.open=true;});
     await frame();await frame();
     const reportGeometry=scan('F1830 actual comment/media report, expanded taxonomy and candidates');

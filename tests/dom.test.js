@@ -4794,6 +4794,11 @@ test('F1460 actual Today and Nearby patches bound evidence without moving an out
       'actual Today checklist hydration must disclose withheld mixed-county evidence');
     A.showSection('sec-quickBtn',{load:false});
     await A.loadQuickOuting('home');
+    app.click(app.$('quickRadius').querySelector('[data-value=""]'));
+    await waitFor(()=>app.$('quickResults').querySelector('[data-loc="L1460IN"]'),
+      'the full acquired-circle view retains the eligible county hotspot');
+    await waitFor(()=>app.$('quickResults').querySelector('.patchChecklistWithheld'),
+      'full-circle Nearby checklist hydration completes');
     assert.ok(app.$('quickResults').querySelector('[data-loc="L1460IN"]'),
       'Nearby must actually render its eligible hotspot');
     assert.equal(app.$('quickResults').querySelector('[data-loc="L1460OUT"]'),null,
@@ -13886,7 +13891,7 @@ test('F1040/F1044/F1129 ordinary tiles stay frosted and Bird alerts uses the sel
     while (heading && !heading.classList.contains('tocgroup')) heading = heading.previousElementSibling;
     assert.equal(heading?.textContent, 'Bird alerts');
     assert.deepEqual(menuGroupIds(app, 'Bird alerts'),
-      ['surgeBtn', 'refreshBtn', 'abaBtn', 'easyBtn', 'ppteBtn', 'massBtn', 'foyBtn']);
+      ['surgeBtn', 'refreshBtn', 'abaBtn', 'easyBtn', 'spuhReportBtn', 'ppteBtn', 'massBtn', 'foyBtn']);
     assert.equal(app.document.querySelectorAll(ORIGINAL_MENU + '[data-at="easyBtn"]').length, 1);
     assert.equal(app.document.querySelector(ORIGINAL_MENU + '[data-at="activeBtn"]'), null);
     assert.deepEqual(shortcutIds(app), ['destBtn', 'stakeHsBtn', 'spLookupBtn', 'refreshBtn']);
@@ -40171,7 +40176,7 @@ test('F987/F992/F1133 Recent Bird Gen preserves destinations and jargon follows 
       { name: 'Patches - Go birding', ids: authored.filter((m) =>
         m.group === 'Patches - Go birding' && A.menuApplies(m)).map((m) => m.at) },
       { name: 'Bird alerts', ids: [
-        'surgeBtn', 'refreshBtn', 'abaBtn', 'easyBtn', 'ppteBtn', 'massBtn', 'foyBtn',
+        'surgeBtn', 'refreshBtn', 'abaBtn', 'easyBtn', 'spuhReportBtn', 'ppteBtn', 'massBtn', 'foyBtn',
       ] },
     ]);
     assert.deepEqual(groups.slice(2).flatMap((g) => g.ids),
@@ -77227,7 +77232,9 @@ test('F1830 Spuh report checks bounded public details and filters actual observa
     {speciesCode:'bird1',comName:'bird sp.',sciName:'Aves sp.',category:'spuh'}
   ]));
   A.showSection('sec-spuhReportBtn',{load:false});
-  app.click(app.$('spuhReportBtn'));
+  const reload=app.$('spuhReportBtn').closest('section').querySelector('.refreshbtn');
+  assert.ok(reload,'Spuh report has an actual visible refresh control');
+  app.click(reload);
   await waitFor(()=>!app.$('spuhReportBtn').disabled&&/8\/9 public checklists checked/.test(app.$('spuhReportStatus').textContent),
     'wired report load button',15000);
   const ids=()=>[...app.$('spuhReportResults').querySelectorAll('[data-spuh-report-id]')].map(el=>el.dataset.spuhReportId);
@@ -77444,6 +77451,8 @@ test('F1137 Nearby is click-only and filters loaded patches using confirmed unse
     const visible = () => cards().filter(card => !card.hidden);
     const pins = () => app.document.querySelectorAll('#quickMap .pinbubble:not(.home)').length;
     await A.loadQuickOuting('home');
+    app.click(app.$('quickRadius').querySelector('[data-value=""]'));
+    await waitFor(()=>cards().length===10,'full-circle first deliberate batch');
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(cards().length, 10, 'scroll visibility must not append another batch');
     assert.equal(observed.length, 0, 'Nearby must not register the automatic load-more observer');
@@ -97893,6 +97902,10 @@ for(const button of ['coldBtn','recentBtn','quickBtn','hotBtn'])test(`F1803 F180
     await load();
     assert.ok(!app.state.fetches.slice(before).some(url=>url.includes('CA-BC')));
     const host=app.$(button.replace('Btn','Results'));
+    if(button==='quickBtn'){
+      app.click(app.$('quickRadius').querySelector('[data-value=""]'));
+      await waitFor(()=>/Border Park 0/.test(host.textContent),'new-owner full-circle Nearby result');
+    }
     assert.doesNotMatch(host.textContent,/Border Park 1/);
     if(button!=='hotBtn')assert.match(host.textContent,/Border Park 0/);
   }finally{release([]);}
@@ -97913,7 +97926,11 @@ for(const fixture of borderCases) test(`F1802 F1803 F1804 ${fixture[0]} actual l
       if(radius===Math.max(...radii)){
         A.showSection('sec-quickBtn',{load:false});
         await A.loadQuickOuting('home');
-        assert.deepEqual(list('quickResults','hsloc'),inside(32/1.609344).map(r=>r.locId).sort(),name+' '+slug+' Nearby');
+        app.click(app.$('quickRadius').querySelector('[data-value=""]'));
+        const nearbyIds=inside(32/1.609344).map(r=>r.locId).sort();
+        await waitFor(()=>JSON.stringify(list('quickResults','hsloc'))===JSON.stringify(nearbyIds),
+          name+' '+slug+' full-circle Nearby');
+        assert.deepEqual(list('quickResults','hsloc'),nearbyIds,name+' '+slug+' Nearby');
       }
       for(const button of ['coldBtn','recentBtn']){
         const cold=button==='coldBtn',before=app.state.fetches.length;

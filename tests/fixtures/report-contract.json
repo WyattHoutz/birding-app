@@ -214,7 +214,7 @@
     },
     {
       "at": "spuhReportBtn",
-      "label": "❓ Spuh report",
+      "label": "🧩 Spuh report",
       "report": null,
       "map": null,
       "sub": "Commented and media-backed uncertain IDs",

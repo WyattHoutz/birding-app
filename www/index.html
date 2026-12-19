@@ -605,6 +605,7 @@
       --safe-blue: var(--safe-blue-base);
       --link: var(--safe-blue);
       --accent-ink: #ffffff;
+      --pin-stripe: #ffffff66;
       --line: #e4e8e4;
       --nav-bg: #dcebe2;
       /* The tint behind a group heading. A named colour rather than a
@@ -2156,7 +2157,7 @@
     .pinbubble { width: calc(24px * var(--s)); height: calc(24px * var(--s)); border-radius: 50%; background: var(--pin, #e5484d); color: #fff; font-weight: 800; font-size: calc(12px * var(--s)); line-height: calc(24px * var(--s) - 4px); text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.4); border: 2px solid #fff; box-sizing: border-box; }
     .pinbubble.home { background: var(--accent); }
     #quickMap .pinbubble.richness { width: 100%; border-radius: 1em; }
-    .richness.striped { background-image: repeating-linear-gradient(135deg, transparent 0 5px, #ffffff66 5px 7px); }
+    .richness.striped { background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--pin-stripe) 5px 7px); }
     .richness.unknown { border-style: dashed; }
     .richness b { background: var(--pin); border-radius: 4px; padding: 0 2px; }
     .richnesskey { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 8px 0; }
@@ -5075,8 +5076,8 @@
     </section>
 
     <section class="panel">
-      <h2>❓ Spuh report</h2>
-      <button id="spuhReportBtn">Load spuh report</button>
+      <h2>🧩 Spuh report</h2>
+      <div class="row"><button id="spuhReportBtn">Load spuh report</button></div>
       <p class="hint">Public checklists near Home. Possible birds and comment mentions are not confirmed identifications.</p>
       <div id="spuhReportKinds"></div>
       <div id="spuhReportEvidence"></div>
@@ -5901,7 +5902,7 @@
   },
   {
     "at": "spuhReportBtn",
-    "icon": "❓",
+    "icon": "🧩",
     "title": "Spuh report",
     "subtitle": "Commented and media-backed uncertain IDs",
     "needs": "county",
@@ -35098,6 +35099,7 @@
           var originalFreshness = freshness;
           options.onchange = function () { if (current()) paint(hs, originalFreshness); };
           var radius = Number($('quickRadius').value);
+          var qualifiedCount = top.length;
           if (radius) top = top.filter(function (h) { return h.dist <= radius; });
           if ($('quickSort').value === 'species') top.sort(function (x,y) {
             return (y.n == null ? -1 : y.n) - (x.n == null ? -1 : x.n) || x.dist - y.dist;
@@ -35110,7 +35112,7 @@
             _quickPaintFreshness = freshness || '';
             results.innerHTML = '';
             map.innerHTML = '';
-            st.textContent = radius ? quickStatusText(top,a,freshness)
+            st.textContent = radius && qualifiedCount ? quickStatusText(top,a,freshness)
               : withheld ? 'No verified in-area hotspots from the '
               + QUICK_OUTING_SCAN_KM + '-km scan near ' + a.label + '.' + freshness
               : freshness || ('No eBird hotspots in the '
