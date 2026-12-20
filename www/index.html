@@ -6442,7 +6442,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.54.0';
+      var APP_VERSION = '2.54.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -30730,6 +30730,10 @@
       // share one cached promise.
       var _listsCache = null, _listsProgress = null;
       var _localChecklistEntry = null, _localChecklistEpoch = 0;
+      function usesLocalChecklistSource() {
+        var report = getReport();
+        return !!(report.isRarityTracker || report.generic || report.custom);
+      }
       function localChecklistAnchor(button) {
         return button === 'recentBtn' && quickOrigin !== 'home'
           ? anchorPoint() : activeSavedBase();
@@ -31737,7 +31741,7 @@
         $('spuhReportBtn').disabled=true;
         state.loading=true;
         try {
-          var local=getReport().isRarityTracker?localChecklistWork('spuhReportBtn'):null;
+          var local=usesLocalChecklistSource()?localChecklistWork('spuhReportBtn'):null;
           var loaded=await Promise.all([loadSpuhModel(),ensurePatchScope(scope).then(function () {
             return local?localChecklistRows(local):recentLists(true,work);
           })]);
@@ -31769,7 +31773,7 @@
         if (!getKey()) { st.textContent = 'Add your eBird API key in Settings first.'; return; }
         el.innerHTML = '';
         clearMap($('recentMap'), true);
-        if (!hasCounties() && !getReport().isRarityTracker) {
+        if (!hasCounties() && !usesLocalChecklistSource()) {
           clearMap($('recentMap'));
           el.innerHTML = '<div class="status">Recent checklists come from the report\u2019s counties — not applicable to the <b>' + esc(getReport().label) + '</b> rarity tracker. Pick a region report.</div>';
           st.textContent = ''; return;
@@ -31785,7 +31789,7 @@
         }
         renderRecentChecklistSort();
         var generation = ++_recentChecklistGeneration, scope = activeScope();
-        var localWork = getReport().isRarityTracker ? localChecklistWork('recentBtn') : null;
+        var localWork = usesLocalChecklistSource() ? localChecklistWork('recentBtn') : null;
         if (localWork) setSectionNote(el.closest('section'), localChecklistDocumentation(), false);
         var location = recentChecklistLocationIdentity();
         scopeTransitionOwner('recentBtn', scope);
@@ -39974,7 +39978,7 @@
             return true;
           }
           function reveal() {
-            if (done || !id || revealed) return;
+            if (done || !id || revealed || opts.allowReveal === false) return;
             if (!alive()) { stopObsolete(); return; }
             revealed = true;
             trace('browser revealed', 'waiting for the signed-in page');
@@ -41181,6 +41185,7 @@
             url:source,
             alive:function () { return owns() && scope === activeScope().cacheIdentity; },
             buildInject:function () { return buildRegionCountInject(regionCode,period); },
+            allowReveal:intent==='manual',
             revealAfterDelay:false,timeout:12000,injectAttempts:24
           }).then(function (data) {
             return owns() && scope === activeScope().cacheIdentity && data

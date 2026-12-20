@@ -94563,6 +94563,61 @@ test('F1733 F1712 actual Lower48 Home and Top 100 recover separate native source
   }finally{pages.forEach(page=>page.window.close());app.window.close();}
 });
 
+test('F1838 automatic participant login recovery stays hidden while explicit manual recovery may reveal its owned window',async t=>{
+  for(const intent of ['auto','manual']){
+    const year=String(new Date().getFullYear());
+    const app=await boot({sample:false,fetch:url=>/\/ebirders\/count/.test(url)?{__status:403}:
+      /https:\/\/ebird.org\/region\//.test(url)?'<html>anubis_challenge</html>':[]});
+    t.after(()=>app.window.close());
+    const A=app.window.__app,handlers={};let shown=0,closed=0,removed=0;
+    app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+      addListener(name,fn){handlers[name]=fn;return {remove(){removed++;}};},
+      openWebView(options){
+        assert.equal(options.hidden,true);
+        setTimeout(()=>{
+          handlers.urlChangeEvent({id:'forward-count',url:'https://secure.birds.cornell.edu/cassso/login'});
+          handlers.messageFromWebview({id:'forward-count',detail:{__ebird:true,kind:'regionCount',ok:true,
+            data:{region:'US-WA',period:year,count:0,source:'https://ebird.org/region/US-WA?yr=cur'}}});
+        },0);
+        return Promise.resolve({id:'forward-count'});
+      },
+      hide(){},show({id}){assert.equal(id,'forward-count');shown++;},
+      close({id}){assert.equal(id,'forward-count');closed++;return Promise.resolve();},
+      executeScript(){return Promise.resolve();}
+    }}};
+    assert.equal(await A.ebirderCount('US-WA',year,intent),0);
+    assert.equal(shown,intent==='manual'?1:0,intent+' presentation intent');
+    assert.equal(closed,1,'only the owned window is closed');
+    assert.equal(removed,4,'all owned listeners are removed');
+    assert.deepEqual(app.state.errors,[]);
+    app.window.close();
+  }
+});
+
+test('F1838 hidden-only capture refuses immediate and message-based reveals but deliberate authentication still works',async t=>{
+  for(const allowReveal of [false,true]){
+    const app=await boot({sample:false,fetch:()=>[]});
+    t.after(()=>app.window.close());
+    const A=app.window.__app,handlers={};let shown=0,closed=0;
+    app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+      addListener(name,fn){handlers[name]=fn;return {remove(){}};},
+      openWebView(){return Promise.resolve({id:'forward-login'});},
+      hide(){},show(){shown++;},close(){closed++;return Promise.resolve();},
+      executeScript(){return Promise.resolve();}
+    }}};
+    const pending=A.captureEbird({kind:'identity',url:'https://ebird.org/profile',
+      buildInject:()=>'',allowReveal,showImmediately:true,revealAfterDelay:false,timeout:5000});
+    await waitFor(()=>handlers.messageFromWebview&&handlers.urlChangeEvent,'owned capture listeners');
+    await new Promise(resolve=>setTimeout(resolve,0));
+    handlers.messageFromWebview({id:'forward-login',detail:{__ebird:true,kind:'identity',needsLogin:true}});
+    handlers.messageFromWebview({id:'forward-login',detail:{__ebird:true,kind:'identity',ok:true,data:{name:'Synthetic owner'}}});
+    await pending;
+    assert.equal(shown,allowReveal?1:0);
+    assert.equal(closed,1);
+    app.window.close();
+  }
+});
+
 test('F1733 failed native counts respect the existing provider cooldown without caching unknown or blocking later zero recovery',async()=>{
   const year=String(new Date().getFullYear()),day=formatObsStamp(new Date()).slice(0,10);
   const app=await boot({report:'aba',sample:false,storage:{
@@ -96224,7 +96279,7 @@ async function majorChecklistFixture(options={}) {
       [point.lng-.15,point.lat-.15]
     ]]}}]};
   const app=await boot({report:options.report||'aba',sample:false,location:{...point,lat:point.lat+.1},
-    storage:{ebird_home_lat:String(point.lat),ebird_home_lng:String(point.lng)},
+    storage:{ebird_home_lat:String(point.lat),ebird_home_lng:String(point.lng),...options.storage},
     fetch:async url=>{
       if(/(?:tigerweb|geo\.statcan).+\/query/.test(url)) {
         if(state.boundaryFailed) return {__status:503};
@@ -97064,6 +97119,67 @@ test('F1615 F1619 retire local producers on temporary base changes before late r
       assert.equal(host.innerHTML,before);
     } finally {release();app.window.close();}
   }
+});
+
+for (const custom of [false,true])
+test('F1839 default regional Spuh and Recent acquire public checklists without legacy profile counties custom='+custom,async t=>{
+  const region={slug:'u-forward-washington',label:'Washington',place:'Washington',
+    lat:45.62,lng:-122.66,stateCode:'US-WA',tzStdOffset:-8,tzObservesDst:true};
+  let fixture;
+  fixture=await majorChecklistFixture({report:custom?region.slug:'wa',storage:{
+    bc_legacy_report_presets_v1:'off',
+    ...(custom?{ebird_custom_regions:JSON.stringify([region])}:{})
+  },patchSource(url){
+    const match=/product\/checklist\/view\/(S\d+)/.exec(url);
+    if(!match)return;
+    const row=fixture.rows.find(row=>row.subId===match[1]);
+    return {subId:row.subId,locId:row.locId,obsDt:row.isoObsDate,
+      obs:[{speciesCode:'loon',comments:'Possible Common Loon; identification uncertain.'}]};
+  }});
+  const {app,state,rows}=fixture,A=app.window.__app;
+  t.after(()=>app.window.close());
+  assert.equal(A.getReport().counties.length,0,'real default/custom profile is deliberately county-less');
+  const model=app.window.Spuh.createFromTaxonomy([
+    {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species'},
+    {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh'}
+  ]);
+  A.setSpuhModel(model);
+  const rejected=JSON.parse(JSON.stringify(rows[0]));
+  rejected.subId=rejected.subID='S183900';rejected.loc.isHotspot=false;
+  state.extra=[rejected];
+  const home=JSON.stringify(A.getHome()),scope=A.activeScope().cacheIdentity;
+  A.showSection('sec-spuhReportBtn',{load:false});
+  await A.LOADERS.spuhReportBtn.fn();
+  assert.equal(app.$('spuhReportResults').querySelectorAll('[data-spuh-report-id]').length,2);
+  assert.match(app.$('spuhReportStatus').textContent,/2\/2 public checklists checked/);
+  assert.match(app.$('spuhReportResults').textContent,/Possible Common Loon/);
+  assert.ok(!app.state.fetches.some(url=>url.includes('view/S183900')),'private place never reaches details');
+  A.showSection('sec-recentBtn',{load:false});
+  await A.LOADERS.recentBtn.fn();
+  assert.equal(app.$('recentResults').querySelectorAll('[data-recent-sub]').length,2);
+  assert.match(app.$('recentStatus').textContent,/public-place county sample/);
+  const feeds=app.state.fetches.filter(url=>/product\/lists\//.test(url));
+  assert.equal(feeds.length,1,'Spuh and Recent share the same completed bounded local sample');
+  assert.ok(feeds[0].includes('/lists/US-WA-011'),'foreign neighboring county is excluded');
+  assert.equal(JSON.stringify(A.getHome()),home);
+  assert.equal(A.activeScope().cacheIdentity,scope);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1839 default regional checklist acquisition failure remains incomplete rather than a verified empty answer',async t=>{
+  const {app,state}=await majorChecklistFixture({report:'wa',storage:{bc_legacy_report_presets_v1:'off'}});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  state.fail=true;
+  A.setSpuhModel(app.window.Spuh.createFromTaxonomy([
+    {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh'}
+  ]));
+  A.showSection('sec-spuhReportBtn',{load:false});await A.LOADERS.spuhReportBtn.fn();
+  assert.match(app.$('spuhReportStatus').textContent,/coverage incomplete/);
+  assert.equal(app.$('spuhReportResults').querySelector('[data-spuh-report-id]'),null);
+  A.showSection('sec-recentBtn',{load:false});await A.LOADERS.recentBtn.fn();
+  assert.match(app.$('recentStatus').textContent,/failed|partial coverage|incomplete/);
+  assert.deepEqual(app.state.errors,[]);
 });
 
 test('F1621/F1616/F1620 actual major-region county acquisition and qualified consumers preserve US Canada borders Year Life and warm reentry',async()=>{
