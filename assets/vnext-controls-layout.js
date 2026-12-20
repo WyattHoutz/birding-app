@@ -17,7 +17,10 @@ module.exports = async function vnextControlsLayout(scan) {
   function check(ok,message){if(!ok)throw new Error('F1830 F1835 F1836 '+message);}
   async function until(predicate,message) {
     const deadline=performance.now()+15000;
-    while(!predicate()){check(performance.now()<deadline,message);await frame();}
+    while(!predicate()){check(performance.now()<deadline,message+'; status='
+      +document.getElementById('spuhReportStatus').textContent+'; disabled='
+      +document.getElementById('spuhReportBtn').disabled+'; rows='
+      +document.querySelectorAll('[data-spuh-report-id]').length);await frame();}
   }
   window.fetch=function(request,options) {
     const url=String(request);
@@ -33,8 +36,10 @@ module.exports = async function vnextControlsLayout(scan) {
     return Promise.resolve({ok:true,status:200,json:async()=>body,text:async()=>JSON.stringify(body)});
   };
   try {
-    A.cancelStalledWork();A.setActiveReport('wa');A.setCountyView('');
+    A.cancelStalledWork();A.showMenu();A.setActiveReport('wa');A.setCountyView('');
     localStorage.setItem(A.homeKey('lat'),'47.75');localStorage.setItem(A.homeKey('lng'),'-122.16');
+    await frame();await frame();
+    A.fgWindowReset();A.fgSchedReset(Date.now());
     A.setSpuhModel(window.Spuh.createFromTaxonomy([
       {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species',order:'Gaviiformes'},
       {speciesCode:'yebloo',comName:'Yellow-billed Loon',sciName:'Gavia adamsii',category:'species',order:'Gaviiformes'},
