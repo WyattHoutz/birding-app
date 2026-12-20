@@ -31717,7 +31717,7 @@
         if (!state || !state.current()) return;
         function pills(id,label,values,value,set) {
           var host = $(id);
-          host.innerHTML = ToggleControls.group({id:id+'Pick',cls:'multipill',label:label,
+          host.innerHTML = ToggleControls.group({id:id+'Pick',cls:values.length>2?'multipill':'',label:label,
             options:values.map(function (option) {
               return {label:option[1],data:{value:option[0]},pressed:option[0] === value};
             })});

@@ -68,6 +68,7 @@ module.exports = async function vnextControlsLayout(scan) {
     check(document.querySelectorAll('#spuhReportTaxonomy a').length===2,'regional indexed links, not fallback');
     document.querySelector('#spuhReportOrigin [data-origin="find"]').click();
     check(!document.getElementById('spuhReportFind').hidden,'Find is visible');
+    check(document.querySelector('#spuhReportRange .twopill:not(.multipill)'),'Chase/All use the two-option control');
     document.querySelector('#spuhReportRange [data-value="all"]').click();
     section.querySelectorAll('details').forEach(details=>{details.open=true;});
     await frame();await frame();
