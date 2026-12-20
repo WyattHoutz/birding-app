@@ -4339,12 +4339,18 @@ const BOOTSTRAP = `
       var publicLoc={locId:'L183000',name:'Synthetic public park',isHotspot:true,
         latitude:home.lat,longitude:home.lng,countryCode:'US',
         subnational1Code:'US-WA',subnational2Code:'US-WA-033'};
-      var summaries=[0,1].map(function (i) {return {subId:'S183000'+i,
-        locId:publicLoc.locId,isoObsDate:stamp,numSpecies:1,loc:publicLoc};});
-      window.BirdLogic.planConvoyFeeds(A.getReport()).forEach(function (feed) {
-        A.seedEbirdCache(window.BirdLogic.requestUrl(feed),
-          feed.path.indexOf('US-WA-033')>=0?summaries:[]);
-      });
+      var summaries=['loon','grebes'].map(function (code,i) {return {subId:'S183000'+i,code:code};});
+      var birdList='<title>Bird List - Washington</title><div class="BirdList"><div class="BirdList-controls">'
+        +'<a aria-current="true" href="/region/US-WA/bird-list">0 All Years</a>'
+        +'<a aria-current="true" href="/region/US-WA/bird-list">Last Observed</a></div>'
+        +'<section><h3>Native and Naturalized (0)</h3></section><section><h3>Other</h3><ol>'
+        +summaries.map(function (row) {
+          return '<li id="'+row.code+'" class="BirdList-list-list-item">'
+            +'<div class="Obs-date"><a href="/checklist/'+row.subId+'"><time datetime="'+stamp+'"></time></a></div>'
+            +'<div class="Obs-location-name"><a href="/region/'+publicLoc.locId+'">Park</a></div></li>';
+        }).join('')+'</ol></section></div>';
+      A.seedEbirdCache('ref/hotspot/US-WA?fmt=json',[Object.assign({},publicLoc,
+        {lat:home.lat,lng:home.lng,locName:publicLoc.name})]);
       summaries.forEach(function (row,i) {
         A.seedChecklistView(row.subId,{subId:row.subId,locId:publicLoc.locId,
           obsDt:stamp,subnational1Code:'US-WA',obs:[i===0
@@ -4359,17 +4365,27 @@ const BOOTSTRAP = `
         {speciesCode:'clagre',comName:"Clark's Grebe",sciName:'Aechmophorus clarkii',category:'species'},
         {speciesCode:'grebes',comName:"Western/Clark's Grebe",sciName:'Aechmophorus occidentalis/clarkii',category:'slash'}
       ]));
+      var previousFetch=window.fetch;
+      window.fetch=function (request,options) {
+        return String(request)==='https://ebird.org/region/US-WA/bird-list'
+          ? Promise.resolve(new Response(birdList)) : previousFetch.call(this,request,options);
+      };
       try {
         await A.LOADERS.spuhReportBtn.fn();
+        var taxonomy=document.getElementById('spuhReportTaxonomy');
+        if (!summaries.every(function (row) {
+          return taxonomy.querySelector('a[href="https://ebird.org/checklist/'+row.subId+'"]');
+        })) throw new Error('Spuh report fixture missing regional Last Observed sources');
         if(host.querySelectorAll('[data-spuh-report-id]').length!==2) {
           throw new Error('Spuh report fixture did not qualify both comment and media evidence: '
             +document.getElementById('spuhReportStatus').textContent);
         }
+        taxonomy.querySelectorAll('details').forEach(function (details) {details.open=true;});
         host.querySelectorAll('details').forEach(function (details) {details.open=true;});
         await waitFor(function () {return host.querySelector('.spuhcandidatecard');},
           'actual possible-bird disclosure');
         markHost(host,label);
-      } finally {A.setSpuhModel(previousModel);}
+      } finally {window.fetch=previousFetch;A.setSpuhModel(previousModel);}
     } else if (at === 'cklBtn' || at === 'convoyBtn') {
       await preparePersonalFixture(A, document.defaultView,
         window.__SEED_BIRDLIST__.seenByReport.wa, [
