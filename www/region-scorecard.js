@@ -49,7 +49,7 @@
   }
 
   // Self-contained because the owned native reader embeds this function.
-  function parseAllYears(html) {
+  function parseAllYears(html, includeUncounted) {
     var out = { valid: false, evidenceComplete: false, declared: 0, rows: [],
       countingBasis: 'native-naturalized-provisional', source: {} };
     var doc;
@@ -112,6 +112,34 @@
     });
     out.valid = out.evidenceComplete = valid && out.rows.length === out.declared
       && out.declared === periods[0].count;
+    if (includeUncounted && out.valid) {
+      out.uncounted = [];
+      out.unreadable = 0;
+      function linkId(row, selector, pattern) {
+        var anchor = row.querySelector(selector);
+        if (!anchor) return '';
+        try {
+          var url = new URL(anchor.getAttribute('href'), 'https://ebird.org');
+          var match = url.origin === 'https://ebird.org' && pattern.exec(url.pathname);
+          return match ? match[1] : '';
+        } catch (error) { return ''; }
+      }
+      doc.querySelectorAll('.BirdList li.BirdList-list-list-item:not(.countable)').forEach(function (row) {
+        if (row.querySelector('.Sensitive-badge')) return;
+        var linked = linkId(row,'.Obs-species a[href*="/species/"]',/^\/species\/([a-z0-9]+)(?:\/|$)/);
+        var code = String(row.id || linked).toLowerCase();
+        var time = row.querySelector('.Obs-date time[datetime]');
+        var stamp = String(time && time.getAttribute('datetime') || '').trim().replace('T',' ');
+        if (!/^[a-z0-9]+$/.test(code) || linked && linked !== code
+            || !/^\d{4}-\d\d-\d\d(?:$| (?:[01]\d|2[0-3]):[0-5]\d\b)/.test(stamp)) {
+          out.unreadable++; return;
+        }
+        var locId = linkId(row,'.Obs-location-name a[href*="/region/"],.Obs-location-name a[href*="/hotspot/"]',
+          /^\/(?:region|hotspot)\/(L\d+)\/?$/);
+        out.uncounted.push({code:code,stamp:stamp.slice(0,16),locId:locId,
+          subId:locId ? linkId(row,'.Obs-date a[href*="/checklist/"]',/^\/checklist\/(S\d+)\/?$/) : ''});
+      });
+    }
     return out;
   }
   function allYearsValid(page, region, asOf) {

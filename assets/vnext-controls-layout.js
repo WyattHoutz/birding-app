@@ -24,9 +24,21 @@ module.exports = async function vnextControlsLayout(scan) {
   }
   window.fetch=function(request,options) {
     const url=String(request);
+    if (/ebird\.org\/region\/US-WA\/bird-list/.test(url)) {
+      const html=`<title>Bird List - Washington</title><div class="BirdList"><div class="BirdList-controls">
+        <a aria-current="true" href="/region/US-WA/bird-list">0 All Years</a>
+        <a aria-current="true" href="/region/US-WA/bird-list">Last Observed</a></div>
+        <section><h3>Native and Naturalized (0)</h3></section><section><h3>Other</h3><ol>
+        ${rows.map((r,i)=>`<li id="${i?'grebes':'loon'}" class="BirdList-list-list-item">
+          <div class="Obs-date"><a href="/checklist/${r.subId}"><time datetime="${stamp}"></time></a></div>
+          <div class="Obs-location-name"><a href="/region/${loc.locId}">Park</a></div></li>`).join('')}
+        </ol></section></div>`;
+      return Promise.resolve({ok:true,status:200,text:async()=>html});
+    }
     if(!/api\.ebird\.org/.test(url))return originalFetch.call(this,request,options);
     let body=[];
     if(/ref\/hotspot\/geo/.test(url)){body=directory;directoryReads++;}
+    if(/ref\/hotspot\/US-WA\?/.test(url))body=[{...loc,lat:loc.latitude,lng:loc.longitude,locName:loc.name}];
     if(/product\/lists\/US-WA-033/.test(url))body=rows;
     const match=/product\/checklist\/view\/(S183000[01])/.exec(url);
     if(match)body={subId:match[1],locId:loc.locId,obsDt:stamp,subnational1Code:'US-WA',
@@ -53,6 +65,10 @@ module.exports = async function vnextControlsLayout(scan) {
     section.querySelector('.refreshbtn').click();
     await until(()=>!document.getElementById('spuhReportBtn').disabled
       &&document.querySelectorAll('[data-spuh-report-id]').length===2,'real report load');
+    check(document.querySelectorAll('#spuhReportTaxonomy a').length===2,'regional indexed links, not fallback');
+    document.querySelector('#spuhReportOrigin [data-origin="find"]').click();
+    check(!document.getElementById('spuhReportFind').hidden,'Find is visible');
+    document.querySelector('#spuhReportRange [data-value="all"]').click();
     section.querySelectorAll('details').forEach(details=>{details.open=true;});
     await frame();await frame();
     const reportGeometry=scan('F1830 actual comment/media report, expanded taxonomy and candidates');
@@ -81,6 +97,9 @@ module.exports = async function vnextControlsLayout(scan) {
     check(contrasts.every(value=>value>=4.5),'solid number captions meet 4.5:1 despite stripe patterns');
     check(document.querySelector('#quickRadius [data-value="5"][aria-pressed="true"]'),'five-mile default');
     check(!document.querySelector('#quickOptions select'),'shared pills, not dropdowns');
+    check(document.querySelector('#quickRadius [data-value="closest"]')
+      &&document.querySelector('#quickRadius [data-value="chase"]')&&!document.getElementById('quickSort'),
+      'one Nearby range');
     const before=directoryReads;
     document.querySelector('#quickRadius [data-value="2"]').click();
     check(directoryReads===before,'distance pills do not acquire another directory');

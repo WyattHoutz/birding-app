@@ -348,7 +348,7 @@
       ]
     },
     "quickBtn": {
-      "introduction": "Nearby patches are active eBird hotspots around the place you choose. This menu lists the closest first; choose Unseen to focus on loaded places with confirmed birds you still need.",
+      "introduction": "Nearby patches are eBird hotspots around the place you choose. Every range shows the most species all-time first; Unseen focuses on loaded places with confirmed birds you still need.",
       "report": "## 🚶 Nearby Patches — Local hotspots and unseen targets",
       "summary": "Nearby hotspots, with an Unseen view for the closest places holding birds you still need.",
       "inputs": [
@@ -357,7 +357,7 @@
       ],
       "how": [
         "Pick the anchor — home, your current location, or a place you search for. Home is the default, which is what the Markdown report uses.",
-        "Closest / Species (all-time species count) and 1 / 2 / 3 / 5 / 10 mi / Full 32 km are pill controls over the same acquired directory. The default view is 5 mi; Full 32 km restores the whole scan without another request.",
+        "Closest selects up to ten nearest patches without a mile or Chase filter, then sorts them by species count. Mile ranges start at 1, 2, 3, 5, 8 and continue up to Chase. All restores the whole 32-km scan. Larger ranges have partial coverage; switching does not request another directory. The default view is 5 mi.",
         "A map pin's number is its visible list position. Color and solid/striped patterns encode labelled all-time species bands; exact counts remain on cards and accessible marker labels. Missing totals are Unknown, not zero.",
         "Unseen filters the loaded patches to places with confirmed unseen or explicit WATCH targets, using the same local species evidence as All. Seen-only and taxonomically unverified history do not qualify.",
         "The app initially shows 10 places; load more deliberately to check up to 10 additional places per click. Scrolling does not load another batch.",
@@ -470,12 +470,13 @@
       "report": null,
       "summary": "Commented or media-backed uncertain IDs, with source checklists and separately labelled possible birds.",
       "inputs": [
-        "owned selected-county checklist summaries, or the bounded local public-county sample for major regions",
+        "regional all-years Last Observed spuh and slash IDs matched to the eBird public hotspot directory, or a labelled recent checklist fallback",
         "official checklist details joined by exact checklist/location identity and observation time",
         "the existing verified spuh/slash taxonomy model"
       ],
       "how": [
-        "Discover public-hotspot checklists from the last seven days within Home's chase radius. Check up to eight details per deliberate batch; the checked/available counts describe the sample.",
+        "Start at bird sp. and browse orders, families and individual IDs. Last Observed is the latest regional report per ID, not a complete history. Dates may be older than seven days. The fallback samples recent public checklists from the last seven days.",
+        "Use Here, Home or Find as this report's origin. Chase uses your configured distance; All includes every distance in the acquired sample. Only public directory matches can be checked. Check up to eight details per batch; select an ID and check the next batch to prioritize it.",
         "All IDs / Spuhs / Slashes combine with Comments / Media / Comments-or-media, a minimum observation-comment length, bird code/name/comment search and clickable published order/family/taxon filters. Filtering reuses checked evidence without buying requests.",
         "Checklist-level notes never qualify a bird. Media counts are evidence of media, not licensed thumbnails; missing metadata stays unknown.",
         "Possible birds come from published taxonomy, load twenty at a time, and are not confirmed observations. Exact name/code matches in comments are separately labelled text mentions, not identifications."

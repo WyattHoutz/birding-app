@@ -2165,7 +2165,9 @@
     .richnessswatch { display: inline-block; width: 20px; height: 20px; border: 2px solid #000; background-color: var(--pin); flex: 0 0 auto; }
     #quickChoices button, #anchorChoices button { width: 100%; white-space: normal; overflow-wrap: anywhere; }
     #quickOptions label, #quickOptions select { max-width: 100%; min-width: 0; }
-    #quickSort, #quickRadius { max-width: 100%; min-width: 0; }
+    #quickRadius, #spuhReportFind input { max-width: 100%; min-width: 0; }
+    #spuhReportTaxonomy button, #spuhReportChoices button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    #spuhReportTaxonomy details { margin: 6px 0 6px 10px; }
     #quickOptions .sortpick { margin-left: 0; }
     .dest .rank { display: inline-flex; align-items: center; justify-content: center; width: calc(22px * var(--s)); height: calc(22px * var(--s)); border-radius: 999px; background: #e5484d; color: #fff; font-size: calc(12px * var(--s)); font-weight: 800; margin-right: 8px; vertical-align: middle; }
     .dest .name { vertical-align: middle; }
@@ -5078,14 +5080,22 @@
     <section class="panel">
       <h2>🧩 Spuh report</h2>
       <div class="row"><button id="spuhReportBtn">Load spuh report</button></div>
-      <p class="hint">Public checklists near Home. Possible birds and comment mentions are not confirmed identifications.</p>
+      <div id="spuhReportOrigin"></div>
+      <form class="row" id="spuhReportFind" hidden>
+        <input id="spuhReportPlace" type="search" aria-label="Find a place" placeholder="City, address or coordinates">
+        <button type="submit" class="secondary">Find</button>
+      </form>
+      <div id="spuhReportChoices"></div>
+      <div id="spuhReportLocation" class="status" role="status"></div>
+      <div id="spuhReportRange"></div>
+      <p class="hint">Browse Last Observed IDs, then check public checklists. Possible birds and mentions are not confirmed identifications.</p>
       <div id="spuhReportKinds"></div>
       <div id="spuhReportEvidence"></div>
       <div class="row">
         <label>Minimum comment characters <input id="spuhReportLength" type="number" min="1" value="1" inputmode="numeric"></label>
         <label>Bird code, name or comment <input id="spuhReportQuery" type="search" placeholder="loon, bird1, Western…"></label>
       </div>
-      <details><summary>Clickable taxonomy filter</summary><div id="spuhReportTaxonomy"></div></details>
+      <div id="spuhReportTaxonomy"></div>
       <div id="spuhReportStatus" class="status" role="status"></div>
       <div id="spuhReportResults"></div>
       <button id="spuhReportMore" hidden>Check next public checklists</button>
@@ -5112,10 +5122,9 @@
       <div id="quickChoices"></div>
       <div id="quickSpeciesScopeRow"></div>
       <div class="row" id="quickOptions">
-        <div id="quickSort"></div>
         <div id="quickRadius"></div>
       </div>
-      <div id="quickStatus" class="status">Hotspots within 5 mi of Home, closest first; filters use the same 32-km scan.</div>
+      <div id="quickStatus" class="status">Nearby hotspots by all-time species count · 32-km scan.</div>
       <div id="quickRichnessKey"></div>
       <p class="hint">Pins show all-time species counts, not recent sightings. ? means unknown.</p>
       <div id="quickMap"></div>
@@ -5905,7 +5914,7 @@
     "icon": "🧩",
     "title": "Spuh report",
     "subtitle": "Commented and media-backed uncertain IDs",
-    "needs": "county",
+    "needs": "geo",
     "group": "Bird alerts"
   },
   {
@@ -6442,7 +6451,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.54.1';
+      var APP_VERSION = '2.55.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -30735,6 +30744,7 @@
         return !!(report.isRarityTracker || report.generic || report.custom);
       }
       function localChecklistAnchor(button) {
+        if (button === 'spuhReportBtn' && _spuhReport) return _spuhReport.base;
         return button === 'recentBtn' && quickOrigin !== 'home'
           ? anchorPoint() : activeSavedBase();
       }
@@ -31568,6 +31578,129 @@
         return rows;
       }
       var _spuhReport = null;
+      async function regionalSpuhRows(state) {
+        var region = state.scope.effectiveRegion;
+        if (!/^[A-Z]{2}(?:-[A-Z0-9]+){0,2}$/.test(region)) return null;
+        var url = 'https://ebird.org/region/' + encodeURIComponent(region) + '/bird-list';
+        function valid(page) {
+          return window.BirdScorecard.allYearsValid(page,region,todayStr())
+            && Array.isArray(page.uncounted);
+        }
+        var page;
+        try {
+          page = window.BirdScorecard.parseAllYears(await fetchPublicHTML(url),true);
+          if (!valid(page)) throw new Error('Regional list unavailable.');
+        } catch (error) {
+          if (!state.current() || !ibAvail()) return null;
+          page = await captureEbird({kind:'spuhIndex',url:url,alive:state.current,
+            buildInject:function () { return buildScorecardAllYearsInject(region,true); },
+            allowReveal:false,revealAfterDelay:false,
+            onStatus:function (message) { if (state.current()) $('spuhReportStatus').textContent=message; }});
+        }
+        if (!state.current() || !valid(page)) return null;
+        var candidates = page.uncounted.filter(function (row) {
+          var at = surgeTimeValue(row.stamp);
+          return state.model.node(row.code) && at && at <= Date.now();
+        });
+        if (!candidates.length) return null;
+        state.index = candidates;
+        state.incomplete = !!page.unreadable;
+        $('spuhReportStatus').textContent='Matching Last Observed IDs to public hotspots…';
+        var directory = await ebird('ref/hotspot/'+encodeURIComponent(region)+'?fmt=json',false,false,false,state.work);
+        if (!state.current() || !Array.isArray(directory)) return null;
+        var places = new Map(), lists = new Map(), conflicts = new Set(), seenPlaces = new Set();
+        directory.forEach(function (place) {
+          if (!place || !/^L\d+$/.test(place.locId)) return;
+          if (seenPlaces.has(place.locId)) {places.delete(place.locId);return;}
+          seenPlaces.add(place.locId);
+          if (megaLocationPrivate(place) || !place.locName
+              || place.isHotspot === false || !megaHasCoordinates(place) || !BL.isPublicPlace(place.locName)) return;
+          places.set(place.locId,Object.assign({},place,{name:place.locName,isHotspot:true,
+            latitude:Number(place.lat),longitude:Number(place.lng)}));
+        });
+        candidates.forEach(function (row) {
+          var loc = places.get(row.locId), sub = row.subId;
+          if (!loc || !/^S\d+$/.test(sub)) return;
+          var list = lists.get(sub);
+          if (!list) {
+            list = {subId:sub,locId:row.locId,loc:loc,isoObsDate:row.stamp,codes:[]};
+            lists.set(sub,list);
+          }
+          if (list.locId !== row.locId || list.isoObsDate !== row.stamp) conflicts.add(sub);
+          else list.codes.push(row.code);
+        });
+        conflicts.forEach(function (sub) { lists.delete(sub); });
+        return Array.from(lists.values());
+      }
+      function spuhTaxonSelected(state,node) {
+        return (!state.taxon || node.code === state.taxon)
+          && (!state.order || (state.order==='__unknown__' ? !node.order : node.order===state.order))
+          && (!state.family || node.familySci === state.family);
+      }
+      function spuhPending(state) {
+        return state.summaries.filter(function (row) {
+          return !state.attempts.has(row.subId) && (!row.codes || row.codes.some(function (code) {
+            var node=state.model.node(code);
+            return spuhTaxonSelected(state,node) && (state.kind==='all' || node.category===state.kind);
+          }));
+        });
+      }
+      function filterSpuhDistance(state) {
+        state.summaries=state.acquired.filter(function (row) {
+          row._distMi=haversineMi(state.base.lat,state.base.lng,row.loc.latitude,row.loc.longitude);
+          return Number.isFinite(row._distMi) && (state.range==='all' || row._distMi<=chaseMaxMi());
+        });
+        state.visibleSubs=new Set(state.summaries.map(function (row) {return row.subId;}));
+      }
+      function spuhLocationControls(state) {
+        var choices=$('spuhReportChoices'), input=$('spuhReportPlace'), form=$('spuhReportFind');
+        var status=$('spuhReportLocation');
+        function choose(mode) {
+          var request=++state.request, query=input.value.trim();
+          function current() {return state.current() && request===state.request;}
+          function use(point) {
+            if (!current()) return;
+            if (!point) {status.textContent='Home not set. Choose Here or Find.';return;}
+            var missing=!state.base;
+            state.base=point;state.origin=mode;
+            form.hidden=true;choices.replaceChildren();
+            status.textContent=mode==='home'?savedBaseLabel():point.label;
+            controls();
+            if (missing || state.fallback && usesLocalChecklistSource()) return loadSpuhReport(state);
+            filterSpuhDistance(state);
+            renderSpuhReport();
+          }
+          choices.replaceChildren();
+          if (mode==='home') return use(activeSavedBase());
+          status.textContent='Finding location…';
+          return chooseSavedLocation(query,mode==='here',choices,current,use).then(function (result) {
+            if (current() && result===false) status.textContent='Select a place to apply the filter.';
+          }).catch(function (error) {
+            if (current()) status.textContent=netErr(error)+' · previous location retained';
+          });
+        }
+        function controls() {
+          var host=$('spuhReportOrigin');
+          host.innerHTML=ToggleControls.group({id:'spuhOriginPick',cls:'multipill',label:'Spuh report location',
+            options:anchorModeOptions().map(function (option) {
+              return {label:option.label,data:{origin:option.anchor},pressed:state.origin===option.anchor};
+            })});
+          host.querySelectorAll('[data-origin]').forEach(function (button) {
+            button.onclick=function () {
+              if (!state.current()) return;
+              state.request++;choices.replaceChildren();
+              form.hidden=button.dataset.origin!=='find';
+              if (!form.hidden) input.focus();
+              else choose(button.dataset.origin);
+            };
+          });
+        }
+        controls();
+        status.textContent=!state.base?'No location selected':state.origin==='home'?savedBaseLabel():state.base.label;
+        choices.replaceChildren();form.hidden=true;
+        input.oninput=function () {state.request++;choices.replaceChildren();};
+        form.onsubmit=function (event) {event.preventDefault();if (state.current() && input.value.trim()) choose('find');};
+      }
       function spuhReportMedia(obs) {
         var counts = obs && obs.mediaCounts;
         if (!counts || typeof counts !== 'object' || Array.isArray(counts)
@@ -31589,9 +31722,11 @@
               return {label:option[1],data:{value:option[0]},pressed:option[0] === value};
             })});
           host.querySelectorAll('[data-value]').forEach(function (button) {
-            button.onclick = function () {set(button.dataset.value);renderSpuhReport();};
+            button.onclick = function () {if (state.current()) {set(button.dataset.value);renderSpuhReport();}};
           });
         }
+        pills('spuhReportRange','Distance',[['chase','Chase ('+chaseMaxMi()+' mi)'],['all','All']],
+          state.range,function (v) {state.range=v;filterSpuhDistance(state);});
         pills('spuhReportKinds','Identification type',[['all','All IDs'],['spuh','Spuhs'],['slash','Slashes']],
           state.kind,function (v) {state.kind=v;});
         pills('spuhReportEvidence','Observation evidence',[['either','Comments or media'],['comments','Comments'],['media','Media']],
@@ -31602,12 +31737,11 @@
           var comment = entry.comment.trim().length >= min, media = entry.media && entry.media.total > 0;
           return (state.kind === 'all' || entry.node.category === state.kind)
             && (state.evidence === 'comments' ? comment : state.evidence === 'media' ? media : comment || media)
-            && (!state.taxon || entry.node.code === state.taxon)
-            && (!state.order || (state.order==='__unknown__' ? !entry.node.order : entry.node.order===state.order))
-            && (!state.family || entry.node.familySci === state.family)
+            && state.visibleSubs.has(entry.sub) && spuhTaxonSelected(state,entry.node)
             && (!query || [entry.node.code,entry.node.name,entry.comment].join(' ').toLowerCase().includes(query));
         });
         var taxonomy = $('spuhReportTaxonomy');
+        var expanded=new Set(Array.from(taxonomy.querySelectorAll('details[open]'),function (d) {return d.dataset.group;}));
         taxonomy.replaceChildren();
         function choice(host,label,selected,select) {
           var button = document.createElement('button');
@@ -31615,33 +31749,67 @@
           button.setAttribute('aria-pressed',String(selected));
           button.onclick=function () {select();renderSpuhReport();};host.appendChild(button);
         }
-        choice(taxonomy,'All taxonomy',!state.order&&!state.family&&!state.taxon,function () {
+        choice(taxonomy,'bird sp. · All taxonomy',!state.order&&!state.family&&!state.taxon,function () {
           state.order=state.family=state.taxon='';
         });
-        var orders = new Map();
-        state.entries.forEach(function (entry) {
-          var order = entry.node.order || 'Unspecified order';
+        var orders = new Map(), sources=new Map();
+        function addNode(node) {
+          var order = node.order || 'Unspecified order';
           if (!orders.has(order)) orders.set(order,new Map());
-          orders.get(order).set(entry.node.code,entry.node);
+          orders.get(order).set(node.code,node);
+        }
+        state.summaries.forEach(function (row) {
+          (row.codes||[]).forEach(function (code) {sources.set(code,row);addNode(state.model.node(code));});
         });
+        var unavailable=new Map();
+        state.index.forEach(function (item) {
+          if (!state.qualified.has(item.code)) {
+            unavailable.set(item.code,item);
+            addNode(state.model.node(item.code));
+          }
+        });
+        state.entries.forEach(function (entry) {
+          if (state.visibleSubs.has(entry.sub)) addNode(entry.node);
+        });
+        function branch(host,key,name) {
+          var details=document.createElement('details'), summary=document.createElement('summary');
+          details.dataset.group=key;details.open=expanded.has(key);
+          summary.textContent=name;details.appendChild(summary);host.appendChild(details);
+          return details;
+        }
         orders.forEach(function (nodes,order) {
           var orderValue=order==='Unspecified order'?'__unknown__':order;
-          var details=document.createElement('details'), summary=document.createElement('summary');
-          summary.textContent=order;details.appendChild(summary);taxonomy.appendChild(details);
+          var details=branch(taxonomy,order,order+' ('+nodes.size+')');
           choice(details,'All '+order,state.order===orderValue&&!state.taxon&&!state.family,function () {
             state.order=orderValue;state.family=state.taxon='';
           });
-          var families=new Set();
+          var families=new Map();
           nodes.forEach(function (node) {
+            var host=details;
             if(node.familySci&&!families.has(node.familySci)) {
-              families.add(node.familySci);
-              choice(details,node.familyCom||node.familySci,state.family===node.familySci,function () {
+              var family=branch(details,order+'/'+node.familySci,node.familyCom||node.familySci);
+              families.set(node.familySci,family);
+              choice(family,'All '+(node.familyCom||node.familySci),state.family===node.familySci,function () {
                 state.order='';state.taxon='';state.family=node.familySci;
               });
             }
-            choice(details,node.name,state.taxon===node.code,function () {
+            if (node.familySci) host=families.get(node.familySci);
+            var item=document.createElement('div');host.appendChild(item);
+            choice(item,node.name,state.taxon===node.code,function () {
               state.order=state.family='';state.taxon=node.code;
             });
+            var source=sources.get(node.code);
+            if (source && state.attempts.get(source.subId)==='unavailable') {
+              item.append(' · '+source.isoObsDate.slice(0,10)+' · details unavailable');
+            } else if (source) {
+              var link=document.createElement('a');
+              link.href='https://ebird.org/checklist/'+source.subId;
+              link.target='_blank';link.rel='noopener noreferrer';
+              link.textContent=source.isoObsDate.slice(0,10)+' · '+source._distMi.toFixed(1)+' mi';
+              item.append(' ',link,' · '+(state.attempts.get(source.subId)||'unchecked'));
+            } else if (unavailable.has(node.code)) {
+              item.append(' · '+unavailable.get(node.code).stamp.slice(0,10)+' · public location unavailable');
+            }
           });
         });
         var root=$('spuhReportResults');
@@ -31655,7 +31823,8 @@
             + '<details class="reportCandidates" data-code="'+esc(entry.node.code)+'"><summary>Possible birds — taxonomy, not observations</summary><div></div></details>'
             + '<details><summary>Birds mentioned in comments — not identifications</summary><p>'
             + esc(entry.mentions.join(', ')||'No exact bird name/code mentions found.')+'</p></details>'
-            + '<p><a href="https://ebird.org/checklist/'+esc(entry.sub)+'" target="_blank" rel="noopener noreferrer">Open source checklist</a></p></article>';
+            + '<p>'+esc(entry.row.isoObsDate.slice(0,10))+' · '+esc(entry.row.loc.name||entry.row.loc.locName)
+            +' · '+entry.row._distMi.toFixed(1)+' mi · <a href="https://ebird.org/checklist/'+esc(entry.sub)+'" target="_blank" rel="noopener noreferrer">Open source checklist</a></p></article>';
         }).join('');
         root.querySelectorAll('.reportCandidates').forEach(function (details) {
           var offset=0, candidates=state.model.candidates(details.dataset.code), host=details.querySelector('div');
@@ -31680,34 +31849,48 @@
           };
         });
         var coverage=state.incomplete?' · coverage incomplete':'';
-        $('spuhReportStatus').textContent=visible.length+' matching observations · '+state.checked+'/'+state.summaries.length
-          +' public checklists checked'+(state.failed?' · '+state.failed+' details unavailable':'')
-          +(state.loading?' · checking…':' · bounded sample, not exhaustive')+coverage;
-        $('spuhReportMore').hidden=state.offset>=state.summaries.length;
+        var checked=0,failed=0;
+        state.visibleSubs.forEach(function (sub) {
+          var result=state.attempts.get(sub);
+          if (result && result!=='checking') checked++;
+          if (result==='unavailable') failed++;
+        });
+        $('spuhReportStatus').textContent=(state.fallback?'Last Observed unavailable or no usable IDs · recent sample · '
+          : 'Last Observed · '+state.index.length+' regional IDs · ')+visible.length+' matching observations · '+checked+'/'+state.summaries.length
+          +' public checklists checked'+(failed?' · '+failed+' details unavailable':'')
+          +(state.loading?' · checking…':' · bounded sample, not exhaustive')+coverage
+          +(state.acquired.length>state.summaries.length?' · '+(state.acquired.length-state.summaries.length)
+            +' outside Chase — choose All to include them':'');
+        $('spuhReportMore').hidden=!spuhPending(state).length;
         $('spuhReportMore').disabled=state.loading;
       }
       async function checkSpuhReportBatch(state) {
         if(!state.current()||state.loading)return;
+        var batch=spuhPending(state).slice(0,CKL_EVID_MAX);
+        batch.forEach(function (row) {state.attempts.set(row.subId,'checking');});
         state.loading=true;renderSpuhReport();
-        var batch=state.summaries.slice(state.offset,state.offset+CKL_EVID_MAX);
-        state.offset+=batch.length;
         await pool(batch,CKL_EVID_CONC,async function (summary) {
-          var sub=summary.subId||summary.subID, detail=await checklistView(sub,false,state.work);
+          if (!state.current()) return;
+          var sub=summary.subId, detail=await checklistView(sub,false,state.work);
           if(!state.current())return;
-          state.checked++;
           var loc=detail&&detail.loc, expected=summary.loc||{};
           if(!detail||detail.subId!==sub||detail.locId!==summary.locId||!Array.isArray(detail.obs)
-              ||String(detail.obsDt||'').slice(0,16)!==String(summary.isoObsDate||summary.obsDt||'').slice(0,16)
-              ||megaLocationPrivate(detail)||sourceCoordinatesWithheld(detail)
-              ||loc&&(megaLocationPrivate(loc)||sourceCoordinatesWithheld(loc)
+              ||!surgeTimeValue(detail.obsDt)||surgeTimeValue(detail.obsDt)>Date.now()
+              ||String(detail.obsDt).replace('T',' ').slice(0,summary.isoObsDate.length)!==summary.isoObsDate
+              ||megaLocationPrivate(detail)||sourceCoordinatesWithheld(detail)||detail.isHotspot===false
+              ||loc&&(megaLocationPrivate(loc)||sourceCoordinatesWithheld(loc)||loc.isHotspot===false
                 ||loc.locId&&loc.locId!==summary.locId
+                ||loc.lat!=null&&loc.lat!==expected.latitude
+                ||loc.lng!=null&&loc.lng!==expected.longitude
                 ||loc.latitude!=null&&loc.latitude!==expected.latitude
                 ||loc.longitude!=null&&loc.longitude!==expected.longitude)
               ||!checklistScopeEvidence([Object.assign({},summary,detail,
                 {loc:Object.assign({},expected,loc||{})})],state.scope).rows.length) {
-            state.failed++;state.incomplete=true;return;
+            state.attempts.set(sub,'unavailable');state.incomplete=true;return;
           }
+          state.attempts.set(sub,'checked');
           detail.obs.forEach(function (obs,index) {
+            if (!obs || summary.codes && !summary.codes.includes(obs.speciesCode)) return;
             var node=state.model.node(obs.speciesCode), comment=typeof obs.comments==='string'?obs.comments:'';
             var media=spuhReportMedia(obs);
             if(!node||!['spuh','slash'].includes(node.category)||megaLocationPrivate(obs)
@@ -31720,46 +31903,82 @@
             }).map(function (bird) {return bird.name;});
             var id=sub+':'+(obs.obsId||index);
             if(!state.entries.some(function (entry) {return entry.id===id;}))
-              state.entries.push({id:id,sub:sub,node:node,comment:comment,media:media,mentions:mentions});
+              state.entries.push({id:id,sub:sub,row:summary,node:node,comment:comment,media:media,mentions:mentions});
           });
           renderSpuhReport();
         });
-        if(state.current()){state.loading=false;renderSpuhReport();}
+        if(state.current()){
+          state.loading=false;renderSpuhReport();
+          dbg('info','Spuh report · '+$('spuhReportStatus').textContent);
+        }
       }
-      async function loadSpuhReport() {
-        if(_spuhReport&&_spuhReport.current()&&_spuhReport.loading)return;
-        var scope=activeScope(), base=activeSavedBase(), work=navWork('Spuh report','sec-spuhReportBtn');
-        var owner=surgeRetainedContext(), state={scope:scope,work:work,kind:'all',evidence:'either',
-          order:'',family:'',taxon:'',entries:[],summaries:[],offset:0,checked:0,failed:0,loading:false};
+      async function loadSpuhReport(reanchor) {
+        var prior=_spuhReport && _spuhReport.current() ? _spuhReport : null;
+        if(prior && prior.loading && reanchor!==prior)return;
+        var scope=activeScope(), base=prior && prior.origin!=='home'?prior.base:activeSavedBase(), work=navWork('Spuh report','sec-spuhReportBtn');
+        var owner=surgeRetainedContext(), state={scope:scope,work:work,base:base,request:0,
+          origin:prior?prior.origin:'home',range:prior?prior.range:'chase',
+          kind:prior?prior.kind:'all',evidence:prior?prior.evidence:'either',
+          order:'',family:'',taxon:'',entries:[],summaries:[],index:[],qualified:new Set(),
+          attempts:new Map(),visibleSubs:new Set(),loading:false};
         state.current=function () {return _spuhReport===state&&scopeCurrent(scope)
           &&owner===surgeRetainedContext()&&workCurrent(work);};
         _spuhReport=state;
         scopeTransitionOwner('spuhReportBtn',scope);
         $('spuhReportStatus').textContent='Loading public checklist and taxonomy evidence…';
         $('spuhReportResults').replaceChildren();$('spuhReportMore').hidden=true;
-        if(!base||!getKey()){$('spuhReportStatus').textContent='Set Home and an eBird API key first.';return;}
+        ['Taxonomy','Origin','Range','Kinds','Evidence','Choices','Location'].forEach(function (id) {
+          $('spuhReport'+id).replaceChildren();
+        });
+        $('spuhReportFind').hidden=true;
+        $('spuhReportLength').oninput=$('spuhReportQuery').oninput=null;
+        if(!getKey()){$('spuhReportStatus').textContent='Set an eBird API key first.';return;}
         $('spuhReportBtn').disabled=true;
         state.loading=true;
         try {
-          var local=usesLocalChecklistSource()?localChecklistWork('spuhReportBtn'):null;
-          var loaded=await Promise.all([loadSpuhModel(),ensurePatchScope(scope).then(function () {
-            return local?localChecklistRows(local):recentLists(true,work);
-          })]);
+          var loaded=await Promise.all([loadSpuhModel(),ensurePatchScope(scope)]);
           if(!state.current())return;
           state.model=loaded[0];
-          var evidence=checklistScopeEvidence(loaded[1],scope);
-          state.incomplete=evidence.incomplete;
+          var rows=base ? await regionalSpuhRows(state).catch(function () {
+            dbg('warn','Spuh report: Last Observed or public directory unavailable.');return null;
+          }) : null;
+          if(!state.current())return;
+          state.fallback=!rows && !state.index.length;
+          if (!rows && state.index.length) rows=[];
+          if (!rows) {
+            if (base) $('spuhReportStatus').textContent='Last Observed unavailable or no usable IDs · checking recent public sample…';
+            var local=usesLocalChecklistSource()?localChecklistWork('spuhReportBtn'):null;
+            rows=base ? await (local?localChecklistRows(local):recentLists(true,work)) : [];
+          }
+          if(!state.current())return;
+          var evidence=checklistScopeEvidence(rows,scope);
+          state.incomplete=state.incomplete||state.fallback||evidence.incomplete;
           var unique=new Set(), cutoff=Date.now()-7*86400000;
-          state.summaries=BL.recentChecklistRows(evidence.rows,base,'recent').filter(function (row) {
+          state.acquired=evidence.rows.filter(function (row) {
             var sub=row.subId||row.subID, loc=row.loc||{}, at=surgeTimeValue(row.isoObsDate||row.obsDt);
             if(!/^S\d+$/.test(sub)||unique.has(sub)||loc.isHotspot!==true||megaLocationPrivate(row)
                 ||megaLocationPrivate(loc)||!BL.isPublicPlace(loc.name||loc.locName)
-                ||!at||at<cutoff||at>Date.now()||row._distMi==null||row._distMi>chaseMaxMi())return false;
+                ||sourceCoordinatesWithheld(row)||sourceCoordinatesWithheld(loc)
+                ||!megaHasCoordinates({lat:loc.latitude,lng:loc.longitude})
+                ||!at||state.fallback&&at<cutoff||at>Date.now())return false;
             unique.add(sub);return true;
-          });
+          }).map(function (row) {
+            (row.codes||[]).forEach(function (code) {state.qualified.add(code);});
+            return Object.assign({},row,{subId:row.subId||row.subID,
+              isoObsDate:String(row.isoObsDate||row.obsDt).replace('T',' ').slice(0,16)});
+          }).sort(function (a,b) {return b.isoObsDate.localeCompare(a.isoObsDate)||a.subId.localeCompare(b.subId);});
+          if (state.index.length>state.qualified.size) state.incomplete=true;
+          dbg('info','Spuh report · '+(state.fallback?'recent fallback':'Last Observed')
+            +' · '+state.index.length+' uncertain IDs · '+state.acquired.length+' eligible public checklists');
+          spuhLocationControls(state);
+          if (!base) {
+            $('spuhReportStatus').textContent='Choose Here or Find, or set Home to measure distance.';
+            return;
+          }
           $('spuhReportLength').oninput=$('spuhReportQuery').oninput=renderSpuhReport;
           $('spuhReportMore').onclick=function () {return checkSpuhReportBatch(state);};
           state.loading=false;
+          filterSpuhDistance(state);
           await checkSpuhReportBatch(state);
         } catch(error) {
           if(state.current())$('spuhReportStatus').textContent='Spuh report unavailable: '+netErr(error);
@@ -34496,25 +34715,26 @@
           }).join('') + '</div>';
       }
       function renderQuickChoices() {
-        [['quickSort','near',[['near','Closest'],['species','Species']]],
-          ['quickRadius','5',[['1','1 mi'],['2','2 mi'],['3','3 mi'],['5','5 mi'],['10','10 mi'],['','Full 32 km']]]]
-          .forEach(function (control) {
-            var host = $(control[0]);
-            if (host.value == null) host.value = control[1];
-            host.innerHTML = ToggleControls.group({id:control[0]+'Pick',
-              cls:control[0]==='quickSort'?'':'multipill',
-              label:control[0] === 'quickSort' ? 'Order Nearby patches' : 'Distance from selected place',
-              options:control[2].map(function (option) {
-                return {label:option[1],data:{value:option[0]},pressed:host.value === option[0]};
-              })});
-            host.querySelectorAll('[data-value]').forEach(function (button) {
-              button.onclick = function () {
-                host.value = button.getAttribute('data-value');
-                renderQuickChoices();
-                host.dispatchEvent(new Event('change',{bubbles:true}));
-              };
-            });
-          });
+        var host = $('quickRadius'), chase = chaseMaxMi(), options = [['closest','Closest']];
+        for (var a = 1, b = 2; a < chase;) {
+          options.push([String(a), a + ' mi']);
+          var next = a + b;
+          a = b; b = next;
+        }
+        options.push(['chase','Chase (' + chase + ' mi)'],['','All']);
+        if (!options.some(function (option) { return option[0] === host.value; }))
+          host.value = chase > 5 ? '5' : 'chase';
+        host.innerHTML = ToggleControls.group({id:'quickRadiusPick',cls:'multipill',
+          label:'Distance from selected place', options:options.map(function (option) {
+            return {label:option[1],data:{value:option[0]},pressed:host.value === option[0]};
+          })});
+        host.querySelectorAll('[data-value]').forEach(function (button) {
+          button.onclick = function () {
+            host.value = button.dataset.value;
+            renderQuickChoices();
+            host.dispatchEvent(new Event('change',{bubbles:true}));
+          };
+        });
       }
       // Quick outing ranks all-time-rich hotspots, so its local evidence must
       // be wider than the 3-day "what is here today" correction used by chase
@@ -34571,12 +34791,15 @@
       var _quickSpeciesScope = 'all';
       function quickStatusText(rows, anchor, freshness) {
         rows = rows || [];
+        var range = $('quickRadius').value;
+        var radius = range === 'chase' ? chaseMaxMi() : Number(range);
         return rows.length + ' hotspot' + (rows.length === 1 ? '' : 's')
           + ' near '
           + ((anchor && anchor.label) || 'the selected place')
           + ' \u00b7 ' + QUICK_OUTING_SCAN_KM + '-km scan'
-          + ($('quickRadius').value ? ' · within ' + $('quickRadius').value + ' mi' : '')
-          + ($('quickSort').value === 'species' ? ' · most species all-time' : ' · closest first')
+          + (range === 'closest' ? ' · up to 10 nearest' : radius ? ' · within ' + radius + ' mi' : ' · all scanned')
+          + (radius * BL.CONST.KM_PER_MI > QUICK_OUTING_SCAN_KM ? ' (partial range)' : '')
+          + ' · most species all-time'
           + (freshness || (' \u00b7 updated ' + nowTime()));
       }
       function renderQuickSpeciesScope() {
@@ -35102,10 +35325,12 @@
             [{ name: a.name, lat: a.lat, lng: a.lng }], scopeOwner);
           var originalFreshness = freshness;
           options.onchange = function () { if (current()) paint(hs, originalFreshness); };
-          var radius = Number($('quickRadius').value);
+          var range = $('quickRadius').value;
+          var radius = range === 'chase' ? chaseMaxMi() : Number(range);
           var qualifiedCount = top.length;
-          if (radius) top = top.filter(function (h) { return h.dist <= radius; });
-          if ($('quickSort').value === 'species') top.sort(function (x,y) {
+          if (range === 'closest') top = top.slice(0,10);
+          else if (radius) top = top.filter(function (h) { return h.dist <= radius; });
+          top.sort(function (x,y) {
             return (y.n == null ? -1 : y.n) - (x.n == null ? -1 : x.n) || x.dist - y.dist;
           });
           freshness = (freshness || '') + coverage;
@@ -53329,14 +53554,15 @@
         return window.BirdScorecard.allYearsValid(page, region, todayStr())
           && page.taxonomyEdition === taxonomyEdition() ? page : null;
       }
-      function buildScorecardAllYearsInject(region) {
+      function buildScorecardAllYearsInject(region, spuh) {
         return '(function(){try{var parse=' + window.BirdScorecard.parseAllYears.toString() + ';'
-          + 'var H=document.documentElement?document.documentElement.outerHTML:"";var R=parse(H);'
+          + 'var H=document.documentElement?document.documentElement.outerHTML:"";var R=parse(H,' + !!spuh + ');'
           + 'var U=new URL(location.href),want=' + JSON.stringify(region) + ';'
           + 'var onPage=U.origin==="https://ebird.org"&&decodeURIComponent(U.pathname).replace(/\\/+$/,"")'
           + '==="/region/"+want+"/bird-list"&&!Array.from(U.searchParams.keys()).some(function(k){return k!=="rank";})'
           + '&&U.searchParams.getAll("rank").length<=1&&(!U.searchParams.has("rank")||U.searchParams.get("rank")==="mrec");'
-          + 'var M={detail:{__ebird:true,kind:"scorecardAllYears",ok:!!(onPage&&R.valid&&R.source.region===want),data:R}};'
+          + 'var M={detail:{__ebird:true,kind:"' + (spuh ? 'spuhIndex' : 'scorecardAllYears')
+          + '",ok:!!(onPage&&R.valid&&R.source.region===want),data:R}};'
           + 'if(window.mobileApp&&typeof window.mobileApp.postMessage==="function")window.mobileApp.postMessage(M);'
           + 'else{var h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.messageHandler;'
           + 'if(h&&typeof h.postMessage==="function")h.postMessage(M);}}catch(e){}})();';
@@ -63189,7 +63415,7 @@
         coldBtn:    { fn: function () { return runColdPatchScan({ force: takeForce() }); }, needsKey: true, needsAnchor: true, scopeTransition: 'observations' },
         cklBtn:     { fn: loadChecklists,   needsKey: true, scopeTransition: 'observations' },
         recentBtn:  { fn: loadRecentChecklists, needsKey: true, needsAnchor: true, scopeTransition: 'observations' },
-        spuhReportBtn: { fn: loadSpuhReport, needsKey: true, needsAnchor: true, scopeTransition: 'observations' },
+        spuhReportBtn: { fn: loadSpuhReport, needsKey: true, scopeTransition: 'observations' },
         convoyBtn:  { fn: loadConvoys,      needsKey: true, scopeTransition: 'observations' },
         favResults: { fn: loadFavs, needsKey: false, scopeTransition: 'observations' },
         easyBtn:    { fn: loadEasyMisses,  needsKey: true, retryOnFailure: true, personalTargets: true, scopeTransition: 'year-list' },
@@ -63216,6 +63442,14 @@
       }
       function clearScopeTransitionSection(section, status) {
         if (!section) return;
+        if (section.id === 'sec-spuhReportBtn') {
+          _spuhReport=null;
+          $('spuhReportTaxonomy').replaceChildren();
+          $('spuhReportChoices').replaceChildren();
+          $('spuhReportMore').hidden=true;
+          $('spuhReportBtn').disabled=false;
+          $('spuhReportStatus').textContent='';
+        }
         if (section.id === 'sec-easyBtn' && $('easyCommonMore')) $('easyCommonMore').hidden = true;
         [].slice.call(section.querySelectorAll('[id]')).filter(function (el) {
           return /(results|list|map|summary)$/i.test(el.id || '');
@@ -66890,6 +67124,10 @@
         if (id === 'sec-recentBtn'
             && _recentChecklistLocation !== recentChecklistLocationIdentity()) {
           _autoLoaded[id] = false;
+        }
+        if (fromId !== id && (id === 'sec-spuhReportBtn' || id === 'sec-quickBtn')) {
+        // Both sections bind their filters to navigation-owned work.
+        _autoLoaded[id] = false;
         }
         if (id === 'coldPanel' && (_coldPatchLocation !== coldLocationIdentity()
             || _coldRendered && !hotspotResultCurrent(_coldRendered))) {
