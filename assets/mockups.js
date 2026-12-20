@@ -4334,7 +4334,8 @@ const BOOTSTRAP = `
     }
     if (!spec.preserveHost) host.innerHTML = '';
     if (at === 'spuhReportBtn') {
-      var previousModel=A.spuhModel(), home=A.getHome(), stamp=A.todayStr()+' 08:00';
+      var previousModel=A.spuhModel(), home=A.getHome(),
+        stamp=new Date(Date.now()-86400000).toISOString().slice(0,10)+' 08:00';
       var publicLoc={locId:'L183000',name:'Synthetic public park',isHotspot:true,
         latitude:home.lat,longitude:home.lng,countryCode:'US',
         subnational1Code:'US-WA',subnational2Code:'US-WA-033'};

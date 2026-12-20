@@ -7,7 +7,7 @@ module.exports = async function vnextControlsLayout(scan) {
   const saved=new Map(Object.keys(localStorage).map(key=>[key,localStorage.getItem(key)]));
   const loc={locId:'L183000',name:'Synthetic public park',latitude:47.75,longitude:-122.16,
     isHotspot:true,countryCode:'US',subnational1Code:'US-WA',subnational2Code:'US-WA-033'};
-  const stamp=A.todayStr()+' 08:00', rows=[0,1].map(i=>({
+  const stamp=new Date(Date.now()-86400000).toISOString().slice(0,10)+' 08:00', rows=[0,1].map(i=>({
     subId:'S183000'+i,locId:loc.locId,isoObsDate:stamp,numSpecies:1,loc}));
   const totals=[0,15,50,100,150,200,250,300,400,500,600,null];
   const directory=totals.map((total,i)=>({locId:'L183100'+i,locName:'Synthetic public patch '+i,
