@@ -348,25 +348,27 @@
       ]
     },
     "quickBtn": {
-      "introduction": "Nearby patches are eBird hotspots around the place you choose. Every range shows the most species all-time first; Unseen focuses on loaded places with confirmed birds you still need.",
+      "introduction": "Nearby patches are public eBird hotspots near your chosen place or across your selected area. Every range shows the most species all-time first; Unseen looks for places with confirmed birds you still need.",
       "report": "## 🚶 Nearby Patches — Local hotspots and unseen targets",
-      "summary": "Nearby hotspots, with an Unseen view for the closest places holding birds you still need.",
+      "summary": "Rank public hotspots by all-time species count, or find patches with confirmed unseen birds and WATCH targets.",
       "inputs": [
-        "ref/hotspot/geo around the chosen anchor",
-        "an on-device fallback owned by the report, exact anchor coordinates, 32 km request radius and 30-day source window"
+        "eBird's public hotspot directories for wider ranges, All and regional leaders",
+        "a local 32-km scan around your chosen place, widened on demand in ABA and Lower 48"
       ],
       "how": [
         "Pick the anchor — home, your current location, or a place you search for. Home is the default, which is what the Markdown report uses.",
-        "Closest selects up to ten nearest patches without a mile or Chase filter, then sorts them by species count. Mile ranges start at 1, 2, 3, 5, 8 and continue up to Chase. All restores the whole 32-km scan. Larger ranges have partial coverage; switching does not request another directory. The default view is 5 mi.",
-        "A map pin's number is its visible list position. Color and solid/striped patterns encode labelled all-time species bands; exact counts remain on cards and accessible marker labels. Missing totals are Unknown, not zero.",
+        "Distance All ranks public hotspots across the selected state, province or county. Wider mile ranges use the same directory. Distances are straight-line miles from your chosen place, not driving distances.",
+        "Closest selects up to ten nearest scanned patches without a mile or Chase filter, then sorts them by species count. Mile ranges start at 1, 2, 3, 5, 8 and continue past Chase. The default view is 5 mi.",
+        "In ABA and Lower 48, Max reaches eBird's 500 km distance limit. A warning also appears when Chase reaches this limit. Top in ABA or Top in Lower 48 instead ranks up to 100 verified public hotspots with known totals across the region. This downloads country directories on demand (about 9 MB for ABA). Missing directories prevent a regional ranking.",
+        "Card and map numbers match the visible list position. Color and solid/striped patterns encode labelled all-time species bands; exact counts remain on cards and accessible marker labels. A dashed outline means Unknown, not zero.",
         "Unseen filters the loaded patches to places with confirmed unseen or explicit WATCH targets, using the same local species evidence as All. Seen-only and taxonomically unverified history do not qualify.",
-        "The app initially shows 10 places; load more deliberately to check up to 10 additional places per click. Scrolling does not load another batch.",
+        "The app initially shows 10 places. Unseen automatically checks up to 20 more ranked patches to find ten matches within the selected results. Load more checks up to 10 additional places per click. Scrolling does not load another batch.",
         "The archived Markdown report retains its five-mile, closest-ten snapshot rather than the app's interactive scan and filter.",
         "In All mode, a hotspot already present in Today's patches reuses that section's scored unseen rows; otherwise the card hydrates unseen and seen species from the place's last 30 days, with the wider local-history window labelled and each row keeping its report date.",
-        "A successful directory read replaces the matching on-device fallback. An unavailable refresh retains that exact anchor's cached cards and says so in text."
+        "The local scan can show cached results for the same anchor if a refresh fails. Distance All uses the regional reference cache where supported; a failed regional request never substitutes a local scan."
       ],
       "limits": [
-        "Unseen describes targets found among loaded patches, not an exhaustive search of every acquired place. Load more to check the remaining places.",
+        "Unseen can stop short of ten if the selected results run out, evidence is incomplete or the automatic search pauses. Load more checks remaining places without changing the range.",
         "Public hotspot evidence does not grant access to private or restricted land. Existing access, crossing/ferry classifications and separate chase/alert settings are unchanged.",
         "In the app the origin is yours to choose, so the rows can differ from the Markdown report, which can only ever rank from a fixed anchor.",
         "The map contains exactly the places currently visible in the list; switching All/Unseen retains deliberately expanded cards."
@@ -475,9 +477,9 @@
         "the existing verified spuh/slash taxonomy model"
       ],
       "how": [
-        "Start at bird sp. and browse orders, families and individual IDs. Last Observed is the latest regional report per ID, not a complete history. Dates may be older than seven days. The fallback samples recent public checklists from the last seven days.",
-        "Use Here, Home or Find as this report's origin. Chase uses your configured distance; All includes every distance in the acquired sample. Only public directory matches can be checked. Check up to eight details per batch; select an ID and check the next batch to prioritize it.",
-        "All IDs / Spuhs / Slashes combine with Comments / Media / Comments-or-media, a minimum observation-comment length, bird code/name/comment search and clickable published order/family/taxon filters. Filtering reuses checked evidence without buying requests.",
+        "Start at bird sp. to see all matching uncertain IDs. Choose a checklist-backed branch such as passerine sp. to include that ID and its narrower IDs. Return to bird sp. for the whole sample.",
+        "Last Observed gives the latest regional report per ID, not a complete history. Opening a branch checks up to eight pending public checklists in it. The fallback samples recent public checklists from the last seven days and can filter only what has been checked.",
+        "Use Here, Home or Find as the origin. Chase uses your configured distance; All includes every distance in the acquired sample. Filter by order, family, ID type, comments, media, minimum comment length or bird code/name/comment text.",
         "Checklist-level notes never qualify a bird. Media counts are evidence of media, not licensed thumbnails; missing metadata stays unknown.",
         "Possible birds come from published taxonomy, load twenty at a time, and are not confirmed observations. Exact name/code matches in comments are separately labelled text mentions, not identifications."
       ],
@@ -488,9 +490,9 @@
       ]
     },
     "recentBtn": {
-      "introduction": "An eBird checklist records the birds someone reported during a visit. This menu shows recent checklists from the selected county feeds, with filters for needed birds and chase distance.",
+      "introduction": "An eBird checklist records the birds someone reported during a visit. This menu shows recent checklists from the selected county feeds, with filters for needed birds, distance and observation date.",
       "report": "## 📋 Recent checklists — All recent county checklists",
-      "summary": "Recent checklists returned by the selected county feeds, with filters for unseen birds and chase distance.",
+      "summary": "Recent checklists returned by the selected county feeds, with filters for unseen birds, distance and observation date.",
       "inputs": [
         "the same cached per-county product/lists feeds used by Big days and Convoys",
         "the chosen distance origin (Here/Home/Find in the app; saved Home in the report)"
@@ -498,7 +500,8 @@
       "how": [
         "Rows paint as each county feed settles and remain in one list while later counties append.",
         "In the app, Here/Home/Find changes distance ordering, chase-distance filtering and the map origin without changing saved Home/Temp, the selected personal list or the county feeds. The archived report stays Home-based.",
-        "Unseen / All filters by whether a checklist contains a proven target for the exact selected personal list. Unknown history never qualifies as unseen. The first use checks checklist details and caches the result. All distances / Within chase distance filters by the active chase-radius setting. Distance, Recent and Species count reorder the same retained checklist rows.",
+        "Choose a mile limit, Chase or All distances. Today and the last 2, 3 or 7 calendar days use the checklist observation date and include today. All dates restores the full acquired sample. These filters apply before detail requests.",
+        "Unseen checks up to eight eligible checklists at a time in the selected order. Confirmed matches appear as details settle, even while another detail is pending. Only confirmed targets for your selected personal list qualify. Check more to continue, retry unavailable details or turn off Unseen to show every matching checklist. Untouched rows are checked before failed details are retried. Unchecked rows are not evidence of absence.",
         "Numbered map pins follow the selected order. Rows without coordinates remain in All distances and are omitted from the map; they cannot match the chase-distance filter.",
         "The status retains acquired, selected-area and visible counts and county-feed progress when filters change. A filtered empty view is not a complete empty source; failed or incomplete coverage stays labelled."
       ],

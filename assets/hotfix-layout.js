@@ -256,6 +256,7 @@ async function hotfixLayout(scan) {
     return {controls};
   });
   await record('F1545 actual held Stakeout entry and late-source ownership', async () => {
+    A.cancelStalledWork(); A.fgWindowReset(); A.fgSchedReset(Date.now());
     const original = window.fetch;
     let settle;
     const requestPaths=[];

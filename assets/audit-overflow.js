@@ -1388,7 +1388,7 @@ const AUDIT = `<script>
       return;
     }
     if (${process.env.AUDIT_FOCUS === 'vnext-controls'}) {
-      try { out.push(...await vnextControlsLayout(scan)); }
+      try { out.push(...await vnextControlsLayout(scan,preparePersonalFixture)); }
       catch(error) { out.push({label:'vNext controls',fixtureError:String(error.stack || error)}); }
       finish(out);
       return;
@@ -4092,6 +4092,12 @@ const AUDIT = `<script>
     var A = window.__app;
     function require(value, message) { if (!value) throw new Error(message); }
     A.showSection('sec-recentBtn', {load:false});
+    A.renderRecentChecklistBatch([],1,1);
+    ['#recentDistanceFilter [data-distance="1"]','#recentDateFilter [data-days="3"]'].forEach(function (selector) {
+      var control=document.querySelector(selector);
+      require(control && control.getBoundingClientRect().height>0 && control.scrollWidth<=control.clientWidth+1,
+        'F1851 Recent filter hidden or clipped: '+selector);
+    });
     var recentAnchor = document.querySelector('#sec-recentBtn .modeswitch[data-modes="anchor"]');
     require(recentAnchor, 'F1627 Recent checklists location selector missing');
     var buttons = Array.from(recentAnchor.querySelectorAll('[data-anchor]'));
@@ -5921,7 +5927,7 @@ const AUDIT = `<script>
       catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await vnextControlsLayout(scan)); }
+      try { out.push(...await vnextControlsLayout(scan,preparePersonalFixture)); }
       catch(error) { out.push({label:'vNext controls',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
@@ -6285,7 +6291,8 @@ server.listen(0, '127.0.0.1', () => {
     if (!report) { console.error('audit never reported (page did not run)'); process.exit(3); }
     let bad = 0;
     if (!process.env.AUDIT_FOCUS && (!report.some(r=>r.spuhReportEntries===2)
-        || !report.some(r=>r.vnextControls&&r.vnextControls.pins===12))) {
+        || !report.some(r=>r.vnextControls&&r.vnextControls.pins===12)
+        || !report.some(r=>r.statewideNearby) || !report.some(r=>r.recentUnseenPages))) {
       console.log('   vNext FIXTURE missing actual spuh report or indexed richness controls');
       bad++;
     }
@@ -6321,7 +6328,8 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'vnext-controls') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===2 && report.some(r=>r.spuhReportEntries===2)
+      process.exit(report.length===6 && report.some(r=>r.recentUnseenPages)
+        && report.some(r=>r.statewideNearby) && report.some(r=>r.spuhReportEntries===2)
         && report.some(r=>r.vnextControls&&r.vnextControls.pins===12)
         && report.every(r=>!r.fixtureError&&r.over<=.5&&r.docScrollW<=WIDTH+.5
           && !['items','small','clipped','midword','crushed'].some(key=>(r[key]||[]).length))?0:1);

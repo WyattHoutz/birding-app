@@ -114,9 +114,10 @@
       startAuto();
     }
 
-    function append() {
+    function append(limit) {
       if (!current()) return false;
       var count = shown === 0 && initialCount ? initialCount : batchSize;
+      if (Number.isInteger(limit) && limit > 0) count = Math.min(count, limit);
       var end = Math.min(items.length, shown + count);
       var html = '';
       for (var i = shown; i < end; i++) {
