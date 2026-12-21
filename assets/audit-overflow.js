@@ -1382,7 +1382,7 @@ const AUDIT = `<script>
       return;
     }
     if (${process.env.AUDIT_FOCUS === 'nearby-loading'}) {
-      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
+      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
       finish(out);
       return;
@@ -5923,7 +5923,7 @@ const AUDIT = `<script>
       catch(error) { out.push({label:'F1591 checklist observers',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {
-      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture)); }
+      try { out.push(...await nearbyLoadingLayout(scan,preparePersonalFixture,auditStage)); }
       catch(error) { out.push({label:'F1566 Nearby loading',fixtureError:String(error.stack || error)}); }
     }
     if (!out.some(function (result) { return result.fixtureError; })) {

@@ -1,10 +1,11 @@
 'use strict';
 
-module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture) {
+module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture, auditStage) {
   const A=window.__app, fetch=window.fetch, medium=window.HotspotCards.medium;
+  const radius=document.getElementById('quickRadius'), originalRadius=radius.value;
   const saved=new Map(Object.keys(localStorage).map(key=>[key,localStorage.getItem(key)]));
   const results=[],frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
-  const stage=label=>fetch('/__audit-stage',{method:'POST',body:'F1566 Nearby '+label});
+  const stage=label=>auditStage('F1566 Nearby '+label);
   let directory=[],hold=false,release,profile;
   function check(ok,message) {if(!ok)throw new Error('F1566 '+message);}
   async function until(predicate,message) {
@@ -28,9 +29,11 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
     A.applyCapturedIdentity({status:'ok',displayName:'Sample Birder',profileId:'representative-owner'});
     const taxa=Array.from({length:40},(_,i)=>({code:'nearbyreview'+i,name:'Synthetic Nearby bird '+i}));
     await preparePersonalFixture(A,window,{yearList:[]},taxa);
+    // Measure one load of the entire local fixture, not a Closest load plus a repaint.
+    radius.value='5';
     let control=0;
     for(const count of [24,1892]) for(const mode of ['cold','warm']) {
-      await stage(count+' '+mode);
+      stage(count+' '+mode);
       A.showSection('sec-quickBtn',{load:false});
       if(mode==='cold')localStorage.setItem(A.homeKey('lat'),String(47.75+(++control)*.001));
       const places=count<100?4:40,now=Date.now();
@@ -71,7 +74,6 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
       check(!document.getElementById('navBack').disabled,'Back must be usable during the shell');
       await loading;
       const host=document.getElementById('quickResults');
-      document.querySelector('#quickRadius [data-value="5"]').click();
       while(host.querySelector('.progressive-more'))host.querySelector('.progressive-more').click();
       const actual=[...host.querySelectorAll('[data-hsloc]')].map(card=>card.dataset.hsloc).sort();
       check(JSON.stringify(actual)===JSON.stringify(directory.map(row=>row.locId).sort()),
@@ -85,7 +87,7 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
       window.HotspotCards.medium=medium;
     }
     localStorage.setItem(A.homeKey('lat'),'47.759');
-    await stage('held provider');
+    stage('held provider');
     A.showSection('sec-quickBtn',{load:false});
     hold=true;release=null;A.fgSchedReset(Date.now());
     const loading=A.loadQuickOuting('home');
@@ -119,11 +121,12 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
       local.nearbyLoading={majorRegion:slug,cards:expected};
       results.push(local);
     }
-    await stage('complete');
+    stage('complete');
     return results;
   } finally {
     if(release)release([]);
     window.fetch=fetch;window.HotspotCards.medium=medium;A.cancelStalledWork();
+    radius.value=originalRadius;
     if(profile)A.seedChase(profile.slug,null);
     for(const key of Object.keys(localStorage))if(!saved.has(key))localStorage.removeItem(key);
     for(const [key,value] of saved)localStorage.setItem(key,value);
