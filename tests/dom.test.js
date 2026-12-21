@@ -266,6 +266,7 @@ test('F1566 actual Nearby entry measures cold persisted warm and complete progre
       await waitFor(()=>!!loading,'actual Nearby autoload');
       await loading;
       const host=app.$('quickResults');
+      app.click(app.$('quickRadius').querySelector('[data-value="5"]'));
       while(host.querySelector('.progressive-more'))host.querySelector('.progressive-more').click();
       const actual=[...host.querySelectorAll('[data-hsloc]')].map(row=>row.dataset.hsloc).sort();
       assert.deepEqual(actual,directory.map(row=>row.locId).sort(),
@@ -77340,15 +77341,18 @@ test('F1830 Spuh report checks bounded public details and filters actual observa
     'wired report load button',15000);
   const ids=()=>[...app.$('spuhReportResults').querySelectorAll('[data-spuh-report-id]')].map(el=>el.dataset.spuhReportId);
   assert.equal(calls.length,8,'one deliberate detail batch, not an unbounded scan');
+  assert.equal(ids().length,5,'All checklists includes IDs without comments or media, but not private or mismatched details');
+  app.$('spuhReportFilters').open=true;
+  choose('spuhReportEvidence','either');
   assert.equal(ids().length,3,'commented loon, photographed slash and generic bird qualify');
   assert.match(app.$('spuhReportStatus').textContent,/8\/9 public checklists checked/);
   assert.match(app.$('spuhReportResults').textContent,/Media availability unknown/);
   assert.match(app.$('spuhReportResults').textContent,/Common Loon, Yellow-billed Loon/);
   assert.doesNotMatch(app.$('spuhReportResults').textContent,/Private detail|Wrong identity|Checklist-level notes|Ordinary species comment/);
   function choose(id,value){app.click(app.$(id).querySelector(`[data-value="${value}"]`));}
-  function taxonomy(label) {
-    const button=[...app.$('spuhReportTaxonomy').querySelectorAll('button')].find(b=>b.textContent===label);
-    assert.ok(button,'published taxonomy control '+label);app.click(button);
+  function order(value) {
+    const select=app.$('spuhReportRanks').querySelector('[name="order"]');
+    select.value=value;select.dispatchEvent(new app.window.Event('change',{bubbles:true}));
   }
   function input(id,value){app.$(id).value=value;app.$(id).dispatchEvent(new app.window.Event('input',{bubbles:true}));}
   input('spuhReportLength','200');
@@ -77361,12 +77365,11 @@ test('F1830 Spuh report checks bounded public details and filters actual observa
   input('spuhReportLength','1');input('spuhReportQuery','bird1');
   assert.deepEqual(ids(),['S183002:0']);
   input('spuhReportQuery','');
-  taxonomy('All Unspecified order');
+  order('__unknown__');
   assert.deepEqual(ids(),['S183002:0'],'unplaced taxonomy remains a real filter, not a fabricated parent');
-  app.click([...app.$('spuhReportTaxonomy').querySelectorAll('button')].find(b=>b.textContent.startsWith('bird sp. · All taxonomy')));
-  taxonomy('All Gaviiformes');
+  order('Gaviiformes');
   assert.deepEqual(ids(),['S183000:0'],'published order filters the actual spuh observations');
-  app.click([...app.$('spuhReportTaxonomy').querySelectorAll('button')].find(b=>b.textContent.startsWith('bird sp. · All taxonomy')));
+  order('');
   app.click([...app.$('spuhReportTaxonomy').querySelectorAll('button')].find(b=>b.textContent==="loon sp."));
   assert.deepEqual(ids(),['S183000:0']);
   const candidates=app.$('spuhReportResults').querySelector('.reportCandidates');
@@ -77374,10 +77377,74 @@ test('F1830 Spuh report checks bounded public details and filters actual observa
   await waitFor(()=>candidates.textContent.includes('Common Loon'),'published candidate rendering');
   assert.match(candidates.textContent,/not observed/);
   assert.equal(calls.length,8,'all filter and candidate changes reuse existing evidence');
-  app.click([...app.$('spuhReportTaxonomy').querySelectorAll('button')].find(b=>b.textContent.startsWith('bird sp. · All taxonomy')));
+  app.click(app.$('spuhReportTaxonomy').querySelector('[data-spuh-back=""]'));
   app.click(app.$('spuhReportMore'));
   await waitFor(()=>calls.length===9&&app.$('spuhReportMore').hidden,'deliberate next batch');
   assert.equal(ids().length,4);
+});
+
+test('F1854 Stakeout bird sp. shows all direct labels and one compact row per matching checklist',async t=>{
+  const stamp=recentObsStamp(1),loc={locId:'L1854',name:'Public park',latitude:47.75,longitude:-122.16,
+    isHotspot:true,subnational1Code:'US-WA',subnational2Code:'US-WA-033',countryCode:'US'};
+  const app=await boot({fetch(url){
+    if(/product\/lists\/US-WA-033/.test(url))return [{subId:'S1854',locId:loc.locId,isoObsDate:stamp,loc}];
+    if(/checklist\/view\/S1854/.test(url))return {subId:'S1854',locId:loc.locId,obsDt:stamp,
+      userDisplayName:'Test observer',numSpecies:4,obs:[{speciesCode:'crow'},{speciesCode:'grebes'}]};
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  const bird=(speciesCode,comName,sciName,category='species',order='')=>({speciesCode,comName,sciName,category,order});
+  const model=app.window.Spuh.createFromTaxonomy([
+    bird('bird1','bird sp.','Aves sp.','spuh'),
+    bird('amecro','American Crow','Corvus brachyrhynchos','species','Passeriformes'),
+    bird('amerob','American Robin','Turdus migratorius','species','Passeriformes'),
+    bird('passer','passerine sp.','Passeriformes sp.','spuh','Passeriformes'),
+    bird('warbler','old world warbler sp.','Unpublished sp.','spuh','Passeriformes'),
+    bird('crow','crow/raven sp.','Corvus sp.','spuh','Passeriformes'),
+    bird('wesgre','Western Grebe','Aechmophorus occidentalis'),
+    bird('clagre',"Clark's Grebe",'Aechmophorus clarkii'),
+    bird('grebes',"Western/Clark's Grebe",'Aechmophorus occidentalis/clarkii','slash'),
+    ...Array.from('ABCDEFGHIJK',letter=>[
+      bird('example'+letter,'Example '+letter,letter+'vis alba'),
+      bird('group'+letter,'Example '+letter+' sp.',letter+'vis sp.','spuh')
+    ]).flat()
+  ]);
+  A.setSpuhModel(model);
+  app.open(/Stakeout Birds/);
+  app.$('spLookup').value='bird sp.';
+  app.click(app.$('spLookupBtn'));
+  await waitFor(()=>app.$('spuhReportTaxonomy').querySelector('h3'),'Stakeout report root');
+  const tree=app.$('spuhReportTaxonomy'),results=app.$('spuhReportResults');
+  assert.ok(app.$('spLookupReport').contains(results),'checklists are on the Stakeout screen');
+  await waitFor(()=>!app.$('spuhReportBtn').disabled,'Stakeout checklist details');
+  assert.equal(tree.querySelector('h3').textContent,'bird sp.');
+  assert.ok(app.$('spLookupQueryHelp').hidden,'the full hierarchy is not the root result');
+  const codes=()=>[...tree.querySelectorAll('[data-spuh-branch]')].map(b=>b.dataset.spuhBranch);
+  assert.equal(codes().length,10);
+  app.click(tree.querySelector('.progressive-more'));
+  const expected=Array.from(model.nodes).filter(n=>model.broader(n).some(c=>c.id===model.node('bird1').coverageId));
+  assert.deepEqual(codes().sort(),expected.map(n=>n.code).sort(),'reverse parent lookup includes same-coverage labels');
+  const branch=code=>tree.querySelector(`[data-spuh-branch="${code}"]`);
+  assert.match(branch('warbler').textContent,/exact membership unpublished.*no match yet/);
+  assert.equal(branch('crow'),null);
+  const cards=results.querySelectorAll('.stakeoutFlatChecklists > .cklcard-sm[data-spuh-checklist="S1854"]');
+  assert.equal(cards.length,1);
+  assert.equal(cards[0].querySelectorAll('[data-spuh-report-id]').length,2);
+  assert.match(cards[0].textContent,/Test observer/);
+  assert.ok(cards[0].querySelector('.cklid'));
+  app.click(branch('warbler'));
+  assert.match(tree.textContent,/Exact membership unpublished/);
+  assert.equal(branch('crow'),null,'a shared enclosing order does not prove membership');
+  assert.equal(results.querySelector('article'),null);
+  app.click(tree.querySelector('[data-spuh-back=""]'));
+  app.click(branch('passer'));
+  assert.ok(branch('crow'));
+  assert.match(results.textContent,/crow\/raven sp\./);
+  assert.doesNotMatch(results.textContent,/Grebe/);
+  app.click(app.$('spLookupClear'));
+  assert.equal(app.$('spLookupReport').childElementCount,0);
+  assert.ok(app.$('spuhReportDock').contains(results));
 });
 
 test('F1850 bird sp. includes all IDs and an unreported passerine branch loads only its checklist descendants',async t=>{
@@ -77416,12 +77483,16 @@ test('F1850 bird sp. includes all IDs and an unreported passerine branch loads o
   await A.loadSpuhReport();
   const tree=app.$('spuhReportTaxonomy'), results=app.$('spuhReportResults');
   const branch=code=>tree.querySelector(`[data-spuh-branch="${code}"]`);
+  assert.equal(tree.querySelector('h3').textContent,'bird sp.');
+  assert.equal(tree.querySelector('details'),null,'the order/family tree is not part of the report');
   assert.deepEqual(requests,['bird1']);
-  assert.equal(branch('passer'),null);
+  assert.match(branch('passer').textContent,/no match yet/,'taxonomy exists before the local sample backs it');
   app.click(app.$('spuhReportRange').querySelector('[data-value="all"]'));
   assert.ok(branch('passer'),'a parent need not have a literal observation');
+  assert.doesNotMatch(branch('passer').textContent,/no match yet/);
   assert.equal(branch('thrush'),null);
   assert.equal(branch('crow'),null,'not an immediate child of bird sp.');
+  assert.ok(branch('passer').closest('ul > li'));
   app.click(branch('passer'));
   assert.match(app.$('spuhReportStatus').textContent,/checking…/,'selecting the parent starts child acquisition');
   await waitFor(()=>results.textContent.includes('Evidence crow'),'branch opened its own checklist');
@@ -77430,7 +77501,11 @@ test('F1850 bird sp. includes all IDs and an unreported passerine branch loads o
   assert.ok(branch('crow'));
   app.click(branch('crow'));
   assert.match(results.textContent,/Evidence crow/);
-  app.click(tree.querySelector('button'));
+  assert.equal(tree.querySelector('h3').textContent,'crow/raven sp.');
+  app.click(tree.querySelector('[data-spuh-back="passer"]'));
+  assert.equal(tree.querySelector('h3').textContent,'passerine sp.');
+  assert.ok(branch('crow'));
+  app.click(tree.querySelector('[data-spuh-back=""]'));
   assert.equal(results.querySelectorAll('article').length,2,'root includes literal and derived IDs');
   assert.deepEqual(requests,['bird1','crow']);
 });
@@ -77465,6 +77540,8 @@ test('F1841 F1840 regional Last Observed drives bird sp. branches, scoped eviden
   const W=app.window,A=W.__app, home=JSON.stringify(A.getHome());
   A.setSpuhModel(W.Spuh.createFromTaxonomy([
     {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species'},
+    {speciesCode:'wesgre',comName:'Western Grebe',sciName:'Aechmophorus occidentalis',category:'species'},
+    {speciesCode:'clagre',comName:'Clark’s Grebe',sciName:'Aechmophorus clarkii',category:'species'},
     {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh',order:'Gaviiformes',familySciName:'Gaviidae'},
     {speciesCode:'grebes',comName:'Western/Clark’s Grebe',sciName:'Aechmophorus occidentalis/clarkii',category:'slash',order:'Podicipediformes'},
     {speciesCode:'bird1',comName:'bird sp.',sciName:'Aves sp.',category:'spuh'}
@@ -77480,10 +77557,10 @@ test('F1841 F1840 regional Last Observed drives bird sp. branches, scoped eviden
   assert.deepEqual(requests,['S101'],status());
   assert.equal(count(),1);
   assert.ok(!app.state.fetches.some(u=>u.includes('/product/lists/')));
-  assert.match(tree.textContent,/bird sp\. · All taxonomy/);
-  assert.match(tree.textContent,/public location unavailable/);
+  assert.equal(tree.querySelector('h3').textContent,'bird sp.');
+  assert.match(status(),/public location unavailable/);
   assert.doesNotMatch(tree.innerHTML+results.innerHTML,/S103|S104|S105|S106|Not the indexed/);
-  assert.ok(tree.querySelector('details details'));
+  assert.equal(tree.querySelector('details'),null);
   assert.match(results.textContent,/Uncertain loon/);
   assert.ok(results.textContent.includes(stamp.slice(0,10)));
   range('all');
@@ -77492,13 +77569,16 @@ test('F1841 F1840 regional Last Observed drives bird sp. branches, scoped eviden
   const choose=label=>app.click([...tree.querySelectorAll('button')].find(b=>b.textContent.startsWith(label)));
   choose('Western/Clark’s Grebe');
   assert.equal(count(),0);
-  app.click(app.$('spuhReportMore'));
   await waitFor(()=>results.textContent.includes('2 photos'),'selected source detail');
   assert.equal(count(),1);
-  choose('bird sp. · All taxonomy');
+  choose('bird sp.');
   assert.equal(count(),2);
-  choose('All Gaviidae');assert.equal(count(),1);assert.match(results.textContent,/Uncertain loon/);
-  choose('bird sp. · All taxonomy');
+  function family(value){
+    const select=app.$('spuhReportRanks').querySelector('[name="family"]');
+    select.value=value;select.dispatchEvent(new W.Event('change',{bubbles:true}));
+  }
+  family('Gaviidae');assert.equal(count(),1);assert.match(results.textContent,/Uncertain loon/);
+  family('');
   range('chase');assert.equal(count(),1);assert.match(results.textContent,/Uncertain loon/);
   origin('find');
   app.$('spuhReportPlace').value='46.61, -122.16';
@@ -77524,7 +77604,8 @@ test('F1841 F1840 regional Last Observed drives bird sp. branches, scoped eviden
   range('all');
   assert.match(tree.textContent,/Western\/Clark’s Grebe.*unchecked/);
   A.setActiveReport('hi');
-  assert.equal(tree.querySelector('a'),null,'new scope cannot retain previously acquired regional sources');
+  assert.equal(tree.children.length,0,'new scope cannot retain previously acquired regional choices');
+  assert.equal(results.querySelector('a'),null,'new scope cannot retain previously acquired regional sources');
 });
 
 test('F1841 owned native Last Observed capture refuses other regions and reads uncounted IDs without presenting login',async t=>{
@@ -77572,11 +77653,11 @@ test('F1841 owned native Last Observed capture refuses other regions and reads u
   assert.match(app.$('spuhReportResults').textContent,/native source evidence/);
 });
 
-test('F1844 Nearby distance All ranks the state directory, not the local scan or Unseen subset',async t=>{
-  const near={locId:'L18440',locName:'Local Marsh',lat:47.51,lng:-122.16,
+test('F1853 F1844 Nearby distance defaults to Closest and Top in Washington includes the far eastern border',async t=>{
+  const near={locId:'L18440',locName:'Local Marsh',lat:47.91,lng:-124.61,
     subnational1Code:'US-WA',numSpeciesAllTime:50};
-  const far={...near,locId:'L18441',locName:'Eastern Park',lat:47.66,lng:-117.43,numSpeciesAllTime:300};
-  const app=await boot({storage:{ebird_home_lat:'47.5',ebird_home_lng:'-122.16'},fetch(url){
+  const far={...near,locId:'L18441',locName:'Eastern Park',lat:47.66,lng:-117.05,numSpeciesAllTime:300};
+  const app=await boot({storage:{ebird_home_lat:'47.91',ebird_home_lng:'-124.61'},fetch(url){
     if(/ref\/hotspot\/geo\?/.test(url))return [near];
     if(/ref\/hotspot\/US-WA\?fmt=json/.test(url))return [near,far,far,
       {...near,locId:'L18442',numSpeciesAllTime:undefined},
@@ -77591,15 +77672,20 @@ test('F1844 Nearby distance All ranks the state directory, not the local scan or
   const ids=()=>[...app.$('quickResults').querySelectorAll('[data-hsloc]')].map(el=>el.dataset.hsloc);
   const regional=()=>app.state.fetches.filter(url=>url.includes('ref/hotspot/US-WA?'));
   A.showSection('sec-quickBtn',{load:false});await A.loadQuickOuting('home');
+  assert.equal(host.querySelector('[aria-pressed="true"]').textContent.trim(),'Closest');
+  const leader=host.querySelectorAll('[data-value]')[1];
+  assert.equal(leader.textContent.trim(),'Top in Washington');
+  assert.ok(A.buildQuickOuting([far],[near])[0].dist>311,'even the maximum geo scan cannot reach it');
   assert.deepEqual(ids(),[near.locId]);
   assert.equal(regional().length,0);
-  app.click(host.querySelector('[data-value=""]'));
+  app.click(leader);
   await waitFor(()=>!app.$('quickBtn').disabled,'statewide load settled');
   assert.deepEqual(ids(),[far.locId,near.locId,'L18443','L18442']);
   assert.equal(regional().length,1);
   assert.match(app.$('quickStatus').textContent,/4 hotspots.*US-WA/);
   assert.doesNotMatch(app.$('quickStatus').textContent,/32-km|all scanned/);
   assert.equal(app.$('quickMap').querySelectorAll('.pinbubble:not(.home)').length,4);
+  assert.match(app.$('quickMap').querySelector('[title*="Eastern Park"]').title,/^1: Eastern Park/);
   for(const mode of ['unseen','all'])app.click(app.$('quickSpeciesScope').querySelector(`[data-quickscope="${mode}"]`));
   assert.match(app.$('quickStatus').textContent,/US-WA/);
   assert.equal(regional().length,1);
@@ -77607,6 +77693,35 @@ test('F1844 Nearby distance All ranks the state directory, not the local scan or
   await waitFor(()=>!app.$('quickBtn').disabled,'local scan restored');
   assert.deepEqual(ids(),[near.locId]);
   assert.match(app.$('quickStatus').textContent,/32-km/);
+});
+
+test('F1853 Nearby Top in California reaches the Oregon border from San Diego without a geo limit',async t=>{
+  const south={locId:'L18530',locName:'San Diego Bay',lat:32.72,lng:-117.17,
+    subnational1Code:'US-CA',numSpeciesAllTime:200,latestObsDt:'2020-01-01'};
+  const north={...south,locId:'L18531',locName:'Border Park',lat:41.99,lng:-124.18,numSpeciesAllTime:300};
+  const app=await boot({report:'ca',sample:false,storage:{'ebird_home_lat:shared-v1':'32.72',
+    'ebird_home_lng:shared-v1':'-117.17'},fetch:url=>{
+    if(url.includes('ref/hotspot/geo?'))return [south];
+    if(url.includes('ref/hotspot/US-CA?'))return [south,north,
+      {...north,locId:'L18532',lat:42.1,subnational1Code:'US-OR',numSpeciesAllTime:400}];
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,host=app.$('quickRadius');
+  A.showSection('sec-quickBtn',{load:false});await A.loadQuickOuting('home');
+  assert.ok(A.buildQuickOuting([north],[A.quickAnchor('home')])[0].dist>700);
+  const top=host.querySelector('[data-value=""]');
+  assert.equal(top.textContent.trim(),'Top in California');
+  app.click(top);
+  await waitFor(()=>!app.$('quickBtn').disabled,'California directory');
+  const ids=()=>[...app.$('quickResults').querySelectorAll('[data-hsloc]')].map(el=>el.dataset.hsloc);
+  assert.deepEqual(ids(),[north.locId,south.locId]);
+  assert.equal(app.$('quickLimit').hidden,true);
+  app.click(host.querySelector('[data-value="610"]'));
+  assert.deepEqual(ids(),[south.locId]);
+  app.click(host.querySelector('[data-value=""]'));
+  assert.deepEqual(ids(),[north.locId,south.locId]);
+  assert.equal(app.state.fetches.filter(url=>url.includes('ref/hotspot/US-CA?')).length,1);
 });
 
 test('F1844 Nearby cannot label the local cache statewide on failure or after a range switch',async t=>{
@@ -77774,7 +77889,7 @@ test('F1842 Nearby selects nearest ten before ranking every Fibonacci range by r
   await waitFor(()=>!app.$('quickBtn').disabled && app.$('quickResults').querySelector('[data-hsloc]'),'settled Nearby autoload');
   const host=app.$('quickRadius');
   assert.deepEqual([...host.querySelectorAll('[data-value]')].map(b=>b.dataset.value),
-    ['closest','1','2','3','5','chase','13','21','34','55','89','144','233','']);
+    ['closest','','1','2','3','5','chase','13','21','34','55','89','144','233']);
   for(const [range,count] of [['closest',10],['1',1],['2',2],['3',3],['5',5],['chase',8],['',12]]){
     app.click(host.querySelector(`[data-value="${range}"]`));
     if(range==='')await waitFor(()=>!app.$('quickBtn').disabled,'All directory');
@@ -77820,6 +77935,9 @@ test('F1826 F1827 F1828 F1835 F1836 Nearby selects indexed richness pins and rea
   app.click(app.$('quickChoices').lastElementChild);
   const ids=()=>[...app.$('quickResults').querySelectorAll('[data-hsloc]')].map(el=>el.dataset.hsloc);
   await waitFor(()=>ids().length===10,'quiet hotspots');
+  assert.equal(app.$('quickRadius').querySelector('[aria-pressed="true"]').dataset.value,'closest');
+  assert.ok(!ids().includes('L12'),'the richest distant park is outside the nearest ten');
+  app.click(app.$('quickRadius').querySelector('[data-value="5"]'));
   assert.equal(ids()[0],'L12');
   assert.ok(ids().includes('L894677'));
   assert.equal(scans[0].get('lng'),'-121.99');
@@ -77845,7 +77963,7 @@ test('F1826 F1827 F1828 F1835 F1836 Nearby selects indexed richness pins and rea
   assert.deepEqual(pins(),['1','2']);
   assert.notEqual(...[...app.$('quickMap').querySelectorAll('.richness')].map(el=>el.style.getPropertyValue('--pin')));
   assert.deepEqual([...app.$('quickRadius').querySelectorAll('[data-value]')].map(b=>b.dataset.value),
-    ['closest','1','2','3','5','8','13','21','34','chase','55','89','144','233','']);
+    ['closest','','1','2','3','5','8','13','21','34','chase','55','89','144','233']);
   app.click(app.$('quickRadius').querySelector('[data-value="2"]'));
   assert.ok(ids().includes('L894677'),'two-mile pill restores the close patch');
   assert.equal(app.$('quickRadius').value,'2');
@@ -77870,6 +77988,7 @@ test('F1845 F1836 actual indexed pins and cards match the labelled richness key 
   t.after(()=>app.window.close());
   const A=app.window.__app;
   A.showSection('sec-quickBtn',{load:false});await A.loadQuickOuting('home');
+  app.click(app.$('quickRadius').querySelector('[data-value="5"]'));
   while(app.$('quickResults').querySelector('.progressive-more'))app.click(app.$('quickResults').querySelector('.progressive-more'));
   const pins=[...app.$('quickMap').querySelectorAll('.richness')];
   const badges=[...app.$('quickResults').querySelectorAll('.hsnum.richness')];
@@ -77905,6 +78024,7 @@ test('Nearby Patches progressively shows 10 cards and keeps the map in sync', as
     }
   });
   await app.window.__app.loadQuickOuting('home');
+  app.click(app.$('quickRadius').querySelector('[data-value="5"]'));
   const cards = () => [...app.document.querySelectorAll(
     '#quickResults [data-hsloc]')];
   const pins = () => app.document.querySelectorAll(
@@ -78014,6 +78134,105 @@ test('F1847 F1137 Nearby All is click-only and Unseen fills ten using confirmed 
   } finally { app.window.close(); }
 });
 
+async function closestFixture(t,local,directory,report='wa') {
+  const scans=[];
+  const app=await boot({report,sample:false,storage:{'ebird_home_lat:shared-v1':'47.5',
+    'ebird_home_lng:shared-v1':'-122.16',ebird_home_lat:'47.5',ebird_home_lng:'-122.16'},fetch(url){
+    if(url.includes('ref/hotspot/geo?')){
+      scans.push(Number(new URL(url).searchParams.get('dist')));
+      return typeof local==='function'?local(scans.at(-1)):local;
+    }
+    if(url.includes('ref/hotspot/US-WA?'))return directory();
+    return [];
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  await seedSeen(app,['seen1852'],null,[{code:'seen1852',name:'Seen Bird'},{code:'need1852',name:'Needed Bird'}]);
+  for(let i=0;i<50;i++){
+    const seen=i<10;
+    A.seedEbirdCache(`data/obs/L1852${i}/recent?back=30`,[{
+      speciesCode:seen?'seen1852':'need1852',comName:seen?'Seen Bird':'Needed Bird',
+      locId:'L1852'+i,subnational1Code:'US-WA',obsDt:todayFixtureDate()+' 07:00'
+    }]);
+  }
+  A.showSection('sec-quickBtn',{load:false});
+  await A.loadQuickOuting('home');
+  return {app,A,scans,filter:mode=>app.click(app.$('quickSpeciesScope').querySelector(`[data-quickscope="${mode}"]`)),
+    visible:()=>[...app.$('quickResults').querySelectorAll('[data-hsloc]')].filter(el=>!el.hidden),
+    status:()=>app.$('quickStatus').textContent};
+}
+
+function closestParks(n) {
+  return Array.from({length:n},(_,i)=>({locId:'L1852'+i,locName:'Park '+i,lat:47.5+i*.001,
+    lng:-122.16,subnational1Code:'US-WA',numSpeciesAllTime:i+1,latestObsDt:todayFixtureDate()+' 07:00'}));
+}
+
+test('F1852 Nearby Closest fills the nearest unseen ten before ranking, without another scan',async t=>{
+  const {app,filter,visible,scans}=await closestFixture(t,closestParks(27),()=>assert.fail('unneeded directory'));
+  const ids=()=>visible().map(el=>el.dataset.hsloc);
+  const nearest=ids();
+  filter('unseen');
+  await waitFor(()=>visible().length===10,'ten matches beyond the seen ten');
+  assert.deepEqual(ids(),Array.from({length:10},(_,i)=>'L1852'+(19-i)));
+  assert.deepEqual(visible().map(el=>el.querySelector('.hsnum').textContent),
+    [...app.$('quickMap').querySelectorAll('.richness b')].map(el=>el.textContent));
+  assert.deepEqual(scans,[32]);
+  assert.ok(!app.state.fetches.some(url=>url.includes('ref/hotspot/US-WA?')));
+  filter('all');
+  assert.deepEqual(ids(),nearest);
+});
+
+test('F1852 Nearby Closest widens past 30 places into the state, retaining local matches only once',async t=>{
+  const rows=closestParks(44);
+  for(let i=12;i<32;i++)rows[i].latestObsDt='2020-01-01';
+  for(let i=32;i<44;i++)rows[i].lng=-120+i*.01;
+  rows[32].locationPrivate=true;rows[33].subnational1Code='US-ID';
+  const {app,filter,visible,status}=await closestFixture(t,rows.slice(0,32),()=>rows);
+  app.click(app.$('quickRadius').querySelector('[data-value="1"]'));
+  filter('unseen');
+  app.click(app.$('quickRadius').querySelector('[data-value="closest"]'));
+  await waitFor(()=>visible().length===10 || /End of|Incomplete|paused/.test(status()),'extended state matches');
+  assert.match(status(),/US-WA/);
+  assert.deepEqual(visible().map(el=>el.dataset.hsloc),[41,40,39,38,37,36,35,34,11,10].map(i=>'L1852'+i));
+  assert.equal(app.state.fetches.filter(url=>url.includes('ref/hotspot/US-WA?')).length,1);
+  assert.equal(app.$('quickMap').querySelectorAll('.richness b').length,10);
+});
+
+test('F1852 Nearby empty Closest widens to the geo cap, not a national ranking',async t=>{
+  const {app,filter,scans,status}=await closestFixture(t,[],null,'aba');
+  filter('unseen');
+  await waitFor(()=>/End of search area/.test(status()),'bounded end of search');
+  assert.match(status(),/500 km/);
+  assert.deepEqual(scans,[32,64,128,256,500]);
+  assert.equal(app.$('quickLimit').hidden,false);
+  assert.ok(!app.state.fetches.some(url=>url.includes('ref/hotspot/US?')));
+  filter('all');
+  assert.equal(app.$('quickLimit').hidden,true);
+  assert.match(status(),/32-km/);
+});
+
+test('F1852 Nearby failed and retired wider directories cannot declare zero or replace All',async t=>{
+  for(const delayed of [false,true]){
+    let release;
+    const {filter,visible,status}=await closestFixture(t,closestParks(1),()=>delayed
+      ?new Promise(resolve=>{release=resolve;}):{__status:404});
+    filter('unseen');
+    if(!delayed){
+      await waitFor(()=>/incomplete|End of/i.test(status()),'failed expansion');
+      assert.match(status(),/incomplete/i);
+      assert.doesNotMatch(status(),/End of selected|0 matches/);
+      continue;
+    }
+    await waitFor(()=>!!release,'pending directory');
+    filter('all');
+    const restored=status();
+    release(closestParks(21));
+    await new Promise(resolve=>setTimeout(resolve,50));
+    assert.equal(status(),restored);
+    assert.deepEqual(visible().map(el=>el.dataset.hsloc),['L18520']);
+  }
+});
+
 test('F1847 sparse Nearby stops automatically and keeps Load more available',async t=>{
   const app=await boot({storage:{ebird_home_lat:'47.5',ebird_home_lng:'-122.16'},fetch:url=>
     /ref\/hotspot\/geo/.test(url)?Array.from({length:36},(_,i)=>({locId:'L184700'+i,locName:'Quiet Park '+i,
@@ -78022,6 +78241,8 @@ test('F1847 sparse Nearby stops automatically and keeps Load more available',asy
   const A=app.window.__app;
   await seedSeen(app,['amerob'],['American Robin']);
   A.showSection('sec-quickBtn',{load:false});await A.loadQuickOuting('home');
+  app.click(app.$('quickRadius').querySelector('[data-value="5"]'));
+  await waitFor(()=>!app.$('quickResults').querySelector('.patch-loading'),'explicit radius settled');
   const filter=mode=>app.click(app.$('quickSpeciesScope').querySelector(`[data-quickscope="${mode}"]`));
   const count=()=>app.$('quickResults').querySelectorAll('[data-hsloc]').length;
   filter('unseen');filter('all');

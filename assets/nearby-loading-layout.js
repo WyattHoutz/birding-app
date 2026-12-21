@@ -71,6 +71,7 @@ module.exports = async function nearbyLoadingLayout(scan, preparePersonalFixture
       check(!document.getElementById('navBack').disabled,'Back must be usable during the shell');
       await loading;
       const host=document.getElementById('quickResults');
+      document.querySelector('#quickRadius [data-value="5"]').click();
       while(host.querySelector('.progressive-more'))host.querySelector('.progressive-more').click();
       const actual=[...host.querySelectorAll('[data-hsloc]')].map(card=>card.dataset.hsloc).sort();
       check(JSON.stringify(actual)===JSON.stringify(directory.map(row=>row.locId).sort()),

@@ -62,6 +62,8 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
       {speciesCode:'yebloo',comName:'Yellow-billed Loon',sciName:'Gavia adamsii',category:'species',order:'Gaviiformes'},
       {speciesCode:'wesgre',comName:'Western Grebe',sciName:'Aechmophorus occidentalis',category:'species'},
       {speciesCode:'clagre',comName:"Clark's Grebe",sciName:'Aechmophorus clarkii',category:'species'},
+      {speciesCode:'bird1',comName:'bird sp.',sciName:'Aves sp.',category:'spuh'},
+      {speciesCode:'limited',comName:'unresolved loon sp.',sciName:'Unpublished sp.',category:'spuh',order:'Gaviiformes'},
       {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh',order:'Gaviiformes'},
       {speciesCode:'grebes',comName:"Western/Clark's Grebe",sciName:'Aechmophorus occidentalis/clarkii',category:'slash'}
     ]));
@@ -70,22 +72,34 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     section.querySelector('.refreshbtn').click();
     await until(()=>!document.getElementById('spuhReportBtn').disabled
       &&document.querySelectorAll('[data-spuh-report-id]').length===2,'real report load');
-    check(document.querySelectorAll('#spuhReportTaxonomy a').length===2,'regional indexed links, not fallback');
-    check(document.querySelectorAll('#spuhReportTaxonomy [data-spuh-branch]').length===2,
-      'checklist-backed report branches are visible');
+    check(document.querySelectorAll('#spuhReportResults .stakeoutFlatChecklists > .cklcard-sm .cklid').length===2,
+      'one Stakeout checklist row per regional source');
+    const branches=[...document.querySelectorAll('#spuhReportTaxonomy li [data-spuh-branch]')];
+    check(branches.length===3&&branches.every(button=>button.getBoundingClientRect().height>=44),
+      'direct children including unreported labels are visible and tappable');
+    check(!document.querySelector('#spuhReportTaxonomy details'),'no full taxonomy tree');
+    const direct=scan('F1854 direct spuh children and matching checklist rows');
+    direct.spuhDirectChildren=branches.length;
+    results.push(direct);
+    document.getElementById('spuhReportFilters').open=true;
     document.querySelector('#spuhReportOrigin [data-origin="find"]').click();
     check(!document.getElementById('spuhReportFind').hidden,'Find is visible');
     check(document.querySelector('#spuhReportRange .twopill:not(.multipill)'),'Chase/All use the two-option control');
     document.querySelector('#spuhReportRange [data-value="all"]').click();
     section.querySelectorAll('details').forEach(details=>{details.open=true;});
     await frame();await frame();
-    const reportGeometry=scan('F1830 actual comment/media report, expanded taxonomy and candidates');
+    const reportGeometry=scan('F1830 actual comment/media report, expanded filters and candidates');
     reportGeometry.spuhReportEntries=section.querySelectorAll('[data-spuh-report-id]').length;
     results.push(reportGeometry);
     check(section.querySelectorAll('[data-spuh-report-id]').length===2,'original reported IDs survive expansion');
     A.showSection('sec-quickBtn',{load:false});A.fgWindowReset();A.fgSchedReset(Date.now());
     await A.loadQuickOuting('home');
     const host=document.getElementById('quickResults');
+    check(document.querySelector('#quickRadius [data-value="closest"][aria-pressed="true"]'),'Closest default');
+    check(host.querySelectorAll('[data-hsloc]').length===10,'nearest ten by default');
+    check(document.querySelectorAll('#quickRadius [data-value]')[1].textContent.trim()==='Top in Washington',
+      'statewide ranking next to Closest');
+    document.querySelector('#quickRadius [data-value="5"]').click();
     while(host.querySelector('.progressive-more')){host.querySelector('.progressive-more').click();await frame();}
     const pins=[...document.querySelectorAll('#quickMap .richness b')];
     check(pins.length===12,'all deliberately expanded cards have matching pins');
@@ -109,7 +123,7 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
       return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
     });
     check(contrasts.every(value=>value>=4.5),'solid number captions meet 4.5:1 despite stripe patterns');
-    check(document.querySelector('#quickRadius [data-value="5"][aria-pressed="true"]'),'five-mile default');
+    check(document.querySelector('#quickRadius [data-value="5"][aria-pressed="true"]'),'explicit five-mile range');
     check(!document.querySelector('#quickOptions select'),'shared pills, not dropdowns');
     check(document.querySelector('#quickRadius [data-value="closest"]')
       &&document.querySelector('#quickRadius [data-value="chase"]')&&!document.getElementById('quickSort'),
@@ -121,15 +135,24 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     measured.vnextControls={pins:pins.length,minCaptionContrast:Math.min(...contrasts),directoryReads};
     results.push(measured);
     A.seedEbirdCache('ref/hotspot/US-WA?fmt=json',directory.concat([{
-      ...directory[0],locId:'L184400',locName:'Eastern Park',lat:47.66,lng:-117.43,
+      ...directory[0],locId:'L184400',locName:'Eastern Park',lat:47.66,lng:-117.05,
       subnational2Code:'US-WA-063',numSpeciesAllTime:610
     }]));
+    document.querySelector('#quickRadius [data-value="55"]').click();
+    await until(()=>!document.getElementById('quickBtn').disabled,'bounded state directory');
+    check(!host.querySelector('[data-hsloc="L184400"]'),'55 mi excludes the border park');
+    document.querySelector('#quickMap .leaflet-control-zoom-in').click();
+    await frame();await frame();
     document.querySelector('#quickRadius [data-value=""]').click();
     await until(()=>host.querySelector('[data-hsloc]')?.dataset.hsloc==='L184400','statewide leader');
     await frame();await frame();
     check(/13 hotspots across US-WA/.test(document.getElementById('quickStatus').textContent),
       'regional count and coverage');
     check(document.querySelectorAll('#quickMap .richness b').length===10,'first statewide batch only');
+    const east=document.querySelector('#quickMap [title^="1: Eastern Park"]').getBoundingClientRect();
+    const viewport=document.getElementById('quickMap').getBoundingClientRect();
+    check(east.width>0&&east.left>=viewport.left&&east.right<=viewport.right
+      &&east.top>=viewport.top&&east.bottom<=viewport.bottom,'eastern leader visible after local zoom');
     const statewide=scan('F1844 statewide Nearby range, status and first ten pins');
     statewide.statewideNearby=true;
     results.push(statewide);

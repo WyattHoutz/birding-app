@@ -6328,7 +6328,7 @@ server.listen(0, '127.0.0.1', () => {
     }
     if (process.env.AUDIT_FOCUS === 'vnext-controls') {
       console.log(JSON.stringify(report,null,2));
-      process.exit(report.length===6 && report.some(r=>r.recentUnseenPages)
+      process.exit(report.length===7 && report.some(r=>r.spuhDirectChildren) && report.some(r=>r.recentUnseenPages)
         && report.some(r=>r.statewideNearby) && report.some(r=>r.spuhReportEntries===2)
         && report.some(r=>r.vnextControls&&r.vnextControls.pins===12)
         && report.every(r=>!r.fixtureError&&r.over<=.5&&r.docScrollW<=WIDTH+.5

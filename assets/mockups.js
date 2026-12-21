@@ -276,7 +276,7 @@ const STUB_SPEC = {
   spuhReportBtn:  { kind: 'bird', host: 'spuhReportResults',
     expects: ['#spuhReportResults [data-spuh-report-id]',
       '#spuhReportResults .reportCandidates[open] .spuhcandidatecard',
-      '#spuhReportTaxonomy button', '#spuhReportEvidence button[aria-pressed="true"]'] },
+      '#spuhReportTaxonomy [data-spuh-branch]', '#spuhReportResults .stakeoutFlatChecklists .cklcard-sm'] },
   convoyBtn:      { kind: 'checklists',    host: 'convoyResults' },
   favResults:     { kind: 'favorites', host: 'favResults', map: 'favMap', minControls: 2,
     expects: ['#favMap .leaflet-marker-icon',
@@ -4372,15 +4372,13 @@ const BOOTSTRAP = `
       };
       try {
         await A.LOADERS.spuhReportBtn.fn();
-        var taxonomy=document.getElementById('spuhReportTaxonomy');
         if (!summaries.every(function (row) {
-          return taxonomy.querySelector('a[href="https://ebird.org/checklist/'+row.subId+'"]');
+          return host.querySelector('.cklid[href="https://ebird.org/checklist/'+row.subId+'"]');
         })) throw new Error('Spuh report fixture missing regional Last Observed sources');
         if(host.querySelectorAll('[data-spuh-report-id]').length!==2) {
           throw new Error('Spuh report fixture did not qualify both comment and media evidence: '
             +document.getElementById('spuhReportStatus').textContent);
         }
-        taxonomy.querySelectorAll('details').forEach(function (details) {details.open=true;});
         host.querySelectorAll('details').forEach(function (details) {details.open=true;});
         await waitFor(function () {return host.querySelector('.spuhcandidatecard');},
           'actual possible-bird disclosure');

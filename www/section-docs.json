@@ -352,26 +352,27 @@
       "report": "## 🚶 Nearby Patches — Local hotspots and unseen targets",
       "summary": "Rank public hotspots by all-time species count, or find patches with confirmed unseen birds and WATCH targets.",
       "inputs": [
-        "eBird's public hotspot directories for wider ranges, All and regional leaders",
+        "eBird's public hotspot directories for wider ranges and regional leaders",
         "a local 32-km scan around your chosen place, widened on demand in ABA and Lower 48"
       ],
       "how": [
         "Pick the anchor — home, your current location, or a place you search for. Home is the default, which is what the Markdown report uses.",
-        "Distance All ranks public hotspots across the selected state, province or county. Wider mile ranges use the same directory. Distances are straight-line miles from your chosen place, not driving distances.",
-        "Closest selects up to ten nearest scanned patches without a mile or Chase filter, then sorts them by species count. Mile ranges start at 1, 2, 3, 5, 8 and continue past Chase. The default view is 5 mi.",
+        "Closest is the default. With All birds, it selects the ten nearest patches in the local scan, then sorts them by species count. Mile ranges start at 1, 2, 3, 5, 8 and continue past Chase.",
+        "Top in Washington, Top in California and similar choices rank public hotspots across the entire selected state, province or county, with no distance cutoff. Wider mile ranges use the same directory. Distances are straight-line miles from your chosen place, not driving distances.",
         "In ABA and Lower 48, Max reaches eBird's 500 km distance limit. A warning also appears when Chase reaches this limit. Top in ABA or Top in Lower 48 instead ranks up to 100 verified public hotspots with known totals across the region. This downloads country directories on demand (about 9 MB for ABA). Missing directories prevent a regional ranking.",
         "Card and map numbers match the visible list position. Color and solid/striped patterns encode labelled all-time species bands; exact counts remain on cards and accessible marker labels. A dashed outline means Unknown, not zero.",
         "Unseen filters the loaded patches to places with confirmed unseen or explicit WATCH targets, using the same local species evidence as All. Seen-only and taxonomically unverified history do not qualify.",
-        "The app initially shows 10 places. Unseen automatically checks up to 20 more ranked patches to find ten matches within the selected results. Load more checks up to 10 additional places per click. Scrolling does not load another batch.",
+        "Closest with Unseen checks farther patches until ten qualify, then ranks those matches by species count. If necessary it searches the whole selected state, province or county. In ABA and Lower 48 it widens the scan up to 500 km. Switch to All to stop and return to the nearest ten.",
+        "For other ranges the app initially shows 10 places. Unseen automatically checks up to 20 more ranked patches to find ten matches within the selected results. Load more checks up to 10 additional places per click. Scrolling does not load another batch.",
         "The archived Markdown report retains its five-mile, closest-ten snapshot rather than the app's interactive scan and filter.",
         "In All mode, a hotspot already present in Today's patches reuses that section's scored unseen rows; otherwise the card hydrates unseen and seen species from the place's last 30 days, with the wider local-history window labelled and each row keeping its report date.",
-        "The local scan can show cached results for the same anchor if a refresh fails. Distance All uses the regional reference cache where supported; a failed regional request never substitutes a local scan."
+        "The local scan can show cached results for the same anchor if a refresh fails. Regional rankings use the regional reference cache where supported; a failed regional request never substitutes a local scan."
       ],
       "limits": [
-        "Unseen can stop short of ten if the selected results run out, evidence is incomplete or the automatic search pauses. Load more checks remaining places without changing the range.",
+        "Unseen can stop short of ten if the search area runs out or evidence is incomplete. Checking many patches can take time. Explicit ranges can pause for Load more without changing the range.",
         "Public hotspot evidence does not grant access to private or restricted land. Existing access, crossing/ferry classifications and separate chase/alert settings are unchanged.",
         "In the app the origin is yours to choose, so the rows can differ from the Markdown report, which can only ever rank from a fixed anchor.",
-        "The map contains exactly the places currently visible in the list; switching All/Unseen retains deliberately expanded cards."
+        "The map contains exactly the places currently visible in the list. Outside Closest, switching All/Unseen retains deliberately expanded cards."
       ]
     },
     "excBtn": {
@@ -468,16 +469,17 @@
       ]
     },
     "spuhReportBtn": {
-      "introduction": "Spuhs and slash labels are uncertain identifications, such as loon sp. or Western/Clark's Grebe. This report finds observation comments or verified media counts on nearby public-hotspot checklists.",
+      "introduction": "Spuhs and slashes are uncertain identifications, such as loon sp. or Western/Clark's Grebe. Browse public checklists that report them, with or without comments or media.",
       "report": null,
-      "summary": "Commented or media-backed uncertain IDs, with source checklists and separately labelled possible birds.",
+      "summary": "One Stakeout row per public checklist, with matching uncertain IDs grouped beneath it.",
       "inputs": [
         "regional all-years Last Observed spuh and slash IDs matched to the eBird public hotspot directory, or a labelled recent checklist fallback",
         "official checklist details joined by exact checklist/location identity and observation time",
         "the existing verified spuh/slash taxonomy model"
       ],
       "how": [
-        "Start at bird sp. to see all matching uncertain IDs. Choose a checklist-backed branch such as passerine sp. to include that ID and its narrower IDs. Return to bird sp. for the whole sample.",
+        "Start at bird sp. or search for a spuh or slash in Stakeout Birds. Choose a direct child to see that ID and its narrower IDs. Select an earlier group to go back. Load more shows ten more children at a time.",
+        "The list comes from the taxonomy, not just local reports. Matching branches come first. Unchecked means a source checklist still needs verification. No match yet is not evidence of absence. Where exact membership is unpublished, only the selected label itself qualifies.",
         "Last Observed gives the latest regional report per ID, not a complete history. Opening a branch checks up to eight pending public checklists in it. The fallback samples recent public checklists from the last seven days and can filter only what has been checked.",
         "Use Here, Home or Find as the origin. Chase uses your configured distance; All includes every distance in the acquired sample. Filter by order, family, ID type, comments, media, minimum comment length or bird code/name/comment text.",
         "Checklist-level notes never qualify a bird. Media counts are evidence of media, not licensed thumbnails; missing metadata stays unknown.",
@@ -559,7 +561,7 @@
     "spLookupBtn": {
       "introduction": "A stakeout starts with a bird you want to find. Search for a bird or broader identification group, then explore its reported places and supporting checklists.",
       "report": null,
-      "summary": "Search for any bird or spuh, then continue from a spuh candidate into its recent places and checklists.",
+      "summary": "Search for a bird, spuh or slash to see supporting checklists. Use bird sp. to browse uncertain IDs one level at a time.",
       "inputs": [
         "eBird product/spplist for the active region and, only after an empty match, each parent region in order",
         "data/obs/{region}/recent/{code}, the per-species observation feed",
@@ -570,12 +572,12 @@
       "how": [
         "Typed text is matched against species common names, scientific names and codes. The active region is searched first; only if it has no match does the search climb through its parent regions, stopping at the first useful level. Go submits the search; Close clears the selected bird; Codes opens the browsable code list.",
         "A parent-region result stays under an Outside {active region} heading and each row says it is not on the active regional list. Opening it still asks the original report for sightings, so a taxonomy match can never masquerade as a local observation.",
-        "A query ending in sp or sp. is treated as exact spuh intent before any species-list request; punctuation variants are equivalent. An exact spuh opens its bird hierarchy immediately, while several spuh matches stay as choices.",
+        "A query ending in sp or sp. looks for a spuh before any species-list request; punctuation variants are equivalent. Multiple matches stay as choices. A selected spuh or slash opens the Spuh report here, with its public checklist sample and filters. Bird sp. starts at the top without the full hierarchy.",
         "For ordinary text, active-region bird matches paint first while matching spuh labels load independently into the same result. Parent-region species indexes are consulted only when the active region has no bird match; full-taxonomy birds remain under an explicit Outside {active region} boundary.",
         "One active-region match goes straight to the bird only for an exact current full name or species code. Broad names and shared alpha aliases retain valid alternatives, including labelled nonregional species and published slashes; fallback matches keep their visible scope boundary even when there is only one.",
         "The full taxonomy is compacted on the device to concrete species, spuh/slash labels, official alpha aliases and reportAs aliases. Successful full-reference freshness is checked automatically after thirty days on startup, foreground or reconnect, independently of app upgrades or Settings. Same-edition corrections are checked too; unchanged content renews freshness without rebuilding derived references, while changed content or model schema rebuilds matching references. Failed or offline reads preserve usable data, with a fifteen-minute failure backoff. No runtime eBird taxonomy bundle ships with the app.",
-        "Each spuh resolves to its exact published candidate-species set. Labels with identical sets share one coverage class, and minimal subset/superset relations form a DAG because real groups overlap.",
-        "A spuh is treated as a bird-hierarchy entry, not a separate feature. Its result uses the same medium SpeciesCards shape as a selected bird, without a separate enclosing border: a uniformly random candidate reported in the current 30-day regional snapshot supplies the clearly labelled representative image, falling back to another active regional candidate only when needed. The searched spuh is the large title, and its count and taxonomy identifiers sit on the card's metadata line.",
+        "Groups can have more than one parent. Labels sharing the same enclosing group remain separate choices. Unpublished membership is not treated as a known candidate list.",
+        "For a more specific spuh or slash, a candidate card follows the report. A randomly selected candidate reported in the current 30-day regional snapshot supplies the representative image, falling back to another active regional candidate only when needed. The card describes the original query, not a confirmed identification.",
         "Below the TAXONOMIC HIERARCHY heading, Condensed runs the verified backbone inline with the same › chevron as candidate cards between ancestry levels. Familiar spuh wording for which eBird publishes no separate bird set is regular italic with a baseline * and a small bold backslash announced as \"or\"; every compact taxonomy chip is an in-app Spuh Finder button with no direct eBird species href, and real spuh labels receive no invented count.",
         "Detailed replaces the inline row with numbered Class, Order, Family and Genus steps. Every backbone step names its verified taxon and exact published-set count; starred spuh wording stays at the matching level without being drawn as a parent or child. Switching views preserves the representative image and the same SpeciesCards.small candidate list.",
         "The hierarchy information button explains the starred notation, preserves the selected spuh's generated definition, and keeps taxonomy and example-image source boundaries out of the primary result.",
