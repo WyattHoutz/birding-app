@@ -19723,7 +19723,8 @@ test('F1540 loaded taxonomy refreshes Top 100 identities without guessing ambigu
 });
 
 test('F1528 successive owned reads retain only observed birds with photos, five inline and append-only Show more', async () => {
-  let offset = 0, rows = [];
+  // Keep the simulated expiry and replacement reads inside the same ranking year.
+  let offset = new Date(new Date().getFullYear(), 6, 1, 12).getTime() - Date.now(), rows = [];
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [Clock.now()])); }
     static now() { return Date.now() + offset; }
