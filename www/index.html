@@ -2176,8 +2176,21 @@
     .spuhChildren button { display: flex; width: 100%; text-align: left; align-items: center;
       justify-content: space-between; gap: 8px; margin: 2px 0; }
     .spuhChildren button::after { content: "\203A"; font-size: 1.25em; }
-    #spuhReportRanks label, #spuhReportRanks select { max-width: 100%; min-width: 0; }
+    #spuhReportFilters { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; }
+    #spuhReportFilters .twopill, #spuhReportFilters .status { margin: 0; }
+    #spuhReportFilters .noteFilters { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
+    #spuhReportFilters .noteFilters label { flex: 1 1 calc(130px * var(--s)); min-width: 0; margin: 0; }
+    #spuhReportFilters .noteFilters .noteMinimum { flex: 0 1 calc(96px * var(--s)); }
+    #spuhReportFilters .noteFilters :is(input,select) { display: block; width: 100%; min-width: 0;
+      min-height: 44px; margin: 0; padding: 6px; font-size: calc(16px * var(--s)); }
+    #spuhReportFilters :is(#spuhReportChoices,#spuhReportRanks):empty { display: none; }
     #spuhReportResults [data-spuh-report-id] { margin: 6px 0 0 1em; overflow-wrap: anywhere; }
+    #spuhReportResults .fieldNoteGroup { border-top: 1px solid var(--line); margin-top: 14px; }
+    #spuhReportResults .fieldNoteGroup article { margin: 10px 0; }
+    #spuhReportResults .fieldNote { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere;
+      font-size: calc(16px * var(--s)); line-height: 1.5; font-weight: 400; color: var(--ink); }
+    #spuhReportResults .fieldNote .splink { display: inline; font-size: inherit; font-weight: 700;
+      text-decoration: underline; text-underline-offset: 2px; }
     #spuhReportResults summary { padding: 5px 0; }
     #recentCheckMore { min-height: 44px; }
     #quickOptions .sortpick { margin-left: 0; }
@@ -5092,10 +5105,10 @@
     </section>
 
     <section class="panel">
-      <h2>🧩 Spuh report</h2>
-      <div class="row"><button id="spuhReportBtn">Load spuh report</button></div>
+      <h2>🧩 Spuh Field Notes</h2>
+      <div class="row"><button id="spuhReportBtn">Load Spuh Field Notes</button></div>
       <div id="spuhReportDock"><div id="spuhReportBody">
-      <details id="spuhReportFilters"><summary>Checklist filters</summary>
+      <div id="spuhReportFilters" role="group" aria-label="Field Notes filters">
       <div id="spuhReportOrigin"></div>
       <form class="row" id="spuhReportFind" hidden>
         <input id="spuhReportPlace" type="search" aria-label="Find a place" placeholder="City, address or coordinates">
@@ -5104,16 +5117,15 @@
       <div id="spuhReportChoices"></div>
       <div id="spuhReportLocation" class="status" role="status"></div>
       <div id="spuhReportRange"></div>
-      <p class="hint">Choose a group to narrow the checklists. Possible birds and comment mentions are not confirmed identifications.</p>
       <div id="spuhReportKinds"></div>
       <div id="spuhReportEvidence"></div>
-      <div class="row">
-        <label>Minimum comment characters <input id="spuhReportLength" type="number" min="1" value="1" inputmode="numeric"></label>
-        <label>Bird code, name or comment <input id="spuhReportQuery" type="search" placeholder="loon, bird1, Western…"></label>
+      <div class="noteFilters">
+        <label>Bird or comment<input id="spuhReportQuery" type="search" placeholder="Name, code or text"></label>
+        <label class="noteMinimum">Min chars<input id="spuhReportLength" type="number" min="1" value="90" inputmode="numeric" aria-label="Minimum comment characters"></label>
       </div>
-      <div class="row" id="spuhReportRanks"></div>
-      </details>
-      <nav id="spuhReportTaxonomy" aria-label="Spuh report groups"></nav>
+      <div class="noteFilters" id="spuhReportRanks"></div>
+      </div>
+      <nav id="spuhReportTaxonomy" aria-label="Spuh Field Notes groups"></nav>
       <div id="spuhReportStatus" class="status" role="status"></div>
       <div id="spuhReportResults"></div>
       <button id="spuhReportMore" hidden>Check next public checklists</button>
@@ -5931,8 +5943,8 @@
   {
     "at": "spuhReportBtn",
     "icon": "🧩",
-    "title": "Spuh report",
-    "subtitle": "Checklists with spuhs and slashes",
+    "title": "Spuh Field Notes",
+    "subtitle": "Field notes on spuhs and slashes",
     "needs": "geo",
     "group": "Bird alerts"
   },
@@ -6470,7 +6482,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.57.0';
+      var APP_VERSION = '2.58.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -31787,7 +31799,7 @@
         }
         function controls() {
           var host=$('spuhReportOrigin');
-          host.innerHTML=ToggleControls.group({id:'spuhOriginPick',cls:'multipill',label:'Spuh report location',
+          host.innerHTML=ToggleControls.group({id:'spuhOriginPick',cls:'multipill',label:'Spuh Field Notes location',
             options:anchorModeOptions().map(function (option) {
               return {label:option.label,data:{origin:option.anchor},pressed:state.origin===option.anchor};
             })});
@@ -31849,7 +31861,32 @@
         filter('order','Order','All orders',orders);
         filter('family','Family','All families',families);
       }
-      function spuhReportChecklist(row,entries) {
+      function fieldNoteHtml(state,comment) {
+        if (!state.noteCodes) {
+          state.noteCodes=new Map();
+          state.model.species.forEach(function (bird) {
+            String(bird.alpha || '').toUpperCase().split(/\s+/).forEach(function (token) {
+              if (!/^[A-Z]{4}$/.test(token)) return;
+              var prior=state.noteCodes.get(token);
+              state.noteCodes.set(token,prior===undefined || prior===bird ? bird : null);
+            });
+          });
+        }
+        return comment.split(/(\b[A-Za-z0-9]+\b)/).map(function (token) {
+          var bird=state.noteCodes.get(token);
+          if (token.length>=5) bird=state.model.speciesRow(token.toLowerCase());
+          return bird ? stakeSpeciesLink(bird.name,bird.code,token,true) : esc(token);
+        }).join('');
+      }
+      function fieldNoteCandidates(node) {
+        return '<details class="reportCandidates" data-code="'+esc(node.code)+'"><summary>Possible birds — taxonomy, not observations</summary><div></div></details>';
+      }
+      function fieldNoteText(state,entry) {
+        return (entry.comment.trim() ? '<p class="fieldNote">'+fieldNoteHtml(state,entry.comment)+'</p>' : '')
+          + (entry.mentions.length ? '<details><summary>Birds mentioned in comments — not identifications</summary><p>'
+            +esc(entry.mentions.join(', '))+'</p></details>' : '');
+      }
+      function spuhReportChecklist(state,row,entries) {
         var place=row.loc.name || row.loc.locName;
         return ChecklistCards.small({
           dateFirst:true, date:row.isoObsDate, observedAt:row.isoObsDate, dateHref:checklistUrl(row.subId),
@@ -31862,14 +31899,34 @@
             var media=entry.media ? entry.media.total+' media items; '+entry.media.photos+' photos' : 'Media availability unknown';
             return '<article data-spuh-report-id="'+esc(entry.id)+'">'
               + '<strong>'+esc(entry.node.name)+'</strong> · '+esc(entry.node.category.toUpperCase())
-              + '<div class="hint">'+entry.comment.length+' comment characters · '+media+'</div>'
-              + (entry.comment.trim() ? '<details><summary>Observation comment</summary><p style="white-space:pre-wrap">'
-                +esc(entry.comment)+'</p></details>' : '')
-              + '<details class="reportCandidates" data-code="'+esc(entry.node.code)+'"><summary>Possible birds — taxonomy, not observations</summary><div></div></details>'
-              + (entry.mentions.length ? '<details><summary>Birds mentioned in comments — not identifications</summary><p>'
-                +esc(entry.mentions.join(', '))+'</p></details>' : '')+'</article>';
+              + fieldNoteText(state,entry)
+              + '<div class="hint">'+media+'</div>'
+              + fieldNoteCandidates(entry.node)+'</article>';
           }).join('')
         });
+      }
+      function fieldNotesByBird(state,rows,groups) {
+        var birds=new Map();
+        rows.forEach(function (row) {
+          groups.get(row.subId).forEach(function (entry) {
+            if (!birds.has(entry.node.code)) birds.set(entry.node.code,[]);
+            birds.get(entry.node.code).push(entry);
+          });
+        });
+        function longestFirst(a,b) {return b.comment.trim().length-a.comment.trim().length;}
+        var ranked=Array.from(birds.values());
+        ranked.forEach(function (entries) {entries.sort(longestFirst);});
+        ranked.sort(function (a,b) {return longestFirst(a[0],b[0]);});
+        return ranked.map(function (entries) {
+          var node=entries[0].node;
+          return '<div class="fieldNoteGroup" data-note-bird="'+esc(node.code)+'"><h3>'+esc(node.name)+'</h3>'
+            +entries.map(function (entry) {
+              return '<article data-spuh-report-id="'+esc(entry.id)+'">'+fieldNoteText(state,entry)
+                +(entry.media && entry.media.total ? '<div class="hint">'+entry.media.total+' media items; '+entry.media.photos+' photos</div>' : '')
+                +ChecklistCards.list('small',[spuhReportChecklist(state,entry.row,[])],'stakeoutFlatChecklists')
+                +'</article>';
+            }).join('')+fieldNoteCandidates(node)+'</div>';
+        }).join('');
       }
       function renderSpuhReport() {
         var state = _spuhReport;
@@ -31934,13 +31991,14 @@
             }
           }
         });
+        var commentsOnly=state.evidence==='comments';
         var backed=new Map(), unchecked=new Set(), groups=new Map();
         visible.forEach(function (entry) {
           backed.set(entry.node.code,entry.node);
           if (!groups.has(entry.sub)) groups.set(entry.sub,[]);
           groups.get(entry.sub).push(entry);
         });
-        state.summaries.forEach(function (row) {
+        if (!commentsOnly) state.summaries.forEach(function (row) {
           var attempt=state.attempts.get(row.subId);
           if (attempt && attempt!=='checking') return;
           (row.codes||[]).forEach(function (code) {
@@ -31958,15 +32016,16 @@
           });
         });
         var children=spuhDirectChildren(state).filter(function (node) {
-          return !spuhReportRoot(node) && (state.kind==='all' || node.category===state.kind || active.has(node.code));
+          return !spuhReportRoot(node) && (active.has(node.code)
+            || !commentsOnly && (state.kind==='all' || node.category===state.kind));
         }).sort(function (a,b) {
           return Number(active.has(b.code))-Number(active.has(a.code)) || a.name.localeCompare(b.name);
         });
         if (children.length) {
-          var childHost=document.createElement('div');
-          taxonomy.append('Direct children ('+children.length+')',childHost);
+          var childHost=document.createElement('div'), label=commentsOnly?'Groups with comments':'Direct children';
+          taxonomy.append(label+' ('+children.length+')',childHost);
           var childList=ProgressiveList.mount({
-            host:childHost,items:children,listClass:'spuhChildren',noun:'direct children',
+            host:childHost,items:children,listClass:'spuhChildren',noun:commentsOnly?'groups with comments':'direct children',
             initialCount:state.childCount || 10,batchSize:10,autoLoad:false,
             isCurrent:function () {return state.current() && childHost.isConnected;},
             afterAppend:function (list,start,end) {state.childCount=Math.max(state.childCount || 10,end);},
@@ -31978,17 +32037,21 @@
               return item;
             }
           });
-          childList.list.setAttribute('aria-label','Direct children');
+          childList.list.setAttribute('aria-label',label);
         }
         var root=$('spuhReportResults');
         var rows=state.summaries.filter(function (row) {return groups.has(row.subId);});
-        $('spuhReportFilters').querySelector('summary').textContent='Checklist filters · '
-          +(state.range==='all'?'All distances':'Chase')+' · '
-          +$('spuhReportEvidence').querySelector('[aria-pressed="true"]').textContent;
-        root.innerHTML='<h3>Matching checklists ('+rows.length+')</h3>'
-          + ChecklistCards.list('small',rows.map(function (row) {
-            return spuhReportChecklist(row,groups.get(row.subId));
-          }),'stakeoutFlatChecklists');
+        var pending=spuhPending(state).length;
+        if (commentsOnly) {
+          root.innerHTML=rows.length ? fieldNotesByBird(state,rows,groups)
+            : state.loading ? '' : '<p>No matching comments in the checklists checked so far. '
+              +(pending?'Check more below.':'Try changing the checklist filters.')+'</p>';
+        } else {
+          root.innerHTML='<h3>Matching checklists ('+rows.length+')</h3>'
+            + ChecklistCards.list('small',rows.map(function (row) {
+              return spuhReportChecklist(state,row,groups.get(row.subId));
+            }),'stakeoutFlatChecklists');
+        }
         root.querySelectorAll('.reportCandidates').forEach(function (details) {
           var offset=0, candidates, host=details.querySelector('div');
           function next() {
@@ -32028,7 +32091,9 @@
           +(state.loading?' · checking…':' · bounded sample, not exhaustive')+coverage
           +(state.acquired.length>state.summaries.length?' · '+(state.acquired.length-state.summaries.length)
             +' outside Chase — choose All to include them':'');
-        $('spuhReportMore').hidden=!spuhPending(state).length;
+        $('spuhReportMore').hidden=!pending;
+        $('spuhReportMore').textContent=commentsOnly
+          ? 'Check '+Math.min(pending,CKL_EVID_MAX)+' more for comments' : 'Check next public checklists';
         $('spuhReportMore').disabled=state.loading;
       }
       async function checkSpuhReportBatch(state) {
@@ -32079,7 +32144,7 @@
         });
         if(state.current()){
           state.loading=false;renderSpuhReport();
-          dbg('info','Spuh report · '+$('spuhReportStatus').textContent);
+          dbg('info','Spuh Field Notes · '+$('spuhReportStatus').textContent);
           var queued=state.queuedBranch;
           state.queuedBranch='';
           if(queued && queued===state.taxon && spuhPending(state).length) return checkSpuhReportBatch(state);
@@ -32093,16 +32158,15 @@
         var dock=$(inline?'spLookupReport':'spuhReportDock');
         dock.appendChild($('spuhReportBody'));
         if (!prior || initialCode) {
-          $('spuhReportFilters').open=false;
-          $('spuhReportLength').value='1';
+          $('spuhReportLength').value=$('spuhReportLength').defaultValue;
           $('spuhReportQuery').value='';
         }
         var scope=activeScope(), base=prior && prior.origin!=='home'?prior.base:activeSavedBase();
-        var work=navWork('Spuh report',inline?'sec-spLookupBtn':'sec-spuhReportBtn');
+        var work=navWork('Spuh Field Notes',inline?'sec-spLookupBtn':'sec-spuhReportBtn');
         var owner=surgeRetainedContext(), state={scope:scope,work:work,base:base,request:0,
           inline:inline,
           origin:prior?prior.origin:'home',range:prior?prior.range:'chase',
-          kind:prior?prior.kind:'all',evidence:prior?prior.evidence:'all',
+          kind:prior?prior.kind:'all',evidence:prior?prior.evidence:'comments',
           order:prior?prior.order:'',family:prior?prior.family:'',path:prior?prior.path.slice():[''],
           get taxon() {return this.path[this.path.length-1];},
           entries:[],acquired:[],summaries:[],index:[],qualified:new Set(),
@@ -32134,7 +32198,7 @@
           renderSpuhReport();
           $('spuhReportStatus').textContent='Looking for public checklists…';
           var rows=base ? await regionalSpuhRows(state).catch(function () {
-            dbg('warn','Spuh report: Last Observed or public directory unavailable.');return null;
+            dbg('warn','Spuh Field Notes: Last Observed or public directory unavailable.');return null;
           }) : null;
           if(!state.current())return;
           state.fallback=!rows && !state.index.length;
@@ -32162,11 +32226,10 @@
               isoObsDate:String(row.isoObsDate||row.obsDt).replace('T',' ').slice(0,16)});
           }).sort(function (a,b) {return b.isoObsDate.localeCompare(a.isoObsDate)||a.subId.localeCompare(b.subId);});
           if (state.index.length>state.qualified.size) state.incomplete=true;
-          dbg('info','Spuh report · '+(state.fallback?'recent fallback':'Last Observed')
+          dbg('info','Spuh Field Notes · '+(state.fallback?'recent fallback':'Last Observed')
             +' · '+state.index.length+' uncertain IDs · '+state.acquired.length+' eligible public checklists');
           spuhLocationControls(state);
           if (!base) {
-            $('spuhReportFilters').open=true;
             $('spuhReportStatus').textContent='Choose Here or Find, or set Home to measure distance.';
             return;
           }
@@ -32176,7 +32239,7 @@
           filterSpuhDistance(state);
           await checkSpuhReportBatch(state);
         } catch(error) {
-          if(state.current())$('spuhReportStatus').textContent='Spuh report unavailable: '+netErr(error);
+          if(state.current())$('spuhReportStatus').textContent='Spuh Field Notes unavailable: '+netErr(error);
         } finally {
           if(state.current()){$('spuhReportBtn').disabled=false;state.loading=false;}
         }

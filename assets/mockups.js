@@ -4354,8 +4354,8 @@ const BOOTSTRAP = `
       summaries.forEach(function (row,i) {
         A.seedChecklistView(row.subId,{subId:row.subId,locId:publicLoc.locId,
           obsDt:stamp,subnational1Code:'US-WA',obs:[i===0
-            ?{speciesCode:'loon',comments:'Possibly Common Loon or Yellow-billed Loon; identification remains uncertain.'}
-            :{speciesCode:'grebes',comments:'',mediaCounts:{P:3}}]});
+            ?{speciesCode:'loon',comments:'Possibly Common Loon or Yellow-billed Loon. The bill looked pale, but the bird dived before I could get a second look.'}
+            :{speciesCode:'grebes',comments:'A distant grebe with a long neck. Glare obscured the face, so I could not determine the eye position.',mediaCounts:{P:3}}]});
       });
       A.setSpuhModel(window.Spuh.createFromTaxonomy([
         {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species',order:'Gaviiformes'},
@@ -4374,9 +4374,9 @@ const BOOTSTRAP = `
         await A.LOADERS.spuhReportBtn.fn();
         if (!summaries.every(function (row) {
           return host.querySelector('.cklid[href="https://ebird.org/checklist/'+row.subId+'"]');
-        })) throw new Error('Spuh report fixture missing regional Last Observed sources');
+        })) throw new Error('Spuh Field Notes fixture missing regional Last Observed sources');
         if(host.querySelectorAll('[data-spuh-report-id]').length!==2) {
-          throw new Error('Spuh report fixture did not qualify both comment and media evidence: '
+          throw new Error('Spuh Field Notes fixture did not qualify both comment and media evidence: '
             +document.getElementById('spuhReportStatus').textContent);
         }
         host.querySelectorAll('details').forEach(function (details) {details.open=true;});

@@ -214,10 +214,10 @@
     },
     {
       "at": "spuhReportBtn",
-      "label": "🧩 Spuh report",
+      "label": "🧩 Spuh Field Notes",
       "report": null,
       "map": null,
-      "sub": "Checklists with spuhs and slashes",
+      "sub": "Field notes on spuhs and slashes",
       "why": "app-only: bounded official public-hotspot checklist details with observation comments/media and verified uncertain taxonomy; no report-output acquisition or confirmed-species inference"
     },
     {

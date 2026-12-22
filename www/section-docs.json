@@ -469,9 +469,9 @@
       ]
     },
     "spuhReportBtn": {
-      "introduction": "Spuhs and slashes are uncertain identifications, such as loon sp. or Western/Clark's Grebe. Browse public checklists that report them, with or without comments or media.",
+      "introduction": "Read longer observation notes on uncertain identifications such as loon sp. or Western/Clark's Grebe. Notes start at 90 characters, longest first. Change Min chars to include shorter notes or narrow the list.",
       "report": null,
-      "summary": "One Stakeout row per public checklist, with matching uncertain IDs grouped beneath it.",
+      "summary": "Read comments grouped by reported spuh or slash, with a link to each source checklist. Other evidence filters group results by checklist.",
       "inputs": [
         "regional all-years Last Observed spuh and slash IDs matched to the eBird public hotspot directory, or a labelled recent checklist fallback",
         "official checklist details joined by exact checklist/location identity and observation time",
@@ -479,7 +479,8 @@
       ],
       "how": [
         "Start at bird sp. or search for a spuh or slash in Stakeout Birds. Choose a direct child to see that ID and its narrower IDs. Select an earlier group to go back. Load more shows ten more children at a time.",
-        "The list comes from the taxonomy, not just local reports. Matching branches come first. Unchecked means a source checklist still needs verification. No match yet is not evidence of absence. Where exact membership is unpublished, only the selected label itself qualifies.",
+        "Spuh Field Notes starts with Comments, including in Stakeout Birds. Each group opens at least one matching observation comment on that ID or a narrower ID. Read the comment under the ID. Tap a linked bird code to open Stakeout Birds. Check more for comments to find more groups.",
+        "All checklists shows the full taxonomy with matching branches first. Unchecked means a source checklist still needs verification. No match yet is not evidence of absence. Where exact membership is unpublished, only the selected label itself qualifies.",
         "Last Observed gives the latest regional report per ID, not a complete history. Opening a branch checks up to eight pending public checklists in it. The fallback samples recent public checklists from the last seven days and can filter only what has been checked.",
         "Use Here, Home or Find as the origin. Chase uses your configured distance; All includes every distance in the acquired sample. Filter by order, family, ID type, comments, media, minimum comment length or bird code/name/comment text.",
         "Checklist-level notes never qualify a bird. Media counts are evidence of media, not licensed thumbnails; missing metadata stays unknown.",
@@ -572,7 +573,7 @@
       "how": [
         "Typed text is matched against species common names, scientific names and codes. The active region is searched first; only if it has no match does the search climb through its parent regions, stopping at the first useful level. Go submits the search; Close clears the selected bird; Codes opens the browsable code list.",
         "A parent-region result stays under an Outside {active region} heading and each row says it is not on the active regional list. Opening it still asks the original report for sightings, so a taxonomy match can never masquerade as a local observation.",
-        "A query ending in sp or sp. looks for a spuh before any species-list request; punctuation variants are equivalent. Multiple matches stay as choices. A selected spuh or slash opens the Spuh report here, with its public checklist sample and filters. Bird sp. starts at the top without the full hierarchy.",
+        "A query ending in sp or sp. looks for a spuh before any species-list request; punctuation variants are equivalent. Multiple matches stay as choices. A selected spuh or slash opens Spuh Field Notes here, with its public checklist sample and filters. Bird sp. starts at the top without the full hierarchy.",
         "For ordinary text, active-region bird matches paint first while matching spuh labels load independently into the same result. Parent-region species indexes are consulted only when the active region has no bird match; full-taxonomy birds remain under an explicit Outside {active region} boundary.",
         "One active-region match goes straight to the bird only for an exact current full name or species code. Broad names and shared alpha aliases retain valid alternatives, including labelled nonregional species and published slashes; fallback matches keep their visible scope boundary even when there is only one.",
         "The full taxonomy is compacted on the device to concrete species, spuh/slash labels, official alpha aliases and reportAs aliases. Successful full-reference freshness is checked automatically after thirty days on startup, foreground or reconnect, independently of app upgrades or Settings. Same-edition corrections are checked too; unchanged content renews freshness without rebuilding derived references, while changed content or model schema rebuilds matching references. Failed or offline reads preserve usable data, with a fifteen-minute failure backoff. No runtime eBird taxonomy bundle ships with the app.",

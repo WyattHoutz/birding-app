@@ -48,8 +48,8 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     const match=/product\/checklist\/view\/(S183000[01])/.exec(url);
     if(match)body={subId:match[1],locId:loc.locId,obsDt:stamp,subnational1Code:'US-WA',
       obs:[match[1].endsWith('0')?{speciesCode:'loon',comments:
-        ('Common Loon or Yellow-billed Loon; the identification remains uncertain. ').repeat(20)}
-        :{speciesCode:'grebes',comments:'Photo evidence.',mediaCounts:{P:3}}]};
+        'COLO?\n'+('Common Loon or Yellow-billed Loon; the identification remains uncertain. ').repeat(20)}
+        :{speciesCode:'grebes',comments:'A distant grebe with a long neck. Glare obscured the face, so I could not determine the eye position.',mediaCounts:{P:3}}]};
     return Promise.resolve({ok:true,status:200,json:async()=>body,text:async()=>JSON.stringify(body)});
   };
   try {
@@ -58,7 +58,7 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     await frame();await frame();
     A.fgWindowReset();A.fgSchedReset(Date.now());
     A.setSpuhModel(window.Spuh.createFromTaxonomy([
-      {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species',order:'Gaviiformes'},
+      {speciesCode:'comloo',comName:'Common Loon',sciName:'Gavia immer',category:'species',order:'Gaviiformes',bandingCodes:['COLO']},
       {speciesCode:'yebloo',comName:'Yellow-billed Loon',sciName:'Gavia adamsii',category:'species',order:'Gaviiformes'},
       {speciesCode:'wesgre',comName:'Western Grebe',sciName:'Aechmophorus occidentalis',category:'species'},
       {speciesCode:'clagre',comName:"Clark's Grebe",sciName:'Aechmophorus clarkii',category:'species'},
@@ -74,6 +74,15 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
       &&document.querySelectorAll('[data-spuh-report-id]').length===2,'real report load');
     check(document.querySelectorAll('#spuhReportResults .stakeoutFlatChecklists > .cklcard-sm .cklid').length===2,
       'one Stakeout checklist row per regional source');
+    const commented=[...document.querySelectorAll('#spuhReportTaxonomy [data-spuh-branch]')];
+    const note=section.querySelector('.fieldNote'), style=getComputedStyle(note);
+    check(note.getBoundingClientRect().height>0&&style.whiteSpace==='pre-wrap'
+      &&parseFloat(style.lineHeight)>=1.45*parseFloat(style.fontSize)
+      &&note.querySelector('a[data-sp="comloo"]').getBoundingClientRect().width>0,
+      'expanded observation comment preserves lines and exposes the bird code');
+    check(commented.length===2&&commented.every(button=>button.getBoundingClientRect().height>=44),
+      'only branches with comments are shown and tappable');
+    document.querySelector('#spuhReportEvidence [data-value="all"]').click();
     const branches=[...document.querySelectorAll('#spuhReportTaxonomy li [data-spuh-branch]')];
     check(branches.length===3&&branches.every(button=>button.getBoundingClientRect().height>=44),
       'direct children including unreported labels are visible and tappable');
@@ -81,7 +90,11 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     const direct=scan('F1854 direct spuh children and matching checklist rows');
     direct.spuhDirectChildren=branches.length;
     results.push(direct);
-    document.getElementById('spuhReportFilters').open=true;
+    const query=document.getElementById('spuhReportQuery').getBoundingClientRect();
+    const minimum=document.getElementById('spuhReportLength').getBoundingClientRect();
+    check(query.height>=44&&minimum.height>=44,'filters visible without expanding a disclosure');
+    if (innerWidth>=393&&parseFloat(style.fontSize)<=16) check(Math.abs(query.top-minimum.top)<1,'compact search row');
+    document.querySelector('#spuhReportEvidence [data-value="comments"]').click();
     document.querySelector('#spuhReportOrigin [data-origin="find"]').click();
     check(!document.getElementById('spuhReportFind').hidden,'Find is visible');
     check(document.querySelector('#spuhReportRange .twopill:not(.multipill)'),'Chase/All use the two-option control');

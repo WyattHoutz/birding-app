@@ -9,7 +9,7 @@
   {"at":"refreshBtn","icon":"🚨","title":"Twitches","subtitle":"Rare Bird Alerts (RBA)","needs":"geo","group":"Bird alerts"},
   {"at":"abaBtn","icon":"🦤","title":"Mega rarities","subtitle":"ABA Code 3+ alert","needs":"geo","group":"Bird alerts"},
   {"at":"easyBtn","icon":"🎯","title":"Target Birds","sectionTitle":"🎯 Target Birds","subtitle":"Recent birds you still need","needs":"county","group":"Bird alerts"},
-  {"at":"spuhReportBtn","icon":"🧩","title":"Spuh report","subtitle":"Checklists with spuhs and slashes","needs":"geo","group":"Bird alerts"},
+  {"at":"spuhReportBtn","icon":"🧩","title":"Spuh Field Notes","subtitle":"Field notes on spuhs and slashes","needs":"geo","group":"Bird alerts"},
   {"at":"ppteBtn","icon":"🧺","title":"Patagonia effect","subtitle":"Patagonia picnic table effect","sectionTitle":"Patagonia Picnic Table Effect","needs":"geo","group":"Bird alerts"},
   {"at":"massBtn","icon":"🦆","title":"Mass Flocks","subtitle":"All qualifying high-count flocks","needs":"geo","group":"Bird alerts"},
   {"at":"foyBtn","icon":"🐣","title":"FOY Ticks","subtitle":"Recent first of the year birds","needs":"geo","group":"Bird alerts"},
