@@ -98002,6 +98002,35 @@ test('F1839 default regional Spuh and Recent acquire public checklists without l
   assert.deepEqual(app.state.errors,[]);
 });
 
+for (const custom of [false,true])
+test('F1858 Big days discovers public checklists from a county-less regional profile custom='+custom,async t=>{
+  const region={slug:'u-big-washington',label:'Washington',place:'Washington',
+    lat:45.62,lng:-122.66,stateCode:'US-WA',tzStdOffset:-8,tzObservesDst:true};
+  const {app}=await majorChecklistFixture({report:custom?region.slug:'wa',storage:{
+    bc_legacy_report_presets_v1:'off',bc_birdiest_mi:'40',
+    ...(custom?{ebird_custom_regions:JSON.stringify([region])}:{})
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  assert.equal(A.getReport().counties.length,0);
+  A.showSection('sec-cklBtn',{load:false});
+  if (!custom) {
+    const counties=await A.ensureCountyAcquisitionScope(A.getHome(),A.chaseMaxMi());
+    assert.ok(counties.length,'runtime counties ready before autoload');
+  }
+  await A.LOADERS.cklBtn.fn();
+  const feeds=()=>app.state.fetches.filter(url=>url.includes('product/lists/'));
+  assert.equal(feeds().length,1,app.$('cklStatus').textContent);
+  assert.match(feeds()[0],/lists\/US-WA-011/);
+  assert.equal(app.$('cklResults').querySelectorAll('.bigdaycard').length,1);
+  assert.match(app.$('cklResults').textContent,/Synthetic sequence park 0/);
+  assert.equal(app.$('cklResults').querySelector('[data-bigday-species]').textContent,'41species');
+  assert.ok(app.$('cklRadius').querySelector('[data-mi="40"][aria-pressed="true"]'));
+  await A.LOADERS.cklBtn.fn();
+  assert.equal(feeds().length,1);
+  assert.deepEqual(app.state.errors,[]);
+});
+
 test('F1839 default regional checklist acquisition failure remains incomplete rather than a verified empty answer',async t=>{
   const {app,state}=await majorChecklistFixture({report:'wa',storage:{bc_legacy_report_presets_v1:'off'}});
   t.after(()=>app.window.close());
@@ -98015,6 +98044,9 @@ test('F1839 default regional checklist acquisition failure remains incomplete ra
   assert.equal(app.$('spuhReportResults').querySelector('[data-spuh-report-id]'),null);
   A.showSection('sec-recentBtn',{load:false});await A.LOADERS.recentBtn.fn();
   assert.match(app.$('recentStatus').textContent,/failed|partial coverage|incomplete/);
+  A.showSection('sec-cklBtn',{load:false});await A.LOADERS.cklBtn.fn();
+  assert.match(app.$('cklStatus').textContent,/failed|partial coverage|incomplete/);
+  assert.equal(app.$('cklResults').querySelector('.bigdaycard'),null);
   assert.deepEqual(app.state.errors,[]);
 });
 

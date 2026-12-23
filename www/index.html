@@ -6482,7 +6482,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.58.0';
+      var APP_VERSION = '2.58.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -32382,12 +32382,12 @@
         var btn = $('cklBtn'), st = $('cklStatus');
         $('cklResults').innerHTML = '';
         if ($('cklMap')) $('cklMap').innerHTML = '';
-        if (!hasCounties() && !getReport().isRarityTracker) {
+        if (!hasCounties() && !usesLocalChecklistSource()) {
           $('cklResults').innerHTML = '<div class="status">Birdiest checklists come from the report\u2019s county hotspots — not applicable to the <b>' + esc(getReport().label) + '</b> rarity tracker. Pick a region report.</div>';
           st.textContent = ''; return;
         }
         var home = activeSavedBase(), scope = activeScope(), generation = ++_birdiestGeneration;
-        var localWork = getReport().isRarityTracker ? localChecklistWork('cklBtn') : null;
+        var localWork = usesLocalChecklistSource() ? localChecklistWork('cklBtn') : null;
         scopeTransitionOwner('cklBtn', scope);
         function current() { return generation === _birdiestGeneration && scopeCurrent(scope)
           && (!localWork || workCurrent(localWork)); }
