@@ -460,7 +460,7 @@
         "checklist feeds for public hotspots in the region"
       ],
       "how": [
-        "Last 7 days, public hotspots only, within 40 mi of home, best checklist per hotspot, top 25.",
+        "Last 7 days, public hotspots within the selected distance of Home or Temp Home. Local searches check up to eight visits within the smaller of that distance, your Chase radius and 50 km. Only the best confirmed complete visit per hotspot is shown in that sample.",
         "Birds you still need are flagged inside each checklist.",
         "A public hotspot headline opens Stakeout hotspot. Its linked date opens the supporting eBird checklist."
       ],

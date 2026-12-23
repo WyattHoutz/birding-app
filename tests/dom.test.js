@@ -98171,7 +98171,7 @@ test('F1621 actual Recent acquires at its approved Here Find and Temp Home while
 });
 
 for(const scenario of [{canadian:true},{report:'lower48'}])
-test('F1616 F1811 Big days balances skewed same-date summaries and ranks only complete details '+JSON.stringify(scenario),async()=>{
+test('F1616 F1811 F1859 Big days ranks distinct hotspots across counties using only complete details '+JSON.stringify(scenario),async()=>{
   const {app,state,rows}=await majorChecklistFixture(scenario),A=app.window.__app;
   state.extra=Array.from({length:12},(_,i)=>{
     const row=JSON.parse(JSON.stringify(rows[0]));
@@ -98184,15 +98184,64 @@ test('F1616 F1811 Big days balances skewed same-date summaries and ranks only co
   try {
     A.showSection('sec-cklBtn',{load:false});await A.LOADERS.cklBtn.fn();
     const details=()=>app.state.fetches.filter(url=>/product\/checklist\/view\//.test(url)).map(url=>url.split('/').pop().split('?')[0]);
-    assert.deepEqual(details().sort(),[rows[2],rows[3],...state.extra.slice(-6)].map(row=>row.subId).sort());
-    assert.equal(app.$('cklResults').querySelectorAll('.bigdaycard').length,7,'two neighboring visits share one best-site card');
-    assert.match(app.$('cklResults').textContent,/Synthetic sequence park 1/);
+    assert.deepEqual(details().sort(),state.extra.slice(-8).map(row=>row.subId).sort());
+    assert.equal(app.$('cklResults').querySelectorAll('.bigdaycard').length,8);
+    assert.equal(app.$('cklResults').querySelector('[data-bigday-species]').textContent,'49species');
     assert.match(app.$('cklStatus').textContent,/additional candidates not checked/);
     assert.doesNotMatch(app.$('cklResults').textContent,/100\d|101\d/);
     await A.LOADERS.cklBtn.fn();
     assert.equal(details().length,8);
     assert.deepEqual(app.state.errors,[]);
   }finally{app.window.close();}
+});
+
+test('F1859 Big days applies radius, access and distinct sites before the detail budget on a warm switch',async t=>{
+  const {app,state,rows,point}=await majorChecklistFixture({report:'wa',storage:{
+    bc_legacy_report_presets_v1:'off',bc_birdiest_mi:'40'
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  state.extra=Array.from({length:11},(_,i)=>{
+    const row=JSON.parse(JSON.stringify(rows[0]));
+    row.subId=row.subID='S18590'+i;
+    row.locId=row.loc.locId=row.loc.locID='L18590'+(i===9?8:i);
+    row.loc.name=i===10?'Point (restricted access)':'Park '+(i===9?8:i);
+    row.loc.latitude=point.lat+(i<8 ? .20 : .08);
+    row.numSpecies=100+i;
+    return row;
+  });
+  A.showSection('sec-cklBtn',{load:false});
+  await A.LOADERS.cklBtn.fn();
+  const ids=()=>app.state.fetches.filter(url=>url.includes('product/checklist/view/'))
+    .map(url=>url.split('/').pop().split('?')[0]);
+  assert.deepEqual(ids().sort(),[...state.extra.slice(1,8),state.extra[9]].map(r=>r.subId).sort());
+  app.$('cklRadius').querySelector('[data-mi="10"]').click();
+  await waitFor(()=>!app.$('cklBtn').disabled,'10-mile reranking');
+  assert.match(app.$('cklResults').textContent,/Synthetic sequence park 0/);
+  assert.doesNotMatch(app.$('cklResults').textContent,/restricted access|Park [0-7]/);
+  assert.ok(ids().includes(rows[1].subId));
+  assert.equal(app.state.fetches.filter(url=>url.includes('product/lists/')).length,1);
+  const note=app.$('cklResults').closest('section').querySelector('.sectiondoc').dataset.note;
+  assert.match(note,/Selected distance: 10 mi/);
+  assert.doesNotMatch(note,/it was never returned/);
+  assert.deepEqual(app.state.errors,[]);
+});
+
+test('F1859 Big days can use an alternate complete visit when the leader is incomplete',async t=>{
+  const {app,rows}=await majorChecklistFixture({report:'wa',storage:{bc_legacy_report_presets_v1:'off'},
+    patchSource(url){
+      if(url.includes('view/'+rows[1].subId)){
+        const r=rows[1];
+        return {subId:r.subId,locId:r.locId,obsDt:r.isoObsDate,userDisplayName:r.userDisplayName,
+          allObsReported:false,numSpecies:90,obs:[]};
+      }
+    }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  A.showSection('sec-cklBtn',{load:false});
+  await A.LOADERS.cklBtn.fn();
+  assert.equal(app.$('cklResults').querySelector('[data-bigday-species]').textContent,'40species');
+  assert.deepEqual(app.state.errors,[]);
 });
 
 test('F1804 Recent paints unique public visits before a delayed neighbor and retries capped coverage',async t=>{

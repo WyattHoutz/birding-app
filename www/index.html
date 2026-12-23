@@ -6482,7 +6482,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.58.1';
+      var APP_VERSION = '2.58.2';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -30835,7 +30835,8 @@
           + 'Recent checklists follows Home, Here or Find; Big days and Convoys use saved Home '
           + 'or Temp Home. Listing area and Year/Life membership stay unchanged.</p>'
           + '<p>Big days ranks only the sampled detail-qualified complete checklists using their '
-          + 'own totals. Counties take turns, highest summary counts first within each county. '
+          + 'own totals. Within the selected distance, the highest-count visit at each accessible '
+          + 'hotspot gets priority across counties. Spare slots go to other visits. '
           + 'Convoys requires matching complete detail, explicit shared groups and '
           + 'all public group members at each sampled stop; coincident names/times alone do not '
           + 'qualify. Each detail pass checks at most eight lists. Failed, capped or missing evidence '
@@ -30984,7 +30985,7 @@
         }).finally(function () {entry.pending=false; entry.progress=null;});
         return entry.promise;
       }
-      function qualifyLocalChecklists(lists, work, mode) {
+      function qualifyLocalChecklists(lists, work, mode, home, maxMi) {
         var bySub = new Map(), conflicts = new Set(), buckets = new Map();
         lists.forEach(function (row) {
           var sub = row.subId || row.subID, previous = bySub.get(sub);
@@ -30998,20 +30999,8 @@
         });
         var eligibleCount = candidates.length;
         if (mode === 'big') {
-          candidates.sort(function (a, b) {
-            return b.numSpecies - a.numSpecies || (a.subId || a.subID).localeCompare(b.subId || b.subID);
-          });
-          candidates.forEach(function (row) {
-            var county = row.loc.subnational2Code;
-            if (!buckets.has(county)) buckets.set(county, []);
-            buckets.get(county).push(row);
-          });
-          candidates = [];
-          for (var round = 0; candidates.length < Math.min(eligibleCount, CKL_EVID_MAX); round++) {
-            buckets.forEach(function (rows) {
-              if (rows[round] && candidates.length < CKL_EVID_MAX) candidates.push(rows[round]);
-            });
-          }
+          candidates = buildBirdiest(candidates, home, maxMi, true);
+          eligibleCount = candidates.length;
         } else {
           candidates.forEach(function (row) {
             var key = row.locId + '|' + row.isoObsDate;
@@ -32347,7 +32336,7 @@
         var v = parseInt(localStorage.getItem(BIRDIEST_RADIUS_KEY) || '', 10);
         return BIRDIEST_RADII.indexOf(v) >= 0 ? v : 40;
       }
-      function buildBirdiest(lists, home, maxMi) {
+      function buildBirdiest(lists, home, maxMi, includeAlternates) {
         var lim = maxMi || birdiestRadius();
         var cutoff = new Date(); cutoff.setHours(0, 0, 0, 0); cutoff.setDate(cutoff.getDate() - 7);
         var own = (getDisplayName() || '').trim().toLowerCase(), bySub = {};
@@ -32357,7 +32346,7 @@
           var sub = chk.subId || chk.subID;
           if (sub && !bySub[sub]) bySub[sub] = chk;
         });
-        var best = {};
+        var best = {}, alternates = [];
         Object.keys(bySub).forEach(function (sub) {
           var chk = bySub[sub], iso = chk.isoObsDate || '';
           var d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
@@ -32371,10 +32360,18 @@
           if (home && haversineMi(home.lat, home.lng, +lat, +lng) > lim) return;
           var lid = chk.locId || loc.locId || iso, n = parseInt(chk.numSpecies || 0, 10) || 0;
           var e = best[lid], en = e ? (parseInt(e.numSpecies || 0, 10) || 0) : -1;
-          if (!e || n > en || (n === en && iso > (e.isoObsDate || ''))) best[lid] = chk;
+          if (!e || n > en || (n === en && iso > (e.isoObsDate || ''))) {
+            if (includeAlternates && e) alternates.push(e);
+            best[lid] = chk;
+          } else if (includeAlternates) alternates.push(chk);
         });
-        return Object.keys(best).map(function (k) { return best[k]; })
-          .sort(function (a, b) { return ((b.numSpecies || 0) - (a.numSpecies || 0)) || String(b.isoObsDate || '').localeCompare(String(a.isoObsDate || '')); });
+        function rank(a, b) {
+          return ((b.numSpecies || 0) - (a.numSpecies || 0))
+            || String(b.isoObsDate || '').localeCompare(String(a.isoObsDate || ''))
+            || String(a.subId || a.subID).localeCompare(String(b.subId || b.subID));
+        }
+        return Object.keys(best).map(function (k) { return best[k]; }).sort(rank)
+          .concat(alternates.sort(rank));
       }
 
       function loadBirdiest() {
@@ -32387,6 +32384,7 @@
           st.textContent = ''; return;
         }
         var home = activeSavedBase(), scope = activeScope(), generation = ++_birdiestGeneration;
+        var cur = birdiestRadius();
         var localWork = usesLocalChecklistSource() ? localChecklistWork('cklBtn') : null;
         scopeTransitionOwner('cklBtn', scope);
         function current() { return generation === _birdiestGeneration && scopeCurrent(scope)
@@ -32394,18 +32392,18 @@
         btn.disabled = true; st.textContent = 'Loading recent checklists in ' + countyLabelStr() + '…';
         return ensurePatchScope(scope).then(function () {
           if (current()) return localWork ? localChecklistRows(localWork).then(function (lists) {
-            return qualifyLocalChecklists(lists, localWork, 'big');
+            if (current()) return qualifyLocalChecklists(lists, localWork, 'big', home, cur);
           }) : recentLists();
         }).then(function (lists) {
           if (!current()) return;
           var evidence = checklistScopeEvidence(lists, scope);
-          var top = buildBirdiest(evidence.rows, home).slice(0, 25);
-          var fw = BL.feedWindow(lists, 7);
+          var top = buildBirdiest(evidence.rows, home, cur).slice(0, 25);
           // The truncation caveat goes BEHIND the ℹ button, not above the
           // list. It is true, worth reading once, and was a permanent yellow
           // block taller than the first two rows of the answer it qualified.
           setSectionNote($('cklResults').closest('section'),
-            sectionNoteHtml(fw.warning) + (localWork ? localChecklistDocumentation() : ''));
+            localWork ? '<p>Selected distance: ' + cur + ' mi. The last 7 days are sampled, not exhaustive.</p>'
+              + localChecklistDocumentation() : sectionNoteHtml(BL.feedWindow(lists, 7).warning));
           var bar = $('cklRadius');
           if (!bar) {
             bar = document.createElement('div');
@@ -32420,7 +32418,6 @@
             bar.style.margin = '0 0 10px';
             $('cklResults').parentNode.insertBefore(bar, $('cklResults'));
           }
-          var cur = birdiestRadius();
           bar.innerHTML = BIRDIEST_RADII.map(function (mi) {
             return '<button type="button" class="sortbtn" data-mi="' + mi + '"'
               + ' aria-pressed="' + (mi === cur ? 'true' : 'false') + '">'
