@@ -870,10 +870,11 @@
         "MEASURED 2026-08-22 at 10:10: three target species returned ZERO reports from that day across the whole state. eBird embargoes checklists for an hour (its hotspot page says so) and people submit hours after the walk.",
         "WHO BIRDS HERE is counted from the same single call, because product/lists carries userDisplayName. The patch-regular list is a different and more useful thing than the county top 100: the person to ask about a place is whoever actually birds it. Cedar River mouth reads Eric Hope 30.",
         "Checklists are shown newest-first as shared small checklist cards. The linked date opens the checklist; QR is kept once for the hotspot instead of repeated on every evidence row. Missing observation-linked IDs are deduplicated, resolved serially and validated against the exact selected hotspot and returned checklist identity/date.",
+        "Find unseen birds searches all loaded checklists for any bird listed as unseen above, even beyond the first page. Matches appear newest first with each checklist's own bird codes and reported counts. Tap a code to open that bird, or Show all to stop searching and return to the full list. Comments can stay off.",
         "HIDDEN: A checklist linked from a hotspot observation but absent from eBird's recent-checklist feed. This does not confirm a privacy setting or imply every hidden checklist has been found."
       ],
       "limits": [
-        "Discovery is limited to the existing latest-per-species rolling 30-day sample, not exhaustive checklist history. No annual/day scan, per-species fan-out or guessed-ID enumeration is performed. Unavailable or mismatched resolutions are reported separately from successful empty coverage.",
+        "The 30-day sample determines which birds to look for. The search can find older reports in up to 200 recent checklist headers plus verified additions, not the hotspot's entire history. Each uncached checklist needs a separate eBird request, so a search may take several minutes. Unavailable checklists are reported separately.",
         "Comments and duration use the documented checklist reader. Source failures do not erase the last good selected-hotspot view."
       ]
     }

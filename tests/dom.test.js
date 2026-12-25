@@ -89613,6 +89613,94 @@ test('F691 Stakeout Patch hydrates duration and unseen targets with Comments off
   app.window.close();
 });
 
+test('F1860 Stakeout finds either unseen bird beyond the first page, using each checklist’s own counts', async () => {
+  const calls = [];
+  const locId = 'L1860';
+  const app = await boot({sample:false, fetch(url) {
+    const subId = /product\/checklist\/view\/(S1860\d+)/.exec(url)?.[1];
+    if (!subId) return null;
+    calls.push(subId);
+    const obs = {
+      S186000: [{speciesCode:'wiltur',howMany:4},{speciesCode:'goleag',howMany:1}],
+      S186001: [{speciesCode:'wiltur',howManyStr:'7',comments:'At the crossing'}],
+      S186002: [{speciesCode:'goleag',howMany:3}],
+      S186020: [{speciesCode:'goleag',howManyStr:'X'}],
+      S186021: [{speciesCode:'wiltur',howMany:2},{speciesCode:'goleag',howMany:5}]
+    }[subId] || [{speciesCode:'amecro',howMany:1}];
+    return {subId,locId:subId === 'S186002' ? 'LOTHER' : locId,obs,durationHrs:1};
+  }});
+  try {
+    const A = app.window.__app;
+    const birds = [{code:'wiltur',name:'Wild Turkey',alpha:'WITU'},
+      {code:'goleag',name:'Golden Eagle',alpha:'GOEA'}];
+    await seedSeen(app,['amecro'],['American Crow'],birds);
+    app.window.localStorage.setItem(A.speciesCacheKey(A.getObsRegion()),
+      JSON.stringify({at:Date.now(),rows:birds}));
+    const lists = Array.from({length:22},(_,i)=>({subId:'S1860'+String(i).padStart(2,'0'),
+      obsDt:recentObsStamp(i * 2),numSpecies:2}));
+    lists.slice(3,20).forEach(row=>A.seedChecklistView(row.subId,{
+      ...row,locId,obs:[{speciesCode:'amecro',howMany:1}]
+    }));
+    const obs = birds.map((b,i)=>({speciesCode:b.code,comName:b.name,subId:lists[0].subId,howMany:i?1:4}));
+    A.renderStakeHs(locId,'Test patch',lists,obs,{},false,'loaded');
+    const rows = () => [...app.$('stakeHsResults').querySelectorAll('.stakeHsChecklistCards > li')];
+    const labels = () => rows().map(row => [row.dataset.evSub,row.querySelector('.cktargets')?.textContent.trim()]);
+    await waitFor(()=>rows()[1].querySelector('.ckduration')?.textContent === '1h','second checklist hydrated');
+    assert.deepEqual(labels()[1],['S186001','WITU ×7']);
+    assert.equal(labels()[2][1],undefined,'wrong patch');
+    assert.ok(!calls.includes('S186020') && !calls.includes('S186021'),'no automatic full search');
+    app.click(app.$('stakeHsUnseen'));
+    await waitFor(()=>/22 of 22/.test(app.$('stakeHsSearchStatus').textContent),'entire patch checked');
+    assert.match(app.$('stakeHsSearchStatus').textContent,/4 matches.*1 unavailable/);
+    assert.deepEqual(labels(),[['S186000','WITU ×4, GOEA ×1'],['S186001','WITU ×7'],
+      ['S186020','GOEA'],['S186021','WITU ×2, GOEA ×5']]);
+    assert.equal(rows()[2].querySelector('.splink').dataset.sp,'goleag');
+    assert.deepEqual(calls.slice().sort(),['S186000','S186001','S186002','S186020','S186021'],
+      'reuse the original detail requests and the cached nonmatches');
+    app.click(app.$('stakeHsNotes'));
+    await waitFor(()=>rows().length === 4 && rows()[1].textContent.includes('At the crossing'),
+      'filtered rows and species notes survive Comments');
+    app.click(app.$('stakeHsUnseen'));
+    assert.equal(rows().length,20,'restore original paging');
+    app.click(app.$('stakeHsShowMore'));
+    await waitFor(()=>labels()[21]?.[1] === 'WITU ×2, GOEA ×5','restored list retains repeat targets');
+    assert.deepEqual(app.state.errors,[]);
+  } finally { app.window.close(); }
+});
+
+test('F1860 a stopped patch search cannot publish late matches or request the rest of the list', async () => {
+  const calls = [];
+  const app = await boot({sample:false,fetch(url) {
+    if (/product\/checklist\/view\//.test(url)) calls.push(url);
+    return null;
+  }});
+  try {
+    const A = app.window.__app, locId = 'L1860STOP';
+    await seedSeen(app,[],[],[{code:'wiltur',name:'Wild Turkey'}]);
+    const lists = Array.from({length:25},(_,i)=>({subId:'S1860STOP'+i,
+      obsDt:recentObsStamp(i),numSpecies:1}));
+    const turkey = {speciesCode:'wiltur',comName:'Wild Turkey',howMany:3};
+    const releases = [];
+    lists.slice(0,23).forEach((row,i)=>{
+      const detail = {...row,locId,obs:[i===0 ? turkey : {...turkey,howMany:6}]};
+      A.seedChecklistView(row.subId,i<20 ? detail : new Promise(resolve=>{
+        releases.push(()=>resolve(detail));
+      }));
+    });
+    A.renderStakeHs(locId,'Test patch',lists,[{...turkey,subId:lists[0].subId}],{},false,'loaded');
+    app.click(app.$('stakeHsUnseen'));
+    await waitFor(()=>/20 of 25/.test(app.$('stakeHsSearchStatus').textContent),'pending older checklists');
+    const pending = app.$('stakeHsSearchStatus');
+    app.click(app.$('stakeHsUnseen'));
+    releases.forEach(release=>release());
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(pending.textContent,/20 of 25/,'retired search must stop processing late responses');
+    assert.equal(app.$('stakeHsSearchStatus').textContent,'');
+    assert.equal(app.$('stakeHsResults').querySelectorAll('.stakeHsChecklistCards > li').length,20);
+    assert.deepEqual(calls,[],'no request for the last two checklists after stopping');
+  } finally { app.window.close(); }
+});
+
 test('F826/F827 mixed API dates sort chronologically, format consistently and expand only on request', async () => {
   const app = await boot({ key: null });
   const A = app.window.__app;

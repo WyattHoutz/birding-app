@@ -5417,6 +5417,7 @@ const AUDIT = `<script>
         {speciesCode:'baisan',comName:"Baird's Sandpiper",subId:'S128001',howMany:2},
         {speciesCode:'hawama',comName:'Hawaii Amakihi',subId:'S128001',howMany:5}
       ];
+      A.seedChecklistView('S128001',{locId:'L128001',subId:'S128001',obs:observations});
       A.renderStakeHs('L128001','Synthetic code-link patch',[
         {subId:'S128001',obsDt:A.todayStr()+' 08:00',numSpecies:2,userDisplayName:'Observer'}
       ],observations,{lat:47.6,lng:-122.3},false,'loaded');
@@ -5483,6 +5484,15 @@ const AUDIT = `<script>
         else document.documentElement.style.removeProperty('--s');
       }
       out.push(result);
+      var find=document.getElementById('stakeHsUnseen');
+      if(!find || find.scrollHeight>find.clientHeight+1)throw new Error('F1860 search action missing or clipped');
+      find.click();
+      await new Promise(function(resolve){setTimeout(resolve,0);});
+      if(!document.getElementById('stakeHsSearchStatus').textContent.includes('1 match')
+          || find.scrollHeight>find.clientHeight+1 || find.scrollWidth>find.clientWidth+1)
+        throw new Error('F1860 search did not settle or its return action clips');
+      out.push(scan('(F1860 filtered Stakeout checklists)'));
+      links=Array.from(document.querySelectorAll('.stakeHsChecklistCards .cktargets .splink'));
       var event=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
       links[1].focus();links[1].dispatchEvent(event);
       if(!event.defaultPrevented||document.getElementById('spLookup').value!=='Hawaii Amakihi')

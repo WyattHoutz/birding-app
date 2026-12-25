@@ -6482,7 +6482,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.58.2';
+      var APP_VERSION = '2.59.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -34078,6 +34078,7 @@
             });
             return {
               obs: by,
+              detail: d,
               speciesN: (d && isFinite(d.numSpecies))
                 ? +d.numSpecies : Object.keys(by).length,
               note: (d && d.comments) || '',
@@ -34399,7 +34400,7 @@
         });
         hydrateStakeoutChecklistFacts(root);
       }
-      function hydrateChecklistEvidence(root, visibleOnly) {
+      function hydrateChecklistEvidence(root, visibleOnly, onChecklist) {
         if (!root || !getKey()) return Promise.resolve();
         var rows = [].slice.call(root.querySelectorAll('[data-ev-sub]:not([data-ev-done])'));
         if (root.matches && root.matches('[data-ev-sub]:not([data-ev-done])')) {
@@ -34488,6 +34489,7 @@
               }
             }
             if (el.getAttribute('data-ev-checklist-only') === '1') {
+              if (onChecklist) onChecklist(el, got.detail);
               var targetItems = [];
               try {
                 targetItems = JSON.parse(el.getAttribute('data-ev-targets') || '[]');
@@ -53113,11 +53115,28 @@
         });
       }
 
+      function stakeHsTargetLinks(targets) {
+        return targets.map(function (target) {
+          return stakeSpeciesLink(target.name, target.code, target.label, true);
+        }).join(', ');
+      }
+
+      function stakeHsTarget(code, name, observation) {
+        var count = observation.howMany;
+        if (count == null) count = observation.howManyAtleast;
+        if (count == null) count = observation.howManyStr;
+        var label = alphaFor(code) || code;
+        if (/^[1-9]\d*$/.test(count)) label += ' ×' + count;
+        return { code: code, name: name || code, label: label };
+      }
+
       function renderStakeHs(locId, name, lists, obs, hrow, iconic, obsState, supplement, nearby, scope, owner) {
         if (scope && (!window.document || _appUnloading || !scopeCurrent(scope))
             || owner && !owner()) return;
         var box = $('stakeHsResults');
         if (!box) return;
+        var filtered = box.dataset.stakeoutLocation === locId
+          && !!box.querySelector('#stakeHsUnseen[aria-pressed="true"]');
         var reading = captureStakeoutReading(box.dataset.stakeoutLocation === locId ? box : null);
         box.dataset.stakeoutLocation = locId;
         var rawLists = lists, rawObs = obs, rawHrow = hrow;
@@ -53267,20 +53286,20 @@
             + '. Discovery samples the last 30 days; not a complete hidden history.</p>';
         }
         if (lists.length) {
-          var stakeTargetsBySub = {};
+          var stakeTargetsBySub = Object.create(null), wanted = new Map();
           obs.forEach(function (o) {
             var code = o && o.speciesCode;
             var sub = o && (o.subId || o.subID);
             var taxon = code && _taxonomyModel && _taxonomyModel.edition === taxonomyEdition()
               && _taxonomyModel.byCode[code];
-            if (!code || !sub || o.category === 'hybrid' || taxon && taxon.category === 'hybrid'
+            if (!code || o.locId && o.locId !== locId || o.category === 'hybrid' || taxon && taxon.category === 'hybrid'
                 || !BL.countableTaxon(o.comName || taxon && taxon.comName || code)
                 || isSeen(code, o.comName || code) !== false) return;
-            var label = alphaFor(code) || code;
-            if (o.howMany != null && o.howMany !== '') label += ' ×' + o.howMany;
+            wanted.set(code, o.comName || code);
+            if (!sub) return;
             var items = stakeTargetsBySub[sub] || (stakeTargetsBySub[sub] = []);
             if (!items.some(function (item) { return item.code === code; })) {
-              items.push({ code: code, name: o.comName || code, label: label });
+              items.push(stakeHsTarget(code, o.comName, o));
             }
           });
           below += '<div class="rankhead"><b>\ud83d\uddd3 Recent checklists</b>'
@@ -53295,6 +53314,12 @@
             data: { notes: rarityNotes() ? 'off' : 'on' },
             pressed: rarityNotes()
           });
+          if (wanted.size && getKey()) {
+            below += ' ' + ToggleControls.pressed({
+              id: 'stakeHsUnseen', icon: '\ud83d\udd0d', label: 'Find unseen birds',
+              ariaLabel: 'Find checklists with any unseen bird listed above', pressed: filtered
+            }) + '<div class="hint" id="stakeHsSearchStatus" role="status"></div>';
+          }
           // THE CHECKLIST CARD'S OWN FIELD NAMES. This passed `{name, sub}`,
           // which belong to the SPECIES card — ChecklistCards.small reads
           // `date`/`href`/`who`/`sp`, so every field was ignored and twenty rows
@@ -53314,7 +53339,7 @@
           lists.forEach(function (r) {
             if (r.observationLinked) return;
             ordinaryShown++;
-            if (reading.visible[r.subId || r.subID]) {
+            if (!filtered && reading.visible[r.subId || r.subID]) {
               _stakeHsOrdinaryLimit = Math.max(_stakeHsOrdinaryLimit, ordinaryShown);
             }
           });
@@ -53322,7 +53347,7 @@
           var displayedLists = lists.filter(function (r) {
             return r.observationLinked || ordinaryShown++ < _stakeHsOrdinaryLimit;
           });
-          below += ChecklistCards.list('small', displayedLists.map(function (r) {
+          var checklistCard = function (r) {
             var sub = r.subId || r.subID || '';
             var targets = stakeTargetsBySub[sub] || [];
             return ChecklistCards.small({
@@ -53330,7 +53355,7 @@
               observedAt: stakeHsTimestamp(r),
               durationHrs: r.durationHrs,
               durationPending: !!r.subId && r.durationHrs == null,
-              href: r.subId ? checklistUrl(r.subId) : '',
+              href: sub ? checklistUrl(sub) : '',
               who: esc(r.userDisplayName || ''),
               flag: (r.rbaRare
                 ? '<span class="tag rareflag" aria-label="Rare bird alert checklist">RARE</span>'
@@ -53339,9 +53364,7 @@
                   ? '<span class="tag checklist-hidden" aria-label="HIDDEN: Linked from an observation; not listed in the recent-checklist feed">HIDDEN</span>'
                   : ''),
               sp: isFinite(r.numSpecies) ? r.numSpecies : '',
-              targetsHtml: targets.map(function (target) {
-                return stakeSpeciesLink(target.name, target.code, target.label, true);
-              }).join(', '),
+              targetsHtml: stakeHsTargetLinks(targets),
               data: {
                 'ev-sub': sub,
                 'observed-at': stakeHsTimestamp(r),
@@ -53349,7 +53372,8 @@
                 'ev-targets': JSON.stringify(targets)
               }
             });
-          }), 'stakeHsChecklistCards');
+          };
+          below += ChecklistCards.list('small', displayedLists.map(checklistCard), 'stakeHsChecklistCards');
           if (ordinaryShown > _stakeHsOrdinaryLimit) {
             below += '<button type="button" class="secondary" id="stakeHsShowMore">Show 20 more checklists ('
               + (ordinaryShown - _stakeHsOrdinaryLimit) + ' remaining)</button>';
@@ -53447,14 +53471,106 @@
             renderStakeHs(locId, name, rawLists, rawObs, rawHrow, iconic, obsState, supplement, nearby, scope, owner);
           });
         });
-        [].forEach.call(box.querySelectorAll('.stakeHsChecklistCards .cktargets .splink'), function (link) {
-          link.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); link.click(); }
-          });
+        var cards = box.querySelector('.stakeHsChecklistCards');
+        if (cards) cards.addEventListener('keydown', function (event) {
+          var link = event.target.closest('.cktargets .splink');
+          if (link && event.key === 'Enter' && !event.repeat) { event.preventDefault(); link.click(); }
         });
+        // The 30-day feed identifies targets, not every submission reporting them.
+        function mergeTargets(sub, detail) {
+          if (!detail || detail.subId !== sub || detail.locId !== locId
+              || !Array.isArray(detail.obs) || !detail.obs.length
+              || megaLocationPrivate(detail) || sourceCoordinatesWithheld(detail)
+              || detail.loc && (megaLocationPrivate(detail.loc) || sourceCoordinatesWithheld(detail.loc))
+              || scope && !patchChecklistEvidence([detail], [projection.place], scope).length) return false;
+          var items = stakeTargetsBySub[sub] || (stakeTargetsBySub[sub] = []);
+          detail.obs.forEach(function (o) {
+            var code = o && o.speciesCode;
+            if (!wanted.has(code) || megaLocationPrivate(o) || sourceCoordinatesWithheld(o)
+                || items.some(function (item) { return item.code === code; })) return;
+            items.push(stakeHsTarget(code, wanted.get(code), o));
+          });
+          return true;
+        }
+        function fillTargets(row, detail) {
+          if (!cards || !cards.isConnected || !cards.contains(row) || !current() || !wanted.size) return;
+          var sub = row.dataset.evSub;
+          if (!mergeTargets(sub, detail)) return;
+          var items = stakeTargetsBySub[sub];
+          if (!items.length || row.dataset.evTargets === JSON.stringify(items)) return;
+          var meta = row.querySelector('.ckmeta'), slot = row.querySelector('.cktargets');
+          if (!slot && meta) {
+            slot = document.createElement('span');
+            slot.className = 'cktargets';
+            insertChecklistFact(meta, slot, meta.querySelector('.cksp, .ckflag, .ckduration'));
+          }
+          if (slot) slot.innerHTML = stakeHsTargetLinks(items);
+          row.dataset.evTargets = JSON.stringify(items);
+        }
+        var find = box.querySelector('#stakeHsUnseen');
+        function findMatches() {
+          var status = $('stakeHsSearchStatus'), more = $('stakeHsShowMore');
+          var nav = navWork('Find unseen birds in patch checklists');
+          var identity = personalListKey(personalListOwner()), epoch = _identityGeneration;
+          var work = Object.assign({}, nav, { current: function () {
+            return current() && workCurrent(nav) && find.isConnected
+              && epoch === _identityGeneration && identity === personalListKey(personalListOwner());
+          } });
+          var byId = new Map(), missing = 0;
+          lists.forEach(function (r) {
+            var sub = r.subId || r.subID;
+            if (!sub) missing++;
+            else if (!byId.has(sub)) byId.set(sub, r);
+          });
+          var ids = Array.from(byId.keys()), done = 0, failed = missing, matches = 0;
+          function progress() {
+            status.textContent = matches + (matches === 1 ? ' match' : ' matches')
+              + ' · ' + (done + missing) + ' of ' + (ids.length + missing) + ' processed'
+              + (failed ? ' · ' + failed + ' unavailable' : '')
+              + (done === ids.length ? '' : '…');
+          }
+          cards.replaceChildren();
+          if (more) more.hidden = true;
+          find.setAttribute('aria-pressed', 'true');
+          find.setAttribute('aria-label', 'Stop filtering and show all checklists');
+          find.querySelector('.presslabel').textContent = 'Show all';
+          progress();
+          return pool(ids, CKL_EVID_CONC, async function (sub, index) {
+            if (!workCurrent(work)) return;
+            var detail = await checklistView(sub, true, work).catch(function () { return null; });
+            if (!workCurrent(work)) return;
+            var verified = mergeTargets(sub, detail);
+            if (!verified) failed++;
+            done++;
+            if ((stakeTargetsBySub[sub] || []).length) {
+              var next = Array.from(cards.children).find(function (row) {
+                return +row.dataset.order > index;
+              });
+              if (next) next.insertAdjacentHTML('beforebegin', checklistCard(byId.get(sub)));
+              else cards.insertAdjacentHTML('beforeend', checklistCard(byId.get(sub)));
+              var row = next ? next.previousElementSibling : cards.lastElementChild;
+              row.dataset.order = index;
+              matches++;
+              if (verified) hydrateChecklistEvidence(row);
+              else setChecklistDuration(row, byId.get(sub).durationHrs);
+            }
+            progress();
+          });
+        }
+        if (find) {
+          find.addEventListener('click', function () {
+            if (!current() || !find.isConnected) return;
+            if (find.getAttribute('aria-pressed') !== 'true') return findMatches();
+            find.setAttribute('aria-pressed', 'false');
+            // Filter hits past the ordinary page must not expand that page on return.
+            cards.replaceChildren();
+            renderStakeHs(locId, name, rawLists, rawObs, rawHrow, iconic, obsState, supplement, nearby, scope, owner);
+          });
+          if (filtered) findMatches();
+        }
         mountProgressiveLists(box);
         hydratePhotos(box);
-        hydrateChecklistEvidence(box);
+        hydrateChecklistEvidence(box, false, fillTargets);
         restoreStakeoutReading(box, reading);
       }
 
