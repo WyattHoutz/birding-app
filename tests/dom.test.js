@@ -27846,8 +27846,8 @@ test('F687-F700 release contracts remain wired at their ownership boundaries', (
 
   const stakePatch = between('function renderStakeHs(', 'function loadIconicSpots(');
   assert.match(stakePatch, /stakeTargetsBySub/);
-  assert.match(stakePatch, /hydrateChecklistEvidence\(box\)/,
-    'F691 duration and targets are again gated by the Comments setting');
+  assert.match(stakePatch, /hydrateChecklistEvidence\(\s*box\s*[,)]/,
+    'F691 the ordinary checklist container must still receive evidence hydration');
 });
 
 test('F362 all ABA jurisdictions are selectable offline without creating profiles', async () => {
