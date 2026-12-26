@@ -5108,8 +5108,8 @@
     </section>
 
     <section class="panel">
-      <h2>🧩 Spuh Field Notes</h2>
-      <div class="row"><button id="spuhReportBtn">Load Spuh Field Notes</button></div>
+      <h2>🧩 Spuh & Slash Field Notes</h2>
+      <div class="row"><button id="spuhReportBtn">Load Spuh &amp; Slash Field Notes</button></div>
       <div id="spuhReportDock"><div id="spuhReportBody">
       <div id="spuhReportFilters" role="group" aria-label="Field Notes filters">
       <div id="spuhReportOrigin"></div>
@@ -5140,7 +5140,7 @@
         <div role="status" class="status" id="spuhMapStatus"></div>
       </details>
       </div>
-      <nav id="spuhReportTaxonomy" aria-label="Spuh Field Notes groups"></nav>
+      <nav id="spuhReportTaxonomy" aria-label="Spuh &amp; Slash Field Notes groups"></nav>
       <div id="spuhReportStatus" class="status" role="status"></div>
       <div id="spuhReportResults"></div>
       <button id="spuhReportMore" hidden>Check next public checklists</button>
@@ -5958,7 +5958,7 @@
   {
     "at": "spuhReportBtn",
     "icon": "🧩",
-    "title": "Spuh Field Notes",
+    "title": "Spuh & Slash Field Notes",
     "subtitle": "Field notes on spuhs and slashes",
     "needs": "geo",
     "group": "Bird alerts"
@@ -6497,7 +6497,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.60.0';
+      var APP_VERSION = '2.61.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -8911,6 +8911,12 @@
               return;
             }
             if (repaint._at === 'easyBtn' && reconcileEasyOpportunities()) {
+              _autoLoaded[repaint.id] = true;
+              return;
+            }
+            // Field Notes depends on public checklists, not personal membership.
+            if (_spuhReport && _spuhReport.current() && _spuhReport.model
+                && repaint._at === (_spuhReport.inline ? 'spLookupBtn' : 'spuhReportBtn')) {
               _autoLoaded[repaint.id] = true;
               return;
             }
@@ -31762,16 +31768,18 @@
           var url=new URL(a.href,location.href);
           return url.origin===location.origin && pattern.exec(url.pathname);
         }
-        function popup() {
-          if (!onMap()) return null;
+        function popups() {
+          if (!onMap()) return [];
           var pins=Array.from(document.querySelectorAll('a[href*="/hotspot/"]')).filter(function (a) {
             return match(a,/^\/hotspot\/L\d+\/?$/) && !a.closest('[hidden],[aria-hidden="true"]');
           });
-          if (pins.length!==1) return null;
-          var host=pins[0].parentElement;
+          return pins.map(readPopup).filter(Boolean);
+        }
+        function readPopup(link) {
+          var host=link.parentElement;
           while (host && host!==document.body && !host.querySelector('a[href*="/checklist/"]')) host=host.parentElement;
-          if (!host || host===document.body) return null;
-          var locId=match(pins[0],/^\/hotspot\/(L\d+)\/?$/)[1], rows=[], count=0;
+          if (!host || host===document.body || host.querySelectorAll('a[href*="/hotspot/"]').length!==1) return null;
+          var locId=match(link,/^\/hotspot\/(L\d+)\/?$/)[1], rows=[], count=0;
           host.querySelectorAll('a[href*="/checklist/"]').forEach(function (a) {
             var id=match(a,/^\/(?:view\/)?checklist\/(S\d+)\/?$/), row=a.closest('tr,[role="row"]');
             if (!id || !row || !host.contains(row) || row.querySelectorAll('a[href*="/checklist/"]').length!==1) return;
@@ -31793,6 +31801,12 @@
             bridge.postMessage({detail:Object.assign({__ebird:true,kind:'spuhPin'},detail)});
           } else status.textContent='Cannot return this pin. Close the map and retry.';
         }
+        function reportLayout() {
+          var map=document.querySelector('.gm-style');
+          notify({viewport:{width:innerWidth,map:map?Math.round(map.getBoundingClientRect().width):0}});
+        }
+        reportLayout();
+        window.addEventListener('resize',reportLayout);
         function send(pins,total) {
           if (!onMap()) {status.textContent='Return to the selected ID first.';return;}
           var rows=pins.flatMap(function (pin) {return pin.rows;});
@@ -31805,8 +31819,9 @@
         }
         button.onclick=function () {
           automatic=false;
-          var pin=popup();
-          if (pin) send([pin],1);
+          var cards=popups();
+          if (cards.length===1) send(cards,1);
+          else if (cards.length>1) status.textContent='Close the other hotspot cards, then use this pin.';
           else status.textContent='Tap one public hotspot and wait for dated rows.';
         };
         var running=false;
@@ -31823,33 +31838,37 @@
           automatic=false;
           if (running) {running=false;scan.disabled=true;return;}
           if (!onMap()) {status.textContent='Return to the selected ID first.';return;}
-          var markers=visiblePins();
-          if (!markers.length) {status.textContent='Zoom in or tap a hotspot and choose Use this pin.';return;}
+          var markers=visiblePins(), pins=new Map();
+          popups().forEach(function (pin) {if (pins.size<limit) pins.set(pin.locId,pin);});
+          if (!markers.length && !pins.size) {status.textContent='Zoom in or tap a hotspot and choose Use this pin.';return;}
+          reportLayout();
           running=true;button.disabled=true;scan.textContent='Stop';
-          var pins=new Map(), initial=popup();
-          if (initial) pins.set(initial.locId,initial);
+          var budget=Math.min(markers.length,limit);
           try {
-            for (var i=0; i<Math.min(markers.length,limit) && running && onMap() && pins.size<limit; i++) {
+            for (var i=0; i<budget && running && onMap() && pins.size<limit; i++) {
               if (!markers[i].isConnected) continue;
-              status.textContent='Checking pin '+(i+1)+' of '+markers.length;
+              status.textContent='Checking pin '+(i+1)+' of '+budget+' · '+markers.length+' visible';
               notify({progress:i+1,total:markers.length});
+              // eBird can keep earlier cards mounted, in any order.
+              var before=new Set(popups().map(function (pin) {return pin.locId;}));
               markers[i].click();
               for (var attempt=0;attempt<20 && running;attempt++) {
                 await new Promise(function (resolve) {setTimeout(resolve,500);});
-                var pin=popup();
-                if (pin && !pins.has(pin.locId)) {pins.set(pin.locId,pin);break;}
+                var added=popups().filter(function (pin) {return !before.has(pin.locId);});
+                if (added.length===1) {pins.set(added[0].locId,added[0]);break;}
+                if (added.length>1) break;
               }
             }
-            if (running) send(Array.from(pins.values()),markers.length);
+            if (running) send(Array.from(pins.values()),Math.max(markers.length,pins.size));
             else status.textContent='Stopped. No checklists requested.';
           } catch (error) {status.textContent='Tap a public hotspot and choose Use this pin.';notify({manual:true});}
           finally {running=false;scan.disabled=button.disabled=false;scan.textContent='Check visible pins';}
         };
         function start(attempt) {
           if (!automatic || !onMap() || !bar.isConnected) return;
-          if (visiblePins().length) scan.click();
+          if (visiblePins().length || popups().length) scan.click();
           else if (attempt<10) setTimeout(function () {start(attempt+1);},500);
-          else {automatic=false;status.textContent='Zoom in or choose a public hotspot.';notify({manual:true});}
+          else {automatic=false;reportLayout();status.textContent='Zoom in or choose a public hotspot.';notify({manual:true});}
         }
         if (automatic) setTimeout(function () {start(0);},500);
       }
@@ -32047,7 +32066,7 @@
         }
         function controls() {
           var host=$('spuhReportOrigin');
-          host.innerHTML=ToggleControls.group({id:'spuhOriginPick',cls:'multipill',label:'Spuh Field Notes location',
+          host.innerHTML=ToggleControls.group({id:'spuhOriginPick',cls:'multipill',label:'Spuh & Slash Field Notes location',
             options:anchorModeOptions().map(function (option) {
               return {label:option.label,data:{origin:option.anchor},pressed:state.origin===option.anchor};
             })});
@@ -32134,12 +32153,14 @@
           + (entry.mentions.length ? '<details><summary>Birds mentioned in comments — not identifications</summary><p>'
             +esc(entry.mentions.join(', '))+'</p></details>' : '');
       }
-      function spuhReportChecklist(state,row,entries) {
+      function spuhReportChecklist(state,row,entries,note) {
         var place=row.loc.name || row.loc.locName;
         return ChecklistCards.small({
           dateFirst:true, date:row.isoObsDate, observedAt:row.isoObsDate, dateHref:checklistUrl(row.subId),
           place:place, placeHtml:stakeHotspotLink(row.locId,place,true)+' '+checklistLink(row.subId),
-          who:esc(row.userDisplayName || 'Observer unavailable'), sp:row.numSpecies,
+          who:esc(String(row.userDisplayName || '').trim() || 'Observer unavailable'), sp:row.numSpecies,
+          count:note ? note.count : undefined,
+          targets:note && note.count===undefined ? 'Count unavailable' : '',
           durationHrs:row.durationHrs,distMi:row._distMi,
           distQ:row.loc.latitude+','+row.loc.longitude,
           data:{'spuh-checklist':row.subId},
@@ -32147,6 +32168,7 @@
             var media=entry.media ? entry.media.total+' media items; '+entry.media.photos+' photos' : 'Media availability unknown';
             return '<article data-spuh-report-id="'+esc(entry.id)+'">'
               + '<strong>'+esc(entry.node.name)+'</strong> · '+esc(entry.node.category.toUpperCase())
+              + (entry.count===undefined?' · Count unavailable':' · ×'+esc(entry.count))
               + fieldNoteText(state,entry)
               + '<div class="hint">'+media+'</div>'
               + fieldNoteCandidates(entry.node)+'</article>';
@@ -32161,17 +32183,14 @@
             birds.get(entry.node.code).push(entry);
           });
         });
-        function longestFirst(a,b) {return b.comment.trim().length-a.comment.trim().length;}
-        var ranked=Array.from(birds.values());
-        ranked.forEach(function (entries) {entries.sort(longestFirst);});
-        ranked.sort(function (a,b) {return longestFirst(a[0],b[0]);});
-        return ranked.map(function (entries) {
+        return Array.from(birds.values()).map(function (entries) {
           var node=entries[0].node;
           return '<div class="fieldNoteGroup" data-note-bird="'+esc(node.code)+'"><h3>'+esc(node.name)+'</h3>'
             +entries.map(function (entry) {
-              return '<article data-spuh-report-id="'+esc(entry.id)+'">'+fieldNoteText(state,entry)
+              return '<article data-spuh-report-id="'+esc(entry.id)+'">'
+                +ChecklistCards.list('small',[spuhReportChecklist(state,entry.row,[],entry)],'stakeoutFlatChecklists')
+                +fieldNoteText(state,entry)
                 +(entry.media && entry.media.total ? '<div class="hint">'+entry.media.total+' media items; '+entry.media.photos+' photos</div>' : '')
-                +ChecklistCards.list('small',[spuhReportChecklist(state,entry.row,[])],'stakeoutFlatChecklists')
                 +'</article>';
             }).join('')+fieldNoteCandidates(node)+'</div>';
         }).join('');
@@ -32289,6 +32308,10 @@
         }
         var root=$('spuhReportResults');
         var rows=state.summaries.filter(function (row) {return groups.has(row.subId);});
+        // Map acquisition prioritizes cues. Group insertion order follows the newest visible observation instead.
+        rows.sort(function (a,b) {
+          return (b.isoObsDate || '').localeCompare(a.isoObsDate || '') || a.subId.localeCompare(b.subId);
+        });
         var pending=spuhPending(state).length;
         if (commentsOnly) {
           root.innerHTML=rows.length ? fieldNotesByBird(state,rows,groups)
@@ -32394,7 +32417,7 @@
             state.attempts.set(sub,'unavailable');state.incomplete=true;return;
           }
           state.attempts.set(sub,'checked');
-          if (summary.cue) summary.isoObsDate=String(detail.obsDt).replace('T',' ').slice(0,16);
+          summary.isoObsDate=String(detail.obsDt).replace('T',' ').slice(0,16);
           ['userDisplayName','numSpecies','durationHrs'].forEach(function (key) {
             if (detail[key]!=null) summary[key]=detail[key];
           });
@@ -32411,14 +32434,17 @@
               });
             }).map(function (bird) {return bird.name;});
             var id=sub+':'+(obs.obsId||index);
+            var count=obs.howMany ?? obs.howManyAtleast ?? obs.howManyStr;
+            if (/^x$/i.test(count)) count='X';
+            else if (!/^[1-9]\d*$/.test(count)) count=undefined;
             if(!state.entries.some(function (entry) {return entry.id===id;}))
-              state.entries.push({id:id,sub:sub,row:summary,node:node,comment:comment,media:media,mentions:mentions});
+              state.entries.push({id:id,sub:sub,row:summary,node:node,count:count,comment:comment,media:media,mentions:mentions});
           });
           renderSpuhReport();
         });
         if(state.current()){
           state.loading=false;renderSpuhReport();
-          dbg('info','Spuh Field Notes · '+$('spuhReportStatus').textContent);
+          dbg('info','Spuh & Slash Field Notes · '+$('spuhReportStatus').textContent);
           var queued=state.queuedBranch;
           state.queuedBranch='';
           if(queued && queued===state.taxon && spuhPending(state).length) return checkSpuhReportBatch(state);
@@ -32436,7 +32462,7 @@
           $('spuhReportQuery').value='';
         }
         var scope=activeScope(), base=prior && prior.origin!=='home'?prior.base:activeSavedBase();
-        var work=navWork('Spuh Field Notes',inline?'sec-spLookupBtn':'sec-spuhReportBtn');
+        var work=navWork('Spuh & Slash Field Notes',inline?'sec-spLookupBtn':'sec-spuhReportBtn');
         var owner=surgeRetainedContext(), state={scope:scope,work:work,base:base,request:0,
           inline:inline,
           origin:prior?prior.origin:'home',range:prior?prior.range:'chase',
@@ -32480,7 +32506,7 @@
           renderSpuhReport();
           $('spuhReportStatus').textContent='Looking for public checklists…';
           var rows=base ? await regionalSpuhRows(state).catch(function () {
-            dbg('warn','Spuh Field Notes: Last Observed or public directory unavailable.');return null;
+            dbg('warn','Spuh & Slash Field Notes: Last Observed or public directory unavailable.');return null;
           }) : null;
           if(!state.current())return;
           state.fallback=!rows && !state.index.length;
@@ -32508,7 +32534,7 @@
               isoObsDate:String(row.isoObsDate||row.obsDt).replace('T',' ').slice(0,16)});
           }).sort(function (a,b) {return b.isoObsDate.localeCompare(a.isoObsDate)||a.subId.localeCompare(b.subId);});
           if (state.index.length>state.qualified.size) state.incomplete=true;
-          dbg('info','Spuh Field Notes · '+(state.fallback?'recent fallback':'Last Observed')
+          dbg('info','Spuh & Slash Field Notes · '+(state.fallback?'recent fallback':'Last Observed')
             +' · '+state.index.length+' uncertain IDs · '+state.acquired.length+' eligible public checklists');
           spuhLocationControls(state);
           if (!base) {
@@ -32522,7 +32548,7 @@
           filterSpuhDistance(state);
           await checkSpuhReportBatch(state);
         } catch(error) {
-          if(state.current())$('spuhReportStatus').textContent='Spuh Field Notes unavailable: '+netErr(error);
+          if(state.current())$('spuhReportStatus').textContent='Spuh & Slash Field Notes unavailable: '+netErr(error);
         } finally {
           if(state.current()){$('spuhReportBtn').disabled=false;state.loading=false;}
         }
@@ -41046,11 +41072,16 @@
               if (opts.kind && d.kind !== opts.kind) return;
               if (opts.kind === 'spuhPin') {
                 if (safeUrl(ownedUrl)!==safeUrl(opts.url)) return;
+                if (d.viewport && Number.isSafeInteger(d.viewport.width) && Number.isSafeInteger(d.viewport.map)) {
+                  trace('map layout','viewport '+d.viewport.width+' · map '+d.viewport.map);
+                  return;
+                }
                 if (d.ok) finish(null,d.data);
                 else if (d.manual) reveal();
                 else if (Number.isSafeInteger(d.progress) && Number.isSafeInteger(d.total)
                     && d.progress>0 && d.progress<=d.total && d.progress<=CKL_EVID_MAX) {
                   clearTimeout(revealTimer);
+                  trace('checking pin',d.progress+' of '+Math.min(d.total,CKL_EVID_MAX)+' · '+d.total+' visible');
                   opts.onPinProgress(d.progress,d.total);
                 }
                 return;
@@ -41245,6 +41276,8 @@
               url: opts.url, showReloadButton: true, hidden: true,
               persistWebViewData: true
             };
+            // Capgo's default hidden iOS frame is 1 × 1, too small for map initialization.
+            if (opts.kind === 'spuhPin') opening.invisibilityMode='FAKE_VISIBLE';
             if (opts.title) opening.title = opts.title;
             return IB.openWebView(opening);
           }).then(function (r) {

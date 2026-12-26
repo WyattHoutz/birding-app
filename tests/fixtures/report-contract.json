@@ -214,7 +214,7 @@
     },
     {
       "at": "spuhReportBtn",
-      "label": "🧩 Spuh Field Notes",
+      "label": "🧩 Spuh & Slash Field Notes",
       "report": null,
       "map": null,
       "sub": "Field notes on spuhs and slashes",

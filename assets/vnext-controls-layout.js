@@ -46,8 +46,8 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     if(/ref\/hotspot\/US-WA\?/.test(url))body=[{...loc,lat:loc.latitude,lng:loc.longitude,locName:loc.name}];
     if(/product\/lists\/US-WA-033/.test(url))body=rows;
     const match=/product\/checklist\/view\/(S183000[01])/.exec(url);
-    if(match)body={subId:match[1],locId:loc.locId,obsDt:stamp,subnational1Code:'US-WA',
-      obs:[match[1].endsWith('0')?{speciesCode:'loon',comments:
+    if(match)body={subId:match[1],locId:loc.locId,obsDt:stamp,subnational1Code:'US-WA',userDisplayName:'Long Observer Display Name',
+      obs:[match[1].endsWith('0')?{speciesCode:'loon',howMany:12,comments:
         'COLO?\n'+('Common Loon or Yellow-billed Loon; the identification remains uncertain. ').repeat(20)}
         :{speciesCode:'grebes',comments:'A distant grebe with a long neck. Glare obscured the face, so I could not determine the eye position.',mediaCounts:{P:3}}]};
     return Promise.resolve({ok:true,status:200,json:async()=>body,text:async()=>JSON.stringify(body)});
@@ -75,7 +75,12 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     check(document.querySelectorAll('#spuhReportResults .stakeoutFlatChecklists > .cklcard-sm .cklid').length===2,
       'one Stakeout checklist row per regional source');
     const commented=[...document.querySelectorAll('#spuhReportTaxonomy [data-spuh-branch]')];
-    const note=section.querySelector('.fieldNote'), style=getComputedStyle(note);
+    const note=section.querySelector('[data-note-bird="loon"] .fieldNote'), style=getComputedStyle(note);
+    for(const selector of ['.ckdate','.ckwho','.cklid','.ckcount','.cklead']){
+      const context=note.closest('article').querySelector(selector).getBoundingClientRect();
+      check(context.width>0&&context.left>=0&&context.right<=innerWidth&&context.bottom<=note.getBoundingClientRect().top,
+        'F1857 visible context before note '+selector);
+    }
     check(note.getBoundingClientRect().height>0&&style.whiteSpace==='pre-wrap'
       &&parseFloat(style.lineHeight)>=1.45*parseFloat(style.fontSize)
       &&note.querySelector('a[data-sp="comloo"]').getBoundingClientRect().width>0,
