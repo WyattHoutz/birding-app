@@ -4334,23 +4334,14 @@ const BOOTSTRAP = `
     }
     if (!spec.preserveHost) host.innerHTML = '';
     if (at === 'spuhReportBtn') {
+      A.cancelStalledWork();
       var previousModel=A.spuhModel(), home=A.getHome(),
-        stamp=new Date(Date.now()-86400000).toISOString().slice(0,10)+' 08:00';
+        now=new Date(Date.now()-3600000),
+        stamp=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16).replace('T',' ');
       var publicLoc={locId:'L183000',name:'Synthetic public park',isHotspot:true,
         latitude:home.lat,longitude:home.lng,countryCode:'US',
         subnational1Code:'US-WA',subnational2Code:'US-WA-033'};
       var summaries=['loon','grebes'].map(function (code,i) {return {subId:'S183000'+i,code:code};});
-      var birdList='<title>Bird List - Washington</title><div class="BirdList"><div class="BirdList-controls">'
-        +'<a aria-current="true" href="/region/US-WA/bird-list">0 All Years</a>'
-        +'<a aria-current="true" href="/region/US-WA/bird-list">Last Observed</a></div>'
-        +'<section><h3>Native and Naturalized (0)</h3></section><section><h3>Other</h3><ol>'
-        +summaries.map(function (row) {
-          return '<li id="'+row.code+'" class="BirdList-list-list-item">'
-            +'<div class="Obs-date"><a href="/checklist/'+row.subId+'"><time datetime="'+stamp+'"></time></a></div>'
-            +'<div class="Obs-location-name"><a href="/region/'+publicLoc.locId+'">Park</a></div></li>';
-        }).join('')+'</ol></section></div>';
-      A.seedEbirdCache('ref/hotspot/US-WA?fmt=json',[Object.assign({},publicLoc,
-        {lat:home.lat,lng:home.lng,locName:publicLoc.name})]);
       summaries.forEach(function (row,i) {
         A.seedChecklistView(row.subId,{subId:row.subId,locId:publicLoc.locId,
           obsDt:stamp,subnational1Code:'US-WA',obs:[i===0
@@ -4367,23 +4358,36 @@ const BOOTSTRAP = `
       ]));
       var previousFetch=window.fetch;
       window.fetch=function (request,options) {
-        return String(request)==='https://ebird.org/region/US-WA/bird-list'
-          ? Promise.resolve(new Response(birdList)) : previousFetch.call(this,request,options);
+        if (String(request).includes('tigerweb') || String(request).includes('geo.statcan')) {
+          return Promise.resolve(new Response(JSON.stringify({features:String(request).includes('tigerweb')
+            ? [{attributes:{GEOID:'53'}}] : []})));
+        }
+        if (String(request).includes('product/lists/US-WA-033/')) {
+          // The gallery clock is frozen, so the next background slot cannot advance.
+          A.fgSchedReset(Date.now());
+          return Promise.resolve(new Response(JSON.stringify(summaries.map(function (row) {
+            return {subId:row.subId,locId:publicLoc.locId,loc:publicLoc,isoObsDate:stamp};
+          }))));
+        }
+        return previousFetch.call(this,request,options);
       };
       try {
+        A.fgSchedReset(Date.now());
+        A.setCountySeed({'US-WA':{'US-WA-033':{name:'Synthetic county',
+          bounds:{minX:home.lng-0.1,maxX:home.lng+0.1,minY:home.lat-0.1,maxY:home.lat+0.1}}}});
         await A.LOADERS.spuhReportBtn.fn();
         if (!summaries.every(function (row) {
           return host.querySelector('.cklid[href="https://ebird.org/checklist/'+row.subId+'"]');
-        })) throw new Error('Spuh Field Notes fixture missing regional Last Observed sources');
+        })) throw new Error('Spuh Field Notes fixture missing dated checklist sources');
         if(host.querySelectorAll('[data-spuh-report-id]').length!==2) {
-          throw new Error('Spuh Field Notes fixture did not qualify both comment and media evidence: '
+          throw new Error('Spuh Field Notes fixture did not qualify both comments: '
             +document.getElementById('spuhReportStatus').textContent);
         }
         host.querySelectorAll('details').forEach(function (details) {details.open=true;});
         await waitFor(function () {return host.querySelector('.spuhcandidatecard');},
           'actual possible-bird disclosure');
         markHost(host,label);
-      } finally {window.fetch=previousFetch;A.setSpuhModel(previousModel);}
+      } finally {window.fetch=previousFetch;A.setCountySeed(null);A.setSpuhModel(previousModel);}
     } else if (at === 'cklBtn' || at === 'convoyBtn') {
       await preparePersonalFixture(A, document.defaultView,
         window.__SEED_BIRDLIST__.seenByReport.wa, [

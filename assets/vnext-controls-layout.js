@@ -7,7 +7,8 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
   const saved=new Map(Object.keys(localStorage).map(key=>[key,localStorage.getItem(key)]));
   const loc={locId:'L183000',name:'Synthetic public park',latitude:47.75,longitude:-122.16,
     isHotspot:true,countryCode:'US',subnational1Code:'US-WA',subnational2Code:'US-WA-033'};
-  const stamp=new Date(Date.now()-86400000).toISOString().slice(0,10)+' 08:00', rows=[0,1].map(i=>({
+  const now=new Date(Date.now()-3600000);
+  const stamp=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16).replace('T',' '), rows=[0,1].map(i=>({
     subId:'S183000'+i,locId:loc.locId,isoObsDate:stamp,numSpecies:1,loc}));
   const totals=[0,15,50,100,150,200,250,300,400,500,600,null];
   const directory=totals.map((total,i)=>({locId:'L183100'+i,locName:'Synthetic public patch '+i,
@@ -24,17 +25,6 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
   }
   window.fetch=function(request,options) {
     const url=String(request);
-    if (/ebird\.org\/region\/US-WA\/bird-list/.test(url)) {
-      const html=`<title>Bird List - Washington</title><div class="BirdList"><div class="BirdList-controls">
-        <a aria-current="true" href="/region/US-WA/bird-list">0 All Years</a>
-        <a aria-current="true" href="/region/US-WA/bird-list">Last Observed</a></div>
-        <section><h3>Native and Naturalized (0)</h3></section><section><h3>Other</h3><ol>
-        ${rows.map((r,i)=>`<li id="${i?'grebes':'loon'}" class="BirdList-list-list-item">
-          <div class="Obs-date"><a href="/checklist/${r.subId}"><time datetime="${stamp}"></time></a></div>
-          <div class="Obs-location-name"><a href="/region/${loc.locId}">Park</a></div></li>`).join('')}
-        </ol></section></div>`;
-      return Promise.resolve({ok:true,status:200,text:async()=>html});
-    }
     if(!/api\.ebird\.org/.test(url))return originalFetch.call(this,request,options);
     let body=[];
     if(/ref\/hotspot\/geo/.test(url)){body=directory;directoryReads++;}
@@ -67,6 +57,8 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
       {speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh',order:'Gaviiformes'},
       {speciesCode:'grebes',comName:"Western/Clark's Grebe",sciName:'Aechmophorus occidentalis/clarkii',category:'slash'}
     ]));
+    A.setCountySeed({'US-WA':{'US-WA-033':{name:'Synthetic county',
+      bounds:{minX:-123,maxX:-122,minY:47,maxY:48}}}});
     A.showSection('sec-spuhReportBtn',{load:false});
     const section=document.getElementById('spuhReportBtn').closest('section');
     section.querySelector('.refreshbtn').click();
@@ -85,28 +77,26 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
       &&parseFloat(style.lineHeight)>=1.45*parseFloat(style.fontSize)
       &&note.querySelector('a[data-sp="comloo"]').getBoundingClientRect().width>0,
       'expanded observation comment preserves lines and exposes the bird code');
-    check(commented.length===2&&commented.every(button=>button.getBoundingClientRect().height>=44),
-      'only branches with comments are shown and tappable');
-    document.querySelector('#spuhReportEvidence [data-value="all"]').click();
-    const branches=[...document.querySelectorAll('#spuhReportTaxonomy li [data-spuh-branch]')];
-    check(branches.length===3&&branches.every(button=>button.getBoundingClientRect().height>=44),
-      'direct children including unreported labels are visible and tappable');
-    check(!document.querySelector('#spuhReportTaxonomy details'),'no full taxonomy tree');
-    const direct=scan('F1854 direct spuh children and matching checklist rows');
-    direct.spuhDirectChildren=branches.length;
+    check(commented.length===2&&commented.every(button=>button.matches('.secondary')
+      &&button.getBoundingClientRect().height>0&&button.getBoundingClientRect().right<=innerWidth),
+      'F1867 wrapping secondary taxonomy buttons');
+    check(commented.some(button=>button.offsetWidth<button.closest('nav').clientWidth)
+      &&getComputedStyle(commented[0].closest('ul')).flexWrap==='wrap','F1867 compact taxonomy width');
+    check(document.querySelectorAll('#spuhReportOrigin .modebtn[data-anchor]').length===3,'standard location buttons');
+    check(!document.querySelector('#spuhReportQuery,#spuhReportLength,#spuhReportRange,#spuhReportEvidence'),'no old filters');
+    const direct=scan('F1867 compact spuh and slash groups');
+    direct.spuhDirectChildren=commented.length;
     results.push(direct);
-    const query=document.getElementById('spuhReportQuery').getBoundingClientRect();
-    const minimum=document.getElementById('spuhReportLength').getBoundingClientRect();
-    check(query.height>=44&&minimum.height>=44,'filters visible without expanding a disclosure');
-    if (innerWidth>=393&&parseFloat(style.fontSize)<=16) check(Math.abs(query.top-minimum.top)<1,'compact search row');
-    document.querySelector('#spuhReportEvidence [data-value="comments"]').click();
-    document.querySelector('#spuhReportOrigin [data-origin="find"]').click();
+    commented.find(b=>b.dataset.spuhBranch==='loon').click();
+    const older=document.getElementById('spuhReportMore');
+    check(older.textContent==='Load older loon sp.'&&older.offsetHeight>0&&older.getBoundingClientRect().right<=innerWidth,
+      'F1868 scoped older action');
+    document.querySelector('#spuhReportTaxonomy [data-spuh-back]').click();
+    document.querySelector('#spuhReportOrigin [data-anchor="find"]').click();
     check(!document.getElementById('spuhReportFind').hidden,'Find is visible');
-    check(document.querySelector('#spuhReportRange .twopill:not(.multipill)'),'Chase/All use the two-option control');
-    document.querySelector('#spuhReportRange [data-value="all"]').click();
     section.querySelectorAll('details').forEach(details=>{details.open=true;});
     await frame();await frame();
-    const reportGeometry=scan('F1830 actual comment/media report, expanded filters and candidates');
+    const reportGeometry=scan('F1867 actual comment report, Find, map and candidates');
     for(const id of ['spuhMapCode','spuhMapMonth','spuhMapOpen','spuhMapManual']){
       const box=document.getElementById(id).getBoundingClientRect();
       check(box.height>=44&&box.left>=0&&box.right<=innerWidth,'F1856 usable map control '+id+' '+JSON.stringify(box));
@@ -114,6 +104,7 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     reportGeometry.spuhReportEntries=section.querySelectorAll('[data-spuh-report-id]').length;
     results.push(reportGeometry);
     check(section.querySelectorAll('[data-spuh-report-id]').length===2,'original reported IDs survive expansion');
+    A.setCountySeed(null);
     A.showSection('sec-quickBtn',{load:false});A.fgWindowReset();A.fgSchedReset(Date.now());
     await A.loadQuickOuting('home');
     const host=document.getElementById('quickResults');
