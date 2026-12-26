@@ -5112,7 +5112,8 @@
       <div class="row"><button id="spuhReportBtn">Load Spuh &amp; Slash Field Notes</button></div>
       <div id="spuhReportDock"><div id="spuhReportBody">
       <div id="spuhReportFilters" role="group" aria-label="Field Notes controls">
-      <div id="spuhReportOrigin" class="row modeswitch" role="group" aria-label="Field Notes location"></div>
+      <div id="spuhReportOrigin" class="row modeswitch" data-modes="fieldNotes" data-current="anchor:home"
+        role="group" aria-label="Field Notes location"></div>
       <form class="row" id="spuhReportFind" hidden>
         <input id="spuhReportPlace" type="search" aria-label="Find a place" placeholder="City, address or coordinates">
         <button type="submit" class="secondary">Find</button>
@@ -32086,7 +32087,8 @@
         }
         function controls() {
           var host=$('spuhReportOrigin');
-          host.innerHTML=modeSwitchHtml(anchorModeOptions(),'anchor:'+state.origin);
+          host.dataset.current='anchor:'+state.origin;
+          host.innerHTML=modeSwitchHtml(anchorModeOptions(),host.dataset.current);
           host.querySelectorAll('[data-anchor]').forEach(function (button) {
             button.onclick=function () {
               if (!state.current()) return;
@@ -71595,6 +71597,8 @@
         // already in. Same labels, same order, same state — one template, four
         // algorithms.
         anchor: anchorModeOptions(),
+        // Same buttons, but a Field Notes search must not change the shared outing anchor.
+        fieldNotes: anchorModeOptions(),
         region: regionModeOptions()
       };
       function anchorModeOptions() {

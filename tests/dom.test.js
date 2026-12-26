@@ -77744,6 +77744,8 @@ test('F1868 F1841 location changes own the scan, preserve Home and report capped
   app.click(app.$('spuhReportFind').querySelector('button'));
   const results=app.$('spuhReportResults');
   await waitFor(()=>app.$('spuhReportOrigin').querySelector('[data-anchor="find"][aria-pressed="true"]'),'Find owns scan');
+  assert.equal(app.$('spuhReportOrigin').dataset.current,'anchor:find');
+  assert.equal(app.$('destBtn').closest('section').querySelector('.modeswitch').dataset.current,'anchor:home');
   release();await pending;
   await waitFor(()=>results.textContent.includes('Note S811'),'new location result');
   assert.doesNotMatch(results.textContent,/Note S810/);
