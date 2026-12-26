@@ -102,6 +102,10 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     section.querySelectorAll('details').forEach(details=>{details.open=true;});
     await frame();await frame();
     const reportGeometry=scan('F1830 actual comment/media report, expanded filters and candidates');
+    for(const id of ['spuhMapCode','spuhMapMonth','spuhMapOpen','spuhMapManual']){
+      const box=document.getElementById(id).getBoundingClientRect();
+      check(box.height>=44&&box.left>=0&&box.right<=innerWidth,'F1856 usable map control '+id+' '+JSON.stringify(box));
+    }
     reportGeometry.spuhReportEntries=section.querySelectorAll('[data-spuh-report-id]').length;
     results.push(reportGeometry);
     check(section.querySelectorAll('[data-spuh-report-id]').length===2,'original reported IDs survive expansion');

@@ -77344,7 +77344,9 @@ test('F1830 Spuh Field Notes checks bounded public details and filters actual ob
     'wired report load button',15000);
   const ids=()=>[...app.$('spuhReportResults').querySelectorAll('[data-spuh-report-id]')].map(el=>el.dataset.spuhReportId);
   assert.equal(calls.length,8,'one deliberate detail batch, not an unbounded scan');
-  assert.deepEqual(ids(),['S183000:0','S183002:0','S183001:0'],'longest notes first, including a 93-character slash');
+  assert.deepEqual(ids(),['S183000:0','S183007:0','S183002:0','S183001:0'],'all nonblank notes grouped by bird, including short notes');
+  input('spuhReportLength','90');
+  assert.ok(!ids().includes('S183007:0'),'raising the minimum filters the trimmed short note');
   input('spuhReportLength','89');
   assert.ok(ids().includes('S183007:0'),'lowering the minimum restores the short note');
   input('spuhReportLength','90');
@@ -77417,6 +77419,101 @@ test('F1830 Spuh Field Notes checks bounded public details and filters actual ob
   assert.equal(loons[0].querySelectorAll('.reportCandidates').length,1);
   app.click(app.$('spuhReportResults').querySelector('.fieldNote [data-sp="comloo"]'));
   assert.equal(app.$('spLookup').value,'Common Loon');
+});
+
+test('F1856 visible map pins recover short notes behind a blank latest report without scanning every checklist',async t=>{
+  const stamp=recentObsStamp(2), date=stamp.slice(0,10), calls=[], handlers={}, pages=[];
+  const html=FIX('ebird-all-years.html').replace(/2026-12-12|2001-01-02/g,date)
+    .replace('<a href="/species/manduc">Mandarin Duck</a>',`<div class="Obs-species"><a href="/species/loon">loon sp.</a></div>
+      <div class="Obs-date"><a href="/checklist/S100"><time datetime="${stamp}"></time></a></div>
+      <div class="Obs-location-name"><a href="/hotspot/L100">Park</a></div>`);
+  const app=await boot({storage:{ebird_home_lat:'47.75',ebird_home_lng:'-122.16'},fetch(url){
+    if(/\/region\/US-WA\/bird-list/.test(url))return html;
+    if(/ref\/hotspot\/US-WA\?/.test(url))return [100,101,102].map(id=>({locId:'L'+id,locName:'Public park '+id,
+      lat:id===102?45:47.75,lng:-122.16,subnational1Code:'US-WA',countryCode:'US'}));
+    const sub=/checklist\/view\/(S\d+)/.exec(url)?.[1];
+    if(!sub)return [];
+    calls.push(sub);
+    return {subId:sub,locId:sub==='S105'||sub==='S106'?'L101':'L100',obsDt:stamp,
+      obs:[{speciesCode:'loon',comments:sub==='S100'?' ':sub==='S105'?'Photo note':'Short'}]};
+  }});
+  const W=app.window,A=W.__app;
+  t.after(()=>{pages.forEach(p=>p.window.close());W.close();});
+  A.setSpuhModel(W.Spuh.createFromTaxonomy([{speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh'}]));
+  A.showSection('sec-spuhReportBtn',{load:false});
+  await A.loadSpuhReport();
+  assert.deepEqual(calls,['S100']);
+  const row=(id,icon='',day=date)=>`<tr><td><a href="/view/checklist/S${id}">${day}</a></td><td>${icon}</td></tr>`;
+  const bubble='<img alt="Comments">', photo='<svg><title>Photo evidence</title></svg>';
+  const popup=(loc,rows)=>`<div><a href="/hotspot/L${loc}">Park</a><table>${rows}</table></div>`;
+  const pins=[popup(101,row(105,photo)),popup(100,row(101,bubble)+row(102)+row(103,bubble)+row(101,bubble)
+    +row(104,bubble,'2001-01-01')+row(106,bubble)),popup(102,row(107,bubble)),popup(999,row(108,bubble))];
+  let hits=0,shown=0;
+  W.Capacitor={Plugins:{CapgoInAppBrowser:{
+    addListener(name,fn){handlers[name]=fn;return{remove(){}};},
+    openWebView({url}){
+      const page=new JSDOM('<div class="gm-style"></div><main></main>',{url,runScripts:'outside-only'});
+      pages.push(page);
+      const D=page.window.document;
+      for(const content of pins){
+        const marker=D.createElement('div');marker.setAttribute('role','button');
+        marker.innerHTML='<img src="/transparent.png">';
+        marker.getBoundingClientRect=()=>({width:32,height:43,left:20,right:52,top:80,bottom:123});
+        marker.onclick=()=>{hits++;D.querySelector('main').innerHTML=content;};
+        D.querySelector('.gm-style').appendChild(marker);
+      }
+      page.window.mobileApp={postMessage:message=>handlers.messageFromWebview({id:'pins',detail:message.detail})};
+      setTimeout(()=>handlers.browserPageLoaded({id:'pins'}),0);
+      return Promise.resolve({id:'pins'});
+    },
+    show(){shown++;},close(){return Promise.resolve();},
+    executeScript({code}){pages.at(-1).window.eval(code);return Promise.resolve();}
+  }}};
+  const open=app.$('spuhMapOpen'), status=app.$('spuhMapStatus'), results=app.$('spuhReportResults');
+  app.$('spuhMapMonth').value=date.slice(0,7);
+  async function start(control=open){
+    const n=pages.length;app.click(control);
+    await waitFor(()=>pages[n]?.window.document.querySelector('#bc-use-pin button'),'installed map controls');
+    assert.equal(pages[n].window.location.pathname,'/map/loon');
+    return pages[n].window.document;
+  }
+  let D=await start();
+  assert.equal(shown,0,'background first');
+  await waitFor(()=>!open.disabled,'pin checks complete',15000);
+  assert.equal(shown,0,'successful background check did not reveal the reader');
+  assert.equal(hits,4);
+  assert.deepEqual(calls,['S100','S101','S103','S106','S105'],'bubble first, deduplicated, no unmarked, out-of-month, remote or unknown pin reads');
+  assert.match(status.textContent,/4\/4 pins read.*3\/4 marked checklists verified.*1 unavailable/);
+  const cards=()=>Array.from(results.querySelectorAll('[data-spuh-checklist]'),e=>e.dataset.spuhChecklist).sort();
+  assert.deepEqual(cards(),['S101','S103','S105'],'separate same-date notes and photo note, no wrong-place detail');
+  D=await start(app.$('spuhMapManual'));
+  assert.equal(shown,1);
+  D.querySelector('main').innerHTML=pins[0];
+  D.querySelector('#bc-use-pin button:last-child').click();
+  await waitFor(()=>!open.disabled,'manual selection');
+  assert.equal(calls.length,5,'repeat selection reuses verified detail');
+  assert.deepEqual(cards(),['S101','S103','S105']);
+  D=await start();
+  D.querySelectorAll('[role="button"]').forEach(pin=>pin.onclick=()=>{
+    D.querySelector('main').innerHTML=popup(100,row(102));
+  });
+  D.querySelectorAll('[role="button"]').forEach((pin,i)=>{if(i)pin.remove();});
+  await waitFor(()=>shown===2,'unmarked popup reveals the interactive fallback');
+  assert.equal(calls.length,5);
+  const scan=D.querySelector('#bc-use-pin button');
+  scan.click();scan.click();
+  await waitFor(()=>/Stopped/.test(D.body.textContent),'bounded stop');
+  handlers.closeEvent({id:'pins'});
+  await waitFor(()=>!open.disabled,'closing reader releases controls');
+  assert.equal(calls.length,5);
+  assert.deepEqual(cards(),['S101','S103','S105']);
+  await start();
+  app.click(app.$('spuhMapStop'));
+  await waitFor(()=>!open.disabled&&/Stopped/.test(status.textContent),'cancel background capture');
+  assert.equal(calls.length,5);
+  assert.deepEqual(cards(),['S101','S103','S105']);
+  A.setActiveReport('hi');
+  assert.equal(app.$('spuhMapTools').hidden,true,'scope transition clears old map state');
 });
 
 test('F1854 Stakeout bird sp. shows all direct labels or only branches with commented checklists (F1855)',async t=>{

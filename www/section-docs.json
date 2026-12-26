@@ -469,7 +469,7 @@
       ]
     },
     "spuhReportBtn": {
-      "introduction": "Read longer observation notes on uncertain identifications such as loon sp. or Western/Clark's Grebe. Notes start at 90 characters, longest first. Change Min chars to include shorter notes or narrow the list.",
+      "introduction": "Read observation notes on uncertain identifications such as loon sp. or Western/Clark's Grebe. Every nonblank note qualifies, longest first. Raise Min chars to narrow the list.",
       "report": null,
       "summary": "Read comments grouped by reported spuh or slash, with a link to each source checklist. Other evidence filters group results by checklist.",
       "inputs": [
@@ -482,6 +482,7 @@
         "Spuh Field Notes starts with Comments, including in Stakeout Birds. Each group opens at least one matching observation comment on that ID or a narrower ID. Read the comment under the ID. Tap a linked bird code to open Stakeout Birds. Check more for comments to find more groups.",
         "All checklists shows the full taxonomy with matching branches first. Unchecked means a source checklist still needs verification. No match yet is not evidence of absence. Where exact membership is unpublished, only the selected label itself qualifies.",
         "Last Observed gives the latest regional report per ID, not a complete history. Opening a branch checks up to eight pending public checklists in it. The fallback samples recent public checklists from the last seven days and can filter only what has been checked.",
+        "Find older notes on the eBird map: choose a reported ID and month. Find map notes checks up to eight pins in the background while the report is open. Stop ends the search. If the map opens, zoom in and check visible pins or tap a public hotspot and choose Use this pin. Choose a pin opens the map directly. The app checks marked links, comments before photos, and skips unmarked rows. It returns to Comments across all groups and clears text search. Distance, region and Min chars still apply. Check more for remaining links. A refresh starts a new sample.",
         "Use Here, Home or Find as the origin. Chase uses your configured distance; All includes every distance in the acquired sample. Filter by order, family, ID type, comments, media, minimum comment length or bird code/name/comment text.",
         "Checklist-level notes never qualify a bird. Media counts are evidence of media, not licensed thumbnails; missing metadata stays unknown.",
         "Possible birds come from published taxonomy, load twenty at a time, and are not confirmed observations. Exact name/code matches in comments are separately labelled text mentions, not identifications."
