@@ -45135,9 +45135,7 @@
         _patchOpen = '';
         var back = $('navBack');
         if (back) back.setAttribute('aria-label', 'Back');
-        var sec = detail && detail.closest ? detail.closest('section') : null;
-        var t = $('navTitle'), h = sec && sec.querySelector('h2');
-        if (t && h) t.textContent = h.textContent.trim();
+        setSectionNavTitle(detail && detail.closest('section'));
         if (restoreScroll) {
           try { window.scrollTo(0, _patchScroll); } catch (e) {}
         }
@@ -66280,6 +66278,10 @@
         return i > 0 ? { icon: s.slice(0, i), text: s.slice(i + 1) }
                      : { icon: '', text: s };
       }
+      function setSectionNavTitle(section) {
+        var title = $('navTitle');
+        if (title) title.textContent = splitLabel(section && section._label).text;
+      }
       // The order the GROUPS appear in. Declared rather than derived from
       // where each group first appears in MENU, because a group's members do
       // NOT have to be contiguous there: "eBird Rankings" belongs with My year
@@ -68101,12 +68103,8 @@
         var menu = $('menuPanel'); if (menu) menu.hidden = true;
         var hdr = document.querySelector('header'); if (hdr) hdr.hidden = true;
         var nav = $('navbar'); if (nav) nav.hidden = false;
-        var target = $(id), t = $('navTitle');
-        if (t) {
-          if (target && (target._at === 'hotBtn' || target._at === 'massBtn')) {
-            t.innerHTML = menuGlyph(target._at) + ' ' + esc(splitLabel(target._label).text);
-          } else t.textContent = target && target._label ? target._label : '';
-        }
+        var target = $(id);
+        setSectionNavTitle(target);
         syncNavBackLabel();
         syncRegionNav();
         // Arriving from the Contents menu must move the selector too, or it

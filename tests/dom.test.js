@@ -12222,7 +12222,7 @@ test('F1195 actual Bird Gen intake keeps a shared outing from becoming an indepe
   } finally { app.window.close(); }
 });
 
-test('F1227 Mass Flocks uses one original multi-bird graphic in the menu and both headers', async () => {
+test('F1227 Mass Flocks uses one original multi-bird graphic in the menu and section heading', async () => {
   const app = await boot({ sample: false });
   try {
     const A = app.window.__app, button = app.$('massBtn');
@@ -12231,7 +12231,7 @@ test('F1227 Mass Flocks uses one original multi-bird graphic in the menu and bot
     const graphic = tile.querySelector('svg.flockLogo');
     assert.ok(graphic, 'the real menu tile must not fall back to a single-duck emoji');
     assert.ok(graphic.querySelectorAll('path').length >= 3, 'a flock needs multiple visible bird silhouettes');
-    for (const host of [tile, button.closest('section').querySelector('h2'), app.$('navTitle')]) {
+    for (const host of [tile, button.closest('section').querySelector('h2')]) {
       assert.equal(host.querySelector('svg.flockLogo').outerHTML, graphic.outerHTML);
       assert.equal(host.querySelector('svg').getAttribute('aria-hidden'), 'true');
       assert.doesNotMatch(host.textContent, /🦆/);
@@ -12290,7 +12290,7 @@ test('F1193 Busy Patches reuses the Bird Gen people-grid identity without a fabr
     const tile = doc.querySelector('#menuList .toclink[data-at="hotBtn"]');
     assert.match(tile.getAttribute('aria-label'), /Busy Patches/);
     A.showSection('hotPanel', { load: false });
-    for (const host of [tile, app.$('hotPanel').querySelector('h2'), app.$('navTitle')]) {
+    for (const host of [tile, app.$('hotPanel').querySelector('h2')]) {
       assert.equal(host.querySelector('.busyPatchLogo .surgehotspotpeople').innerHTML, alertPeople,
         'Busy Patches must render the same people grid as the actual Bird Gen alert');
       assert.equal(host.querySelector('.surgehotspotmult'), null,
@@ -14947,8 +14947,11 @@ test('F999 actual Pro patches detail uppercases its strongest status without cha
       birders: [{ n: 'Sample birder', t: 10, r: 1, p: [['LTAG999', 10]] }], unmatched: [],
     };
     assert.ok(A.patchOpenBirder('Sample birder'));
+    assert.equal(app.$('navTitle').textContent, 'Sample birder');
     assert.match(app.$('patchDetailBody').querySelector('.tag').textContent, /STRONGEST PATCH/);
     assert.match(app.$('patchDetailBody').textContent, /Example public patch/);
+    A.patchCloseBirder();
+    assert.equal(app.$('navTitle').textContent, 'Pro patches');
     assert.deepEqual(app.state.errors, []);
   } finally { app.window.close(); }
 });
@@ -39779,6 +39782,22 @@ test('F1345 live checklist projection cannot turn absent duration into zero or u
     assert.doesNotMatch(host.textContent,/Wrong checklist/);
     assert.equal(host.querySelector('.reportid a').getAttribute('href'),'https://ebird.org/checklist/'+subId);
   }finally{app.window.close();}
+});
+
+test('F1866 navigation shows only the section name beside the Bird Chaser button', async () => {
+  const app = await boot();
+  try {
+    const A = app.window.__app, title = app.$('navTitle');
+    A.setPersonalPeriod('current');
+    for (const item of JSON.parse(fs.readFileSync(wwwFixture('menu.json'), 'utf8'))) {
+      A.showSection(app.$(item.at).closest('section').id, { load: false });
+      assert.equal(title.textContent, item.title, item.at);
+      assert.equal(title.childElementCount, 0, item.at + ' must not repeat a menu graphic');
+    }
+    A.setPersonalPeriod('all');
+    A.showSection(app.$('myYearBody').closest('section').id, { load: false });
+    assert.equal(title.textContent, 'Life List');
+  } finally { app.window.close(); }
 });
 
 test('F1336 submenu logo returns every section to the visible main menu without acquisition', async () => {
