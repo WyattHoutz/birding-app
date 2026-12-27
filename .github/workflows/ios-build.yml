@@ -38,7 +38,7 @@ jobs:
   build:
     runs-on: xcode-27
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     permissions:
       contents: read
       actions: read
@@ -46,7 +46,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Require Xcode 27 and iOS SDK 27
+      - name: Require Xcode 27.3 and iOS SDK 27.3
         run: python3 assets/testflight-profile.py toolchain
 
       - name: Set up Node

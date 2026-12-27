@@ -2,8 +2,19 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+
+test('F1877 unsigned and signed builds select Xcode 27.3 before verifying the toolchain', () => {
+  for (const [workflow, job] of [['ios-build', 'build'], ['testflight', 'testflight']]) {
+    const text = readFileSync(path.join(__dirname, '..', '.github', 'workflows', workflow + '.yml'), 'utf8');
+    const native = text.split(`\n  ${job}:`)[1].split(/\n  [\w-]+:/)[0];
+    assert.match(native.split(/\n    steps:/)[0],
+      /^      DEVELOPER_DIR: \/Applications\/Xcode_27\.3\.app\/Contents\/Developer\s*$/m, workflow);
+    assert.match(native, /run: python3 assets\/testflight-profile\.py toolchain\b/, workflow);
+  }
+});
 
 test('F1059 profile and exported app guards reject wrong identity, expiry, distribution and debug entitlement', () => {
   const script = `
@@ -146,10 +157,11 @@ with tempfile.TemporaryDirectory(prefix="bird-native-contract-") as temporary:
         write_info(changed)
         check_commands(False, "scene lifecycle")
     write_info(native_info)
-    assert guard.verify_toolchain("Xcode 27.2\\nBuild version 27B52\\n", "27.2\\n")["iosSdk"] == "27.2"
-    for xcode, sdk in [("Xcode 26.5\\nBuild version 26F10", "27.2"),
-                        ("Xcode 27.2\\nBuild version 27B52", "26.5"),
-                        ("unexpected", "27.2"), ("Xcode 27.2\\nBuild version 27B52", "unexpected")]:
+    current = "Xcode 27.3\\nBuild version 27C47\\n"
+    assert guard.verify_toolchain(current, "27.3\\n") == {
+        "xcode": "Xcode 27.3", "build": "27C47", "iosSdk": "27.3"}
+    for xcode, sdk in [("Xcode 27.2\\nBuild version 27B52", "27.3"),
+                        (current, "27.2"), ("unexpected", "27.3"), (current, "unexpected")]:
         rejects(lambda: guard.verify_toolchain(xcode, sdk))
     for value in [None, True, "false", 0]:
         changed = {k: v for k, v in native_info.items() if k != "ITSAppUsesNonExemptEncryption"}

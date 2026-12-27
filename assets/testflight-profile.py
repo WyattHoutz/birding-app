@@ -32,13 +32,12 @@ def read(path):
 
 
 def verify_toolchain(xcode, sdk):
-    version = re.fullmatch(r"Xcode (\d+)(?:\.\d+)*\s+Build version ([A-Za-z0-9]+)", xcode.strip())
-    if not version or int(version[1]) < 27:
-        raise ValueError("Build requires Xcode 27 or later")
-    sdk_version = re.fullmatch(r"(\d+)(?:\.\d+)+", sdk.strip())
-    if not sdk_version or int(sdk_version[1]) < 27:
-        raise ValueError("Build requires iOS SDK 27 or later")
-    return {"xcode": xcode.splitlines()[0], "build": version[2], "iosSdk": sdk.strip()}
+    version = re.fullmatch(r"Xcode 27\.3\s+Build version ([A-Za-z0-9]+)", xcode.strip())
+    if not version:
+        raise ValueError("Build requires Xcode 27.3")
+    if sdk.strip() != "27.3":
+        raise ValueError("Build requires iOS SDK 27.3")
+    return {"xcode": xcode.splitlines()[0], "build": version[1], "iosSdk": sdk.strip()}
 
 
 def verify_sdk_scene(info):
