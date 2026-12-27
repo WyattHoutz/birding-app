@@ -32420,8 +32420,9 @@
       }
       var _spuhWaitTimer;
       function spuhScanWait(state) {
-        var wait=$('spuhScanWait'), text='';
         clearTimeout(_spuhWaitTimer);
+        if (!window.document || _appUnloading) return;
+        var wait=$('spuhScanWait'), text='';
         if (state && state.loading && state.current()) {
           var job=_fgBgWaiters[0], now=Date.now();
           // A background reservation is only previewed, so _fgNextAt alone misses window waits.
@@ -32566,7 +32567,7 @@
           get taxon() {return this.path[this.path.length-1];},
           entries:[],cached:[],summaries:[],discovered:new Map(),conflicts:new Set(),mapSubs:new Set(),
           feeds:new Set(),capped:new Set(),feedTotal:0,attempts:new Map(),ancestors:new Map(),loading:false};
-        state.current=function () {return _spuhReport===state&&scopeCurrent(scope)
+        state.current=function () {return !!window.document && !_appUnloading && _spuhReport===state&&scopeCurrent(scope)
           &&(!inline || lookupGeneration===_spLookupGeneration)
           &&owner===surgeRetainedContext()&&workCurrent(work);};
         state.work=Object.assign({},work,{current:state.current});

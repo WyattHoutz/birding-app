@@ -77822,6 +77822,18 @@ test('F1868 nearby county across a state line paints notes before all details se
   assert.match(app.$('spuhReportStatus').textContent,/1 details unavailable.*coverage incomplete/);
 });
 
+test('F1870 Field Notes stops updating progress when the document closes during preparation',async ()=>{
+  const app=await boot({fetch:()=>[]});
+  const A=app.window.__app;
+  fieldNotesCounty(A);
+  A.setSpuhModel(app.window.Spuh.createFromTaxonomy([{speciesCode:'loon',comName:'loon sp.',sciName:'Gavia sp.',category:'spuh'}]));
+  A.showSection('sec-spuhReportBtn',{load:false});
+  const scan=A.loadSpuhReport();
+  assert.equal(app.$('spuhScan').hidden,false);
+  app.window.close();
+  await assert.doesNotReject(scan,'a scan must settle without touching the closed document');
+});
+
 test('F1873 Field Notes restores cached comments before feeds, then reconciles without double counting',async t=>{
   const loc={locId:'L1873',name:'Public park',latitude:47.75,longitude:-122.16,
     isHotspot:true,subnational2Code:'US-WA-033'};
