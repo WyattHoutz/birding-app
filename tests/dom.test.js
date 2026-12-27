@@ -77655,7 +77655,7 @@ test('F1854 Stakeout bird sp. shows only branches with commented checklists (F18
   assert.ok(app.$('spLookupReport').contains(results),'checklists are on the Stakeout screen');
   await waitFor(()=>!app.$('spuhReportBtn').disabled,'Stakeout checklist details');
   assert.equal(tree.querySelector('h3').textContent,'bird sp.');
-  assert.match(tree.textContent,/No comments reported directly as bird sp\. in the checklists checked so far/);
+  assert.match(tree.textContent,/None of the comments found so far were reported directly as bird sp\./);
   assert.ok(app.$('spLookupQueryHelp').hidden,'the full hierarchy is not the root result');
   const codes=()=>[...tree.querySelectorAll('[data-spuh-branch]')].map(b=>b.dataset.spuhBranch);
   assert.deepEqual(codes(),['passer'],'Stakeout starts with the same nonempty groups as Field Notes');
@@ -77815,7 +77815,7 @@ test('F1868 nearby county across a state line paints notes before all details se
   assert.equal(bar.position,0.5);
   assert.equal(bar.getAttribute('aria-valuetext'),'1 of 2 checklists');
   assert.match(status.textContent,/1 matching observation\b/);
-  assert.doesNotMatch(app.$('spuhReportTaxonomy').textContent,/No comments reported directly/);
+  assert.doesNotMatch(app.$('spuhReportTaxonomy').textContent,/None of the comments found so far/);
   assert.equal(app.$('spuhReportMore').disabled,true);
   release();await loading;
   assert.equal(meter.hidden,true);
