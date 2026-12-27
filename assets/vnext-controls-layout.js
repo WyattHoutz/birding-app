@@ -15,6 +15,8 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     lat:47.75+(i+1)*.001,lng:-122.16,subnational1Code:'US-WA',subnational2Code:'US-WA-033',
     countryCode:'US',latestObsDt:stamp,...(total===null?{}:{numSpeciesAllTime:total})}));
   let directoryReads=0;
+  let releaseDetails,holdFeeds;
+  const pendingDetails=new Promise(resolve=>{releaseDetails=resolve;});
   function check(ok,message){if(!ok)throw new Error('F1830 F1835 F1836 '+message);}
   async function until(predicate,message) {
     const deadline=performance.now()+15000;
@@ -40,7 +42,9 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
       obs:[match[1].endsWith('0')?{speciesCode:'loon',howMany:12,comments:
         'COLO?\n'+('Common Loon or Yellow-billed Loon; the identification remains uncertain. ').repeat(20)}
         :{speciesCode:'grebes',comments:'A distant grebe with a long neck. Glare obscured the face, so I could not determine the eye position.',mediaCounts:{P:3}}]};
-    return Promise.resolve({ok:true,status:200,json:async()=>body,text:async()=>JSON.stringify(body)});
+    const response={ok:true,status:200,json:async()=>body,text:async()=>JSON.stringify(body)};
+    if(holdFeeds&&url.includes('product/lists/'))return holdFeeds.then(()=>response);
+    return match?pendingDetails.then(()=>response):Promise.resolve(response);
   };
   try {
     A.cancelStalledWork();A.showMenu();A.setActiveReport('wa');A.setCountyView('');
@@ -62,12 +66,37 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     A.showSection('sec-spuhReportBtn',{load:false});
     const section=document.getElementById('spuhReportBtn').closest('section');
     section.querySelector('.refreshbtn').click();
+    const bar=document.getElementById('spuhScanBar');
+    await until(()=>bar.hasAttribute('value')&&bar.max===2&&bar.value===0
+      &&document.getElementById('spuhScanCount').textContent.includes('checklists'),'F1870 pending checklist scan');
+    const track=bar.getBoundingClientRect(),label=bar.labels[0].getBoundingClientRect();
+    check(track.width>0&&track.height>0&&track.left>=0&&track.right<=innerWidth&&track.top>=label.bottom
+      &&bar.labels[0].scrollWidth<=bar.labels[0].clientWidth,'F1870 visible progress and wrapping count');
+    const wait=document.getElementById('spuhScanWait');
+    wait.textContent='Spacing requests · 44s';
+    wait.hidden=false;
+    const loading=scan('F1870 Field Notes progress');
+    check(wait.offsetHeight>0&&wait.scrollWidth<=wait.clientWidth,'F1871 visible queue countdown');
+    wait.hidden=true;
+    wait.textContent='';
+    loading.spuhScanWidth=track.width;
+    results.push(loading);
+    releaseDetails();
     await until(()=>!document.getElementById('spuhReportBtn').disabled
       &&document.querySelectorAll('[data-spuh-report-id]').length===2,'real report load');
+    check(!bar.offsetHeight,'F1870 completed scan hides meter');
     check(document.querySelectorAll('#spuhReportResults .stakeoutFlatChecklists > .cklcard-sm .cklid').length===2,
       'one Stakeout checklist row per regional source');
     const commented=[...document.querySelectorAll('#spuhReportTaxonomy [data-spuh-branch]')];
     const note=section.querySelector('[data-note-bird="loon"] .fieldNote'), style=getComputedStyle(note);
+    const cells=[...section.querySelectorAll('.fieldNoteGroup article')];
+    check(cells.length===2&&cells.every(article=>{
+      const header=article.querySelector('.fieldNoteHeader'),cell=article.querySelector('.fieldNote');
+      const box=cell.getBoundingClientRect(),css=getComputedStyle(cell);
+      return header?.offsetHeight>0&&header.getBoundingClientRect().bottom<box.top
+        &&box.width>0&&box.right<=innerWidth&&box.left>=0&&cell.scrollWidth<=cell.clientWidth
+        &&parseFloat(css.paddingLeft)>0&&parseFloat(css.borderTopWidth)>0&&parseFloat(css.borderRadius)>0;
+    }),'F1876 individual headers and outlined comment cells');
     for(const selector of ['.ckdate','.ckwho','.cklid','.ckcount','.cklead']){
       const context=note.closest('article').querySelector(selector).getBoundingClientRect();
       check(context.width>0&&context.left>=0&&context.right<=innerWidth&&context.bottom<=note.getBoundingClientRect().top,
@@ -95,8 +124,17 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     document.querySelector('#spuhReportOrigin [data-anchor="find"]').click();
     check(!document.getElementById('spuhReportFind').hidden,'Find is visible');
     section.querySelectorAll('details').forEach(details=>{details.open=true;});
-    await frame();await frame();
+    await until(()=>section.querySelectorAll('.reportCandidates li').length===4,'F1874 expanded candidates');
+    const cards=[...section.querySelectorAll('.reportCandidates li')];
+    check(cards.every(card=>{
+      const icon=card.querySelector('.thumb')?.getBoundingClientRect();
+      const text=card.querySelector('.ntext'),box=text?.getBoundingClientRect(),row=card.getBoundingClientRect();
+      return icon?.width>0&&icon.height>0&&row.height>=44&&icon.left>=row.left&&icon.right<box?.left
+        &&box.right<=row.right+.5&&text.scrollWidth<=text.clientWidth&&row.right<=innerWidth
+        &&box.top>=row.top&&box.bottom<=row.bottom+.5&&card.textContent.trim()===card.dataset.spname;
+    }),'F1874 separate visible icon and wrapping bird name');
     const reportGeometry=scan('F1867 actual comment report, Find, map and candidates');
+    reportGeometry.possibleBirds=cards.length;
     for(const id of ['spuhMapCode','spuhMapMonth','spuhMapOpen','spuhMapManual']){
       const box=document.getElementById(id).getBoundingClientRect();
       check(box.height>=44&&box.left>=0&&box.right<=innerWidth,'F1856 usable map control '+id+' '+JSON.stringify(box));
@@ -104,6 +142,17 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     reportGeometry.spuhReportEntries=section.querySelectorAll('[data-spuh-report-id]').length;
     results.push(reportGeometry);
     check(section.querySelectorAll('[data-spuh-report-id]').length===2,'original reported IDs survive expansion');
+    let resume;
+    holdFeeds=new Promise(resolve=>{resume=resolve;});
+    const refresh=A.loadSpuhReport();
+    await until(()=>document.getElementById('spuhReportStatus').textContent.includes('2 cached notes')
+      &&bar.hasAttribute('value'),'F1873 cached notes during refresh');
+    const cached=scan('F1873 cached Field Notes with progress');
+    check([...section.querySelectorAll('[data-spuh-report-id] .hint')].filter(hint=>
+      hint.textContent==='Cached note'&&hint.offsetHeight>0&&hint.scrollWidth<=hint.clientWidth).length===2,
+      'F1873 visible cached note labels');
+    results.push(cached);
+    resume();await refresh;
     A.setCountySeed(null);
     A.showSection('sec-quickBtn',{load:false});A.fgWindowReset();A.fgSchedReset(Date.now());
     await A.loadQuickOuting('home');
