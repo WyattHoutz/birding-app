@@ -14865,7 +14865,7 @@ test('F997 retired Watch source and autoload cannot publish or audit after docum
 });
 
 test('F996/F1000/F1003/F1004 reviewed preview actions and evidence styling survive real feed cloning', async () => {
-  const app = await boot({ home: false });
+  const app = await boot({ key: null });
   try {
     const A = app.window.__app, W = app.window;
     const now = Date.now(), when = formatObsStamp(new Date(now - 60000));
@@ -15329,7 +15329,7 @@ test('F1028 actual Stakeout checklists label only reports carrying rarity eviden
 });
 
 test('F1027 Recent PATAGONIA ages match plain age styling without losing full-alert access', async () => {
-  const app = await boot({ home: false });
+  const app = await boot({ key: null });
   try {
     const A = app.window.__app, now = Date.now();
     const event = A.ppteEvents(ppteFixture())[0];
@@ -28071,6 +28071,88 @@ test('F726 accepting a county recommendation persists its parent and leaves Home
   restarted.window.close();
 });
 
+test('F1879 a region or prior dismissal cannot replace Home, including after Close', async t => {
+  const catalog = JSON.parse(fs.readFileSync(path.join(WWW, 'menu.json'), 'utf8'))
+    .filter(item => item.enabled !== false).map(item => item.at).sort();
+  for (const report of ['aba', 'wa', null]) {
+    const app = await boot({ report, home: false, key: null, sample: false,
+      storage: { bc_setup_dismissed_v1: '1', bc_setup_step_v1: 'summary' } });
+    t.after(() => app.window.close());
+    const A = app.window.__app;
+    assert.equal(app.$('setupSheet').hidden, false, String(report));
+    assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home');
+    assert.ok(app.$('setupHomePlace') && app.$('setupHomeHere'));
+    assert.equal(A.getHome(), null);
+    assert.equal(app.state.locations.length, 0);
+    app.click(app.$('setupSheetClose'));
+    const entries = [...app.$('menuList').querySelectorAll('.toclink')];
+    assert.deepEqual([...new Set(entries.map(entry => entry.dataset.at))].sort(), catalog);
+    const entry = at => entries.find(button => button.dataset.at === at);
+    app.click(entry('destBtn'));
+    assert.equal(app.$('setupSheet').hidden, false);
+    assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home');
+    assert.equal(app.$(entry('destBtn').dataset.sec).hidden, true);
+    app.click(app.$('setupSheetClose'));
+    app.click(entry('helpBody'));
+    assert.equal(app.$(entry('helpBody').dataset.sec).hidden, false);
+    A.showSection('settingsPanel');
+    assert.equal(app.$('settingsPanel').hidden, false);
+    assert.equal(A.getReportSlug(), report || '');
+    assert.equal(A.getHome(), null);
+  }
+});
+
+test('F1879 a lost region requires confirmation, but a configured profile needs neither key nor history to enter', async t => {
+  for (const report of [null, 'aba']) {
+    const app = await boot({ report, key: null, sample: false,
+      storage: { bc_setup_dismissed_v1: '1', bc_setup_step_v1: 'summary' } });
+    t.after(() => app.window.close());
+    assert.ok(app.window.__app.getHome());
+    assert.equal(app.$('setupSheet').hidden, !!report);
+    if (!report) {
+      app.window.localStorage.setItem('bc_setup_step_v1', 'summary');
+      app.window.__app.renderSetupSheet();
+      app.click(app.$('setupContinue'));
+      assert.equal(app.$('setupSheet').hidden, false);
+      assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home');
+    } else {
+      app.open(/How each section works/);
+      assert.equal(app.$('menuPanel').hidden, true);
+      assert.equal(app.window.__app.getReportSlug(), 'aba');
+    }
+  }
+});
+
+test('F1879 denied location still allows a manual Home and approval of its matching region', async t => {
+  const app = await boot({ report: null, home: false, sample: false, key: null,
+    location: Object.assign(new Error('permission denied'), { code: 1 }),
+    fetch: url => /photon\.komoot\.io\/reverse/.test(url)
+      ? { features: [{ properties: { state: 'Washington', countrycode: 'US' } }] } : [] });
+  t.after(() => app.window.close());
+  const A = app.window.__app;
+  assert.match(app.$('setupSheet').textContent, /Home and region are required/);
+  app.click(app.$('setupSkip'));
+  app.click(app.$('setupSkip'));
+  app.click(app.$('setupHomeHere'));
+  await waitFor(() => /Enter Home manually/.test(app.$('setupActionStatus').textContent), 'manual fallback');
+  const input = app.$('setupHomePlace');
+  input.value = '47.75, -122.16';
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  app.click(app.$('setupHomeFind'));
+  await waitFor(() => app.$('appSheet')?.dataset.infoId === 'setup-home-confirmed', 'manual approval');
+  app.click(app.$('appSheet').querySelector('[data-setup-confirm-continue]'));
+  await waitFor(() => app.$('setupNext') && !app.$('setupNext').disabled, 'matching region');
+  assert.equal(A.getHome(), null);
+  assert.equal(A.getReportSlug(), '');
+  app.click(app.$('setupNext'));
+  await waitFor(() => A.getHome() && app.$('setupSheetBody').dataset.setupStep === 'seen', 'confirmed pair');
+  assert.equal(A.getReport().stateCode, 'US-WA');
+  assert.equal(A.getHome().lat, 47.75);
+  app.click(app.$('setupSheetClose'));
+  app.open(/Stakeout Birds/);
+  assert.equal(app.$('sec-spLookupBtn').hidden, false);
+});
+
 test('F727 F1181 setup distinguishes capabilities and describes read-only device-local connection details', async () => {
   const app = await boot({ report: null, key: null, home: false, sample: false });
   const A = app.window.__app;
@@ -30113,7 +30195,12 @@ test('F207: Use my location becomes Home only after the explicit tap', async () 
 
 test('F207: Home-dependent sections expose the shared Set Home route', async () => {
   const app = await boot({ report: 'wa', home: false });
+  app.click(app.$('setupSheetClose'));
   app.open(/Twitch weather/);
+  assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home');
+  assert.equal(app.$('setupSheet').hidden, false);
+  app.click(app.$('setupSheetClose'));
+  app.window.__app.LOADERS.wxBtn.fn();
   const action = app.$('wxStatus').querySelector('.sethome-inline');
   assert.ok(action, 'Conditions renders a visible Set Home action');
   assert.equal(action.textContent, 'Set Home');
@@ -30141,7 +30228,7 @@ function michiganRuntimeRegion() {
   };
 }
 
-test('F675 missing Home offers Set Home to Here before Today’s patches loads', async () => {
+test('F675 F1879 Today’s patches requires setup and the anchor helper still offers Set Home to Here', async () => {
   const region = michiganRuntimeRegion();
   const app = await boot({
     report: region.slug,
@@ -30150,8 +30237,12 @@ test('F675 missing Home offers Set Home to Here before Today’s patches loads',
     storage: { ebird_custom_regions: JSON.stringify([region]) },
   });
   const before = app.state.fetches.length;
+  app.click(app.$('setupSheetClose'));
   app.open(/Today’s patches/);
-
+  assert.equal(app.$('setupSheet').hidden, false);
+  assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home');
+  app.click(app.$('setupSheetClose'));
+  const anchor = app.window.__app.ensureActiveAnchor();
   assert.match(app.$('sheetTitle').textContent, /Set (?:Michigan )?Home to Here/i);
   assert.ok(app.$('anchorSetHomeHere'));
   assert.ok(app.$('anchorUseFind'));
@@ -30159,6 +30250,7 @@ test('F675 missing Home offers Set Home to Here before Today’s patches loads',
     'the centroid-fed chase must not start before the reader chooses an anchor');
 
   app.click(app.$('anchorSetHomeHere'));
+  await anchor;
   await waitFor(() => !!app.window.__app.getHome(), 'Here to become owned Home');
   assert.equal(JSON.stringify(app.window.__app.getHome()),
     JSON.stringify({ lat: 42.3314, lng: -83.0458 }));
@@ -46811,9 +46903,10 @@ test('F1019 mixed Bird Gen chronology precedes preview bounds and ignores catego
 });
 
 test('F1020 F1021 F1034 Recent keeps icon refresh, operable PATAGONIA links and debug-only technical outcomes', async () => {
-  const app = await boot({ home: false });
+  const app = await boot({ fetch: () => [] });
   try {
     const A = app.window.__app, now = Date.now();
+    await A.refreshRecentBirdGen(false);
     const event = A.ppteEvents(ppteFixture())[0];
     A.renderSurge([], [], [], [], [], {
       mega: 'notApplicable', ppte: 'ok',
@@ -46823,7 +46916,7 @@ test('F1020 F1021 F1034 Recent keeps icon refresh, operable PATAGONIA links and 
     assert.equal(refresh.textContent.trim(), '↻');
     assert.equal(refresh.getAttribute('aria-label'), 'Refresh Recent Bird Gen');
     assert.equal(root.querySelectorAll(':scope > p').length, 0, 'surrounding small-print blocks remain');
-    assertRecentOutcome(app, /Set Home/, true, '\u21BB');
+    assertRecentOutcome(app, /Notable sightings checked/);
     assert.deepEqual([...root.querySelectorAll('.recent-birdgen-actions button')].map(button => button.id),
       ['recentBirdGenRefresh', 'recentBirdGenOpen'],
       'only the soft-refresh icon and Full feed remain beside the heading');
@@ -81248,7 +81341,7 @@ test('F247 actual dawn and dusk button awaits final notable accumulation before 
 test('F247 retired dawn and dusk completion cannot release a newer autoload button or replace its sample', async () => {
   const oldSource = timeOfDaySource(new Date()).map((row, i) => ({ ...row, subId: 'F247NOTABLEOLD' + i }));
   const newSource = oldSource.map((row, i) => ({ ...row, subId: 'F247NOTABLENEW' + i }));
-  const app = await boot({ sample: false, home: false, nativeCompression: true,
+  const app = await boot({ sample: false, nativeCompression: true,
     fetch: url => /\/recent\/notable/.test(url) ? oldSource : [] });
   const W = app.window, A = W.__app, fixture = timeOfDayFixture();
   const oldPacking = holdScoutCompression(W, json => json.includes('"F247NOTABLEOLD0|f247sp0"'));
@@ -90379,11 +90472,7 @@ test('F810 Advanced disclosure preserves the exact inventory without network or 
   A.initBetaRuntime();
   A.initBetaTools();
   assert.ok(advanced.contains(app.$('betaTools')));
-  app.window.__BUILD_INFO__.expiresAt = '2026-01-01T00:00:00Z';
-  A.initBetaRuntime();
-  A.showExpiredBeta();
-  assert.equal(advanced.contains(app.$('betaExpired')), false);
-  assert.ok(app.$('expiredDiagCreate'));
+  assert.equal(app.$('betaDiagExpiry'), null);
   app.window.close();
 });
 
@@ -95119,10 +95208,11 @@ test('F706 Bird Gen rejects a temporary Find anchor until this report owns Home'
   A.useFoundAnchor({ lat: 42.3180163, lng: -84.020224 }, 'Chelsea');
   const before = app.state.fetches.length;
 
+  app.click(app.$('setupSheetClose'));
   app.open(/Bird Gen/i);
-  await waitFor(() => A.loadedSectionFor('surgeBtn')
-    || app.$('surgeStatus').querySelector('button'),
-    'owned Bird Gen handoff reaching the selected-report Home gate');
+  assert.equal(app.$('setupSheet').hidden, false);
+  assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home');
+  assert.equal(A.loadSurge(), false, 'the loader also rejects a temporary anchor');
 
   assert.equal(A.getHome(), null,
     'the temporary patch-search anchor became the selected report Home');
@@ -100065,7 +100155,11 @@ test('F1597 aggregate Nearby missing base requests an anchor without falling bac
   const app=await boot({report:'aba',home:false,sample:false,fetch:()=>[]});
   try {
     const before=app.state.fetches.length;
+    app.click(app.$('setupSheetClose'));
     app.open(/Nearby Patches/);
+    assert.equal(app.$('setupSheet').hidden,false);
+    assert.equal(app.$('setupSheetBody').dataset.setupStep,'home');
+    app.window.__app.LOADERS.quickBtn.fn();
     await waitFor(()=>/Set Home/.test(app.$('quickStatus').textContent),'missing approved anchor');
     assert.equal(app.state.fetches.slice(before).some(url=>/ref\/hotspot\/geo/.test(url)),false);
     assert.equal(app.window.__app.getReportSlug(),'aba');
@@ -100719,25 +100813,26 @@ test('F608 beta controls are absent in production and require preview before sha
   app.window.close();
 });
 
-test('F608 expired beta blocks network but preserves export, delete, and update actions', async () => {
-  const app = await boot();
-  const A = app.window.__app;
-  app.window.__BUILD_INFO__ = {
-    channel: 'sideload',
-    buildId: 'expired.1',
-    builtAt: '2026-01-01T00:00:00Z',
-    expiresAt: '2026-01-31T00:00:00Z',
-  };
-  A.initBetaRuntime();
-  A.initBetaTools();
-  A.showExpiredBeta();
-  assert.equal(A.betaState().expired, true);
-  assert.ok(app.$('expiredDiagCreate'), 'expired beta lost diagnostic export');
-  assert.ok(app.$('expiredDiagDelete'), 'expired beta lost local-data deletion');
-  assert.match(app.$('betaExpired').textContent, /Install a newer beta/);
-  await assert.rejects(app.window.fetch('https://api.ebird.org/v2/data/obs/US-WA/recent'),
-    /beta expired/i);
-  app.window.close();
+test('F608 F1878 old builds still load data without an app countdown or update gate', async t => {
+  for (const channel of ['sideload', 'testflight']) {
+    const info = { channel, buildId: '123.1', builtAt: '2000-01-01T00:00:00Z',
+      expiresAt: channel === 'testflight' ? null : '2000-04-01T00:00:00Z' };
+    const app = await boot({ fetch: () => [{speciesCode:'mallar3'}],
+      storage: { ebird_display_name: 'Local Birder' },
+      beforeParse(window) {
+        Object.defineProperty(window, '__BUILD_INFO__', { get: () => info, set() {} });
+      } });
+    t.after(() => app.window.close());
+    assert.equal(app.window.localStorage.getItem('ebird_display_name'), 'Local Birder');
+    assert.equal(app.$('setupSheet').hidden, true);
+    app.open(/Stakeout Birds/);
+    assert.equal(app.$('sec-spLookupBtn').hidden, false);
+    const result = await app.window.fetch('https://api.ebird.org/v2/data/obs/US-WA/recent');
+    assert.equal((await result.json())[0].speciesCode, 'mallar3');
+    assert.equal(app.$('betaExpired'), null);
+    assert.equal(app.$('betaDiagExpiry'), null);
+    assert.ok(app.$('betaDiagCreate') && app.$('scrubBtn'));
+  }
 });
 
 test('F608 cancelled diagnostic share reports cancellation, not success', async () => {

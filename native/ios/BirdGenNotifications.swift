@@ -327,7 +327,7 @@ private final class BirdNotificationEngine {
         guard let info = context.objectForKeyedSubscript("__BUILD_INFO__")?.toObject() else {
             throw BirdNotificationError("The native notification build identity is missing.")
         }
-        let _: Bool = try call("validateBuild", [info, Date().timeIntervalSince1970 * 1000], as: Bool.self)
+        let _: Bool = try call("validateBuild", [info], as: Bool.self)
     }
 
     func call<T: Decodable>(_ method: String, _ arguments: [Any], as type: T.Type) throws -> T {

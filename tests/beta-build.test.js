@@ -12,9 +12,11 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..');
 const { buildValidFixtureAt } = require('../assets/fixture-clock');
 
-test('F1626 calendar fixtures stay inside genuine sideload and signed validity without rewriting metadata', () => {
+test('F1626 F1878 calendar fixtures allow undated cutoffs and respect historical packages', () => {
   for (const channel of ['sideload','testflight']) {
     const info = Object.freeze({channel,builtAt:'2026-12-07T06:00:00Z',expiresAt:'2027-01-06T06:00:00Z'});
+    const later = Date.UTC(2028, 2, 5);
+    assert.equal(buildValidFixtureAt({...info, expiresAt:null}, later), later);
     for (const preferred of [Date.UTC(2026,0,1),Date.UTC(2026,11,15),Date.UTC(2027,2,5)]) {
       const at = buildValidFixtureAt(info,preferred);
       assert.ok(at >= Date.parse(info.builtAt) && at < Date.parse(info.expiresAt),
@@ -25,8 +27,9 @@ test('F1626 calendar fixtures stay inside genuine sideload and signed validity w
   assert.throws(()=>buildValidFixtureAt(null),/genuine valid build dates/);
 });
 
-test('F608 CI stamps a 30-day sideload expiry and writes a matching tester guide', () => {
+test('F608 F1878 sideload packages and their tester guide impose no app deadline', t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'bird-beta-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const infoPath = path.join(temp, 'build-info.js');
   const ipaPath = path.join(temp, 'BirdChaser-unsigned.ipa');
   const guidePath = path.join(temp, 'BirdChaser-beta-guide.txt');
@@ -34,14 +37,15 @@ test('F608 CI stamps a 30-day sideload expiry and writes a matching tester guide
   const before = Date.now();
   childProcess.execFileSync(process.execPath, [
     path.join(ROOT, 'assets', 'stamp-build-info.js'),
-    infoPath, 'sideload', '123.4', '30',
+    infoPath, 'sideload', '123.4',
   ], { cwd: ROOT });
   const sandbox = { window: {} };
   vm.runInNewContext(fs.readFileSync(infoPath, 'utf8'), sandbox);
   const info = sandbox.window.__BUILD_INFO__;
   assert.equal(info.channel, 'sideload');
   assert.equal(info.buildId, '123.4');
-  assert.ok(Date.parse(info.expiresAt) - before >= 30 * 86400000 - 5000);
+  assert.ok(Date.parse(info.builtAt) >= before);
+  assert.equal(info.expiresAt, null);
 
   childProcess.execFileSync(process.execPath, [
     path.join(ROOT, 'assets', 'write-beta-guide.js'),
@@ -51,7 +55,8 @@ test('F608 CI stamps a 30-day sideload expiry and writes a matching tester guide
   const checksum = crypto.createHash('sha256')
     .update(fs.readFileSync(ipaPath)).digest('hex');
   assert.ok(guide.includes(checksum));
-  assert.ok(guide.includes(info.expiresAt));
+  assert.ok(guide.includes(info.buildId));
+  assert.doesNotMatch(guide, /Bird Chaser beta expiry|when the beta expires|ordinary app use and network requests stop/i);
 });
 
 test('F608 native bridge shares ZIPs and captures screenshots only on request', () => {
@@ -67,7 +72,7 @@ test('F608 native bridge shares ZIPs and captures screenshots only on request', 
     /call\.reject\("Unable to create the full report PDF:[\s\S]*?\r?\n        \}\r?\n    \}\r?\n\r?\n    @objc public func captureDiagnosticScreenshot/,
     'diagnostic bridge methods must be class-level, not nested inside shareReport');
   assert.match(workflow,
-    /stamp-build-info\.js www\/build-info\.js sideload "\$BUILD_ID" 30/);
+    /stamp-build-info\.js www\/build-info\.js sideload "\$BUILD_ID"\s*$/m);
   assert.match(workflow, /BirdChaser-beta-guide\.txt/);
 });
 

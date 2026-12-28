@@ -73,14 +73,14 @@ test('F1059 Apple build numbers advance with workflow attempts and obey componen
   }
 });
 
-test('F1059 signed native assets use the TestFlight channel and a 90-day stamp', () => {
+test('F1059 F1878 signed assets identify the TestFlight run without imposing a deadline', () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'bird-flight-stamp-'));
   try {
     const output = path.join(temp, 'build-info.js');
     const before = Date.now();
     const result = spawnSync(process.execPath, [
       path.join(__dirname, '..', 'assets', 'stamp-build-info.js'),
-      output, 'testflight', '123.1', '90',
+      output, 'testflight', '123.1',
     ], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     const context = { window: {} };
@@ -88,9 +88,10 @@ test('F1059 signed native assets use the TestFlight channel and a 90-day stamp',
     const info = context.window.__BUILD_INFO__;
     assert.equal(info.channel, 'testflight');
     assert.equal(info.buildId, '123.1');
-    assert.ok(Math.abs(Date.parse(info.expiresAt) - before - 90 * 86400000) < 5000);
+    assert.ok(Date.parse(info.builtAt) >= before);
+    assert.equal(info.expiresAt, null);
     const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'testflight.js'), 'utf8');
-    assert.match(source, /'testflight', `\$\{env\.GITHUB_RUN_ID\}\.\$\{env\.GITHUB_RUN_ATTEMPT\}`, '90'/);
+    assert.match(source, /'testflight', `\$\{env\.GITHUB_RUN_ID\}\.\$\{env\.GITHUB_RUN_ATTEMPT\}`\]/);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

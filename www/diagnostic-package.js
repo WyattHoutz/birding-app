@@ -105,26 +105,7 @@
       channel: channel,
       buildId: value.buildId == null ? null : String(value.buildId),
       builtAt: value.builtAt || null,
-      expiresAt: value.expiresAt || null,
       beta: channel !== 'production'
-    };
-  }
-
-  function expiryState(value, now) {
-    var info = normalizeBuildInfo(value);
-    if (!info.beta || !info.expiresAt) {
-      return { beta: info.beta, expired: false, expiresAt: null, daysRemaining: null };
-    }
-    var expiry = Date.parse(info.expiresAt);
-    var at = now == null ? Date.now() : Number(now);
-    if (!isFinite(expiry)) {
-      return { beta: true, expired: true, expiresAt: info.expiresAt, daysRemaining: 0 };
-    }
-    return {
-      beta: true,
-      expired: at >= expiry,
-      expiresAt: new Date(expiry).toISOString(),
-      daysRemaining: Math.max(0, Math.ceil((expiry - at) / 86400000))
     };
   }
 
@@ -189,7 +170,6 @@
 
   var API = {
     normalizeBuildInfo: normalizeBuildInfo,
-    expiryState: expiryState,
     packageFiles: packageFiles,
     zip: zip,
     toBase64: toBase64

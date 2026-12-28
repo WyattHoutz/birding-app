@@ -7,13 +7,9 @@
   var REPEAT_MS = 7 * 24 * 60 * 60 * 1000;
   var MAX_ROWS = 1000;
 
-  function validateBuild(info, now) {
-    if (!info || typeof info.channel !== 'string') throw new Error('The native build identity is missing.');
-    if (info.channel !== 'production') {
-      var expires = Date.parse(info.expiresAt);
-      if (!isFinite(expires) || !isFinite(now) || expires <= now) {
-        throw new Error('This sideloaded build has expired. Install the current Bird Chaser release.');
-      }
+  function validateBuild(info) {
+    if (!info || ['production', 'sideload', 'testflight'].indexOf(info.channel) < 0) {
+      throw new Error('The native build identity is missing or invalid.');
     }
     return true;
   }

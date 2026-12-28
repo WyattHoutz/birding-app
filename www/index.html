@@ -4162,7 +4162,6 @@
     .betatools { margin-top: 20px; padding: 16px; border: 2px solid var(--safe-blue);
                 border-radius: 14px; background: var(--card); }
     .betatools h3 { margin-top: 0; }
-    .betastatus { font-weight: 700; }
     .diagpreview { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
     .diagpreview textarea { width: 100%; min-height: 84px; box-sizing: border-box; }
     .perfcontrols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4176,12 +4175,6 @@
       text-decoration: underline; cursor: pointer; }
     .perfdetail { margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--line); }
     .perfwaterfall { margin-top: 8px; }
-    .betaexpired { position: fixed; inset: 0; z-index: 10000; overflow-y: auto;
-                  padding: 24px; box-sizing: border-box; background: var(--bg);
-                  color: var(--ink); }
-    .betaexpired > div { max-width: 620px; margin: 8vh auto; padding: 22px;
-                        border: 2px solid var(--safe-blue); border-radius: 16px;
-                        background: var(--card); }
     .patchhead { margin: 0 0 8px; }
     .patchhead .patchname { font-size: calc(20px * var(--s)); font-weight: 800;
                             line-height: 1.25; overflow-wrap: anywhere; }
@@ -6504,7 +6497,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.63.0';
+      var APP_VERSION = '2.64.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -27674,8 +27667,7 @@
           return _taxonomyRestorePromise
             ? _taxonomyRestorePromise.then(maybeRefreshTaxonomy) : Promise.resolve(false);
         }
-        if (_betaState && _betaState.expired
-            || document.hidden || navigator.onLine === false || !getKey()
+        if (document.hidden || navigator.onLine === false || !getKey()
             || !_taxonomyMeta && !apiKeyVerified() || !taxonomyReferenceDue()) {
           return Promise.resolve(false);
         }
@@ -38471,7 +38463,7 @@
       function renderHomeOnboarding(el) {
         el.hidden = false;
         el.innerHTML = '<div class="kbtitle">🏠 Set Home</div>'
-          + '<p>Home belongs to you, not to the bundled region. It sets distances, '
+          + '<p>Home is required to open reports. It sets distances, '
           + 'weather and nearby birding choices for ' + esc(getReport().label) + '.</p>'
           + '<div class="keyrow"><button id="homeHereBtn" type="button">Use my location</button>'
           + '<button id="homeSetupBtn" class="secondary" type="button">Enter Home</button></div>'
@@ -39515,8 +39507,16 @@
           + '</p>' + (missing.length ? '<p>Unavailable or partial: ' + missing.map(esc).join(', ') + '.</p>' : '')
           + '</section>';
       }
+      function reportSetupReady() {
+        return !!getReportSlug() && !!getHome();
+      }
+      function openRequiredSetup() {
+        if (reportSetupReady()) return;
+        if (setupStep() !== 'region') localStorage.setItem(SETUP_STEP_KEY, 'home');
+        openSetupSheet();
+      }
       function finishSetup() {
-        if (!getHome()) {
+        if (!reportSetupReady()) {
           goSetupStep('home');
           $('setupActionStatus').textContent = 'Set your initial Home and region to complete setup.';
           return;
@@ -39944,6 +39944,7 @@
           recommended = 'setupConnectEbird';
           html += '<h3 id="setupStepTitle" class="setuptitle" tabindex="-1">Connect your eBird Account</h3>'
             + '<p>Read-only access to eBird. Connection details are kept on your device.</p>'
+            + '<p>Home and region are required for reports such as Today’s patches and Stakeout Birds. You can enter a town without sharing your location.</p>'
             + '<p class="hint setupduration">' + SETUP_DURATION_NOTE + '</p>'
             + (website ? '<p class="setupnote">Connected as ' + esc(getDisplayName()) + '.</p>' : '');
           actions = '<button id="setupConnectEbird" type="button">'
@@ -40011,7 +40012,7 @@
               + (savedHome ? '<button id="setupUseSavedHome" class="secondary" type="button" aria-label="Use saved Home in '
                 + esc(activeScope().label) + '">Use saved Home</button>' : '')
               + '</div></details>' : '')
-            + '<p class="hint">Nothing is saved until you confirm Home and region.</p>'
+            + '<p class="hint">Device location is optional. Nothing is saved until you confirm Home and region. Both are required to open reports.</p>'
             + (_setupHomeDraftUnreadable ? '<p class="hint">The saved Home draft could not be read. '
               + 'It was retained unchanged; enter Home again to replace the draft.</p>' : '');
         } else if (step === 'region') {
@@ -64376,12 +64377,8 @@
         return item;
       });
       function menuApplies(m) {
-        // Respect explicit menu eligibility before applying setup prerequisites.
-        if (m.enabled === false) return false;
-        if (!getReportSlug()) {
-          return m.at === 'settingsPanel' || m.at === 'helpBody';
-        }
-        return true;
+        // Keep reports discoverable during setup; check prerequisites on entry.
+        return m.enabled !== false;
       }
       // First time a section is opened, load its content automatically (no button
       // tap). Keyed by anchor id. needsKey/needsHome gate the eBird/geo loaders so
@@ -64954,38 +64951,10 @@
         return _audit;
       }
       var _betaInfo = null;
-      var _betaState = null;
       function initBetaRuntime() {
-        if (!window.BirdDiagnostics) {
-          _betaInfo = { channel: 'production', beta: false };
-          _betaState = { beta: false, expired: false };
-          return _betaState;
-        }
-        _betaInfo = window.BirdDiagnostics.normalizeBuildInfo(window.__BUILD_INFO__);
-        _betaState = window.BirdDiagnostics.expiryState(_betaInfo);
-        window.__BETA_EXPIRED__ = !!_betaState.expired;
-        if (_betaState.expired && !window.fetch.__birdBetaBlocked) {
-          var blockedFetch = function () {
-            auditEvent('network.request_blocked', {
-              category: 'network', outcome: 'blocked',
-              tags: ['network'],
-              attrs: { reason: 'beta_expired' }
-            });
-            return Promise.reject(new Error(
-              'This Bird Chaser beta expired. Install a newer beta to use network features.'));
-          };
-          blockedFetch.__birdBetaBlocked = true;
-          window.fetch = blockedFetch;
-        }
-        return _betaState;
-      }
-      function betaDateText(value) {
-        var date = new Date(value);
-        return isFinite(date.getTime())
-          ? date.toLocaleDateString(undefined, {
-              year: 'numeric', month: 'long', day: 'numeric'
-            })
-          : String(value || 'unknown');
+        _betaInfo = window.BirdDiagnostics
+          ? window.BirdDiagnostics.normalizeBuildInfo(window.__BUILD_INFO__)
+          : { channel: 'production', beta: false };
       }
       function diagnosticStorageInventory() {
         var out = {
@@ -65027,9 +64996,8 @@
           bird_gen_notifications: birdGenNotificationDiagnostics()
         };
       }
-      function diagnosticMarkup(prefix, expired) {
-        return '<div class="betastatus" id="' + prefix + 'Expiry"></div>'
-          + '<p>This tester-only package is created on this device. Nothing is '
+      function diagnosticMarkup(prefix) {
+        return '<p>This tester-only package is created on this device. Nothing is '
           + 'uploaded automatically.</p>'
           + '<button type="button" id="' + prefix + 'Create">Create diagnostic package</button>'
           + '<div class="diagpreview" id="' + prefix + 'Preview" hidden>'
@@ -65052,15 +65020,8 @@
           + '<div id="' + prefix + 'Performance">No report loads recorded yet.</div>'
           + '<button type="button" class="secondary" id="' + prefix
           + 'PerformanceExport">Export performance report</button></details>'
-          + (!expired ? '<button type="button" class="secondary" id="' + prefix
-              + 'Clear">Clear diagnostic history</button>' : '')
-          + (expired
-            ? '<div class="row"><button type="button" class="secondary" id="' + prefix
-              + 'Delete">Delete my data</button>'
-              + '<a class="button extlink" data-href="https://github.com/WyattHoutz/'
-              + 'birding-app/releases/latest" href="https://github.com/WyattHoutz/'
-              + 'birding-app/releases/latest">Install a newer beta</a></div>'
-            : '');
+          + '<button type="button" class="secondary" id="' + prefix
+          + 'Clear">Clear diagnostic history</button>';
       }
       function diagnosticPlugin() {
         return window.Capacitor && window.Capacitor.Plugins
@@ -65335,46 +65296,18 @@
               ? 'Diagnostic history cleared.' : 'Diagnostic history could not be cleared.';
           });
         });
-        var del = $(prefix + 'Delete');
-        if (del) del.addEventListener('click', function () {
-          var scrub = $('scrubBtn');
-          if (scrub) scrub.click();
-        });
       }
       function initBetaTools() {
-        if (!_betaState || !_betaState.beta) return false;
+        if (!_betaInfo || !_betaInfo.beta) return false;
         var settings = $('settingsPanel');
         if (settings && !$('betaTools')) {
           var tools = document.createElement('section');
           tools.id = 'betaTools';
           tools.className = 'betatools';
-          tools.innerHTML = '<h3>Beta testing</h3>' + diagnosticMarkup('betaDiag', false);
+          tools.innerHTML = '<h3>Beta testing</h3>' + diagnosticMarkup('betaDiag');
           $('advancedSettings').appendChild(tools);
-          $('betaDiagExpiry').textContent = 'This ' + _betaInfo.channel
-            + ' beta expires ' + betaDateText(_betaState.expiresAt) + ' ('
-            + _betaState.daysRemaining + ' day'
-            + (_betaState.daysRemaining === 1 ? '' : 's') + ' remaining).';
           bindDiagnosticControls('betaDiag');
         }
-        return true;
-      }
-      function showExpiredBeta() {
-        if (!_betaState || !_betaState.expired || $('betaExpired')) return false;
-        var page = document.createElement('section');
-        page.id = 'betaExpired';
-        page.className = 'betaexpired';
-        page.innerHTML = '<div><h1>Beta expired</h1><p>This Bird Chaser beta expired '
-          + betaDateText(_betaState.expiresAt) + '. Ordinary app use and network '
-          + 'requests are blocked, but your local data remains on this device.</p>'
-          + diagnosticMarkup('expiredDiag', true) + '</div>';
-        document.body.appendChild(page);
-        $('expiredDiagExpiry').textContent = 'Build ' + (_betaInfo.buildId || 'unknown')
-          + ' · expired ' + betaDateText(_betaState.expiresAt);
-        bindDiagnosticControls('expiredDiag');
-        auditEvent('beta.expired', {
-          category: 'lifecycle', outcome: 'blocked',
-          tags: ['lifecycle'], attrs: { expires_at: _betaState.expiresAt }
-        });
         return true;
       }
       // The call stack, trimmed to frames that name a caller. A section change
@@ -66980,7 +66913,9 @@
         items.setAttribute('aria-label', 'Shortcuts');
         shelf.appendChild(items);
         list.prepend(heading, shelf);
+        var ready = reportSetupReady();
         pins.forEach(function (key) {
+          if (!ready && key !== 'settingsPanel' && key !== 'helpBody') return;
           var original = originals.find(function (button) { return button.dataset.at === key; });
           if (!original) return;
           var shortcut = original.closest('li').cloneNode(true);
@@ -67292,7 +67227,7 @@
           updateRecentBirdGenRefreshLabel();
         }
         var section = _sections.find(function (item) { return item._at === 'surgeBtn'; });
-        root.hidden = !section || !menuApplies({
+        root.hidden = !reportSetupReady() || !section || !menuApplies({
           at: section._at, needs: section._needs, enabled: section._enabled
         });
         if (section) $('recentBirdGenOpen').setAttribute('data-sec', section.id);
@@ -68029,6 +67964,10 @@
         if (_lastNewJump && (id !== 'sec-lastNewBtn' || !lastNewJumpCurrent())) retireLastNewJump();
         if ($(id) && $(id)._enabled === false) {
           showMenu();
+          return false;
+        }
+        if (id !== 'settingsPanel' && (!$(id) || $(id)._at !== 'helpBody') && !reportSetupReady()) {
+          openRequiredSetup();
           return false;
         }
         promoteSetupPrefetchSection(id);
@@ -74457,24 +74396,21 @@
         openBirdGenNotification: openBirdGenNotification,
         auditLog: function () { return _audit; },
         initBetaRuntime: initBetaRuntime, initBetaTools: initBetaTools,
-        showExpiredBeta: showExpiredBeta, shareDiagnostic: shareDiagnostic,
-        betaState: function () { return _betaState; },
+        shareDiagnostic: shareDiagnostic,
         finishNativeLaunch: finishNativeLaunch
       };
-      var bootBeta = initBetaRuntime();
+      initBetaRuntime();
       loadRankCache().then(function () {
-        if (!bootBeta.expired) renderMenuIdentity();
+        renderMenuIdentity();
       }).catch(function () {});
       migrateHomeKeys();
       buildNav();
       bindKeyHelpers();
       initPullToRefresh();
       if ($('ver')) $('ver').textContent = 'Bird Chaser · v' + APP_VERSION + ' · tap 5× for 🐞 debug';
-      if (!bootBeta.expired) {
-        loadSettings();
-        if (!REGION_BOUNDARY_FILES[activeScope().parentRegion] && activeSavedBase()) {
-          reconcileSavedBase(false);
-        }
+      loadSettings();
+      if (!REGION_BOUNDARY_FILES[activeScope().parentRegion] && activeSavedBase()) {
+        reconcileSavedBase(false);
       }
       if (localStorage.getItem('bc_logout_setup_account') === '1') {
         localStorage.removeItem('bc_logout_setup_account');
@@ -74483,21 +74419,25 @@
         setTimeout(openSetupSheet, 0);
       }
       SpeciesCards.setNameRenderer(renderSpeciesNameHtml);
-      if (!bootBeta.expired) bindTaxonomyFreshness(restoreTaxonomyNames());
-      if (!getReportSlug()
-          && localStorage.getItem('bc_setup_dismissed_v1') !== '1') {
-        setTimeout(openSetupSheet, 0);
+      bindTaxonomyFreshness(restoreTaxonomyNames());
+      if (!reportSetupReady()) {
+        setTimeout(function () {
+          if (reportSetupReady() || !$('setupSheet').hidden) return;
+          var step = localStorage.getItem(SETUP_STEP_KEY);
+          if (step === 'account' || step === 'key' || (!step && !getReportSlug()
+              && !getHome() && localStorage.getItem('bc_setup_dismissed_v1') !== '1')) {
+            openSetupSheet();
+          } else {
+            openRequiredSetup();
+          }
+        }, 0);
       }
       initAuditLog();
       initBetaTools();
-      if (!bootBeta.expired) initBirdGenNotifications();
-      if (bootBeta.expired) {
-        showExpiredBeta();
-      } else {
-        updateCsvStatus();
-        updateMyYear();
-        renderFavs();
-      }
+      initBirdGenNotifications();
+      updateCsvStatus();
+      updateMyYear();
+      renderFavs();
       // A scouted place survives a relaunch: it cost three calls and it is one
       // slot, so re-fetching it because the app restarted would be spending
       // the budget to redraw something already on disk.

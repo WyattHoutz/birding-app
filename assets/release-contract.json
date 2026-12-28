@@ -1,6 +1,7 @@
 {
   "requiredFiles": [
     "index.html",
+    "build-info.js",
     "logic.js",
     "pro-history.js",
     "setup-prefetch.js",
@@ -44,6 +45,7 @@
     ".env.local"
   ],
   "requiredText": {
+    "build-info.js": ["\"expiresAt\": null"],
     "index.html": [
       "APP_VERSION = '${version}'",
       "<script src=\"pro-history.js\"></script>",
@@ -183,6 +185,8 @@
   },
   "forbiddenText": {
     "index.html": [
+      "__birdBetaBlocked",
+      "Install a newer beta",
       "id=\"dbgSaveConfig\"",
       "Shared Pro Destinations",
       "Personal Pro Patches",

@@ -340,7 +340,7 @@ async function deliver() {
 
     run(process.execPath, [path.join(root, 'assets', 'stamp-build-info.js'),
       path.join(root, 'ios', 'App', 'App', 'public', 'build-info.js'),
-      'testflight', `${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT}`, '90'], { cwd: root });
+      'testflight', `${env.GITHUB_RUN_ID}.${env.GITHUB_RUN_ATTEMPT}`], { cwd: root });
     run(process.execPath, [
       path.join(root, 'native', 'ios', 'install-hidden-window-diagnostics.js'), root,
     ], { cwd: root, stdio: 'inherit' });

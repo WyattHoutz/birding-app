@@ -76,10 +76,10 @@ jobs:
       - name: Generate app icon + splash
         run: npx capacitor-assets generate --ios
 
-      - name: Stamp the 30-day sideload beta
+      - name: Stamp the sideload build identity
         env:
           BUILD_ID: ${{ github.run_id }}.${{ github.run_attempt }}
-        run: node assets/stamp-build-info.js www/build-info.js sideload "$BUILD_ID" 30
+        run: node assets/stamp-build-info.js www/build-info.js sideload "$BUILD_ID"
 
       - name: Sync web assets into the iOS project
         run: npx cap sync ios
@@ -178,7 +178,6 @@ jobs:
           test -n "$PUBLIC"
           node assets/verify-release-bundle.js "$PUBLIC" "$VERSION"
           grep -q '"channel": "sideload"' "$PUBLIC/build-info.js"
-          grep -q '"expiresAt": "' "$PUBLIC/build-info.js"
           node assets/write-beta-guide.js \
             BirdChaser-unsigned.ipa "$PUBLIC/build-info.js" BirdChaser-beta-guide.txt
 

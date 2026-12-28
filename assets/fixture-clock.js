@@ -22,6 +22,8 @@ function advancingFixtureDate(RealDate, at) {
 function buildValidFixtureAt(info, preferred = Date.now()) {
   if (info && info.channel === 'production') return preferred;
   const start = Date.parse(info && info.builtAt), end = Date.parse(info && info.expiresAt);
+  // Historical IPAs still need a clock inside their original validity window.
+  if (Number.isFinite(start) && info.expiresAt === null) return preferred;
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
     throw new Error('Calendar fixture requires genuine valid build dates');
   }

@@ -243,12 +243,13 @@ test('F979 stable episode dedup is quiet initially, shared across alert kinds, b
   assert.equal(Object.keys(notifications.transition(huge, [], now, false).ledger).length, 1000);
 });
 
-test('F979 expired sideload builds cannot continue native notifications', () => {
-  assert.equal(notifications.validateBuild({ channel: 'production', expiresAt: null }, now), true);
-  assert.equal(notifications.validateBuild({ channel: 'sideload', expiresAt: new Date(now + 1).toISOString() }, now), true);
-  assert.throws(() => notifications.validateBuild({ channel: 'sideload', expiresAt: new Date(now).toISOString() }, now), /expired/);
-  assert.throws(() => notifications.validateBuild({ channel: 'sideload', expiresAt: null }, now), /expired/);
-  assert.throws(() => notifications.validateBuild(null, now), /identity/);
+test('F979 F1878 native notifications require build identity, not an unexpired trial', () => {
+  for (const channel of ['production', 'sideload', 'testflight']) {
+    assert.equal(notifications.validateBuild({ channel, expiresAt: null }), true);
+    assert.equal(notifications.validateBuild({ channel, expiresAt: '2000-01-01T00:00:00Z' }), true);
+  }
+  assert.throws(() => notifications.validateBuild(null), /identity/);
+  assert.throws(() => notifications.validateBuild({channel:'unknown'}), /identity/);
 });
 
 test('F979 installer adds the notification source to App compilation and registers its exact identifier before launch completes, idempotently', () => {

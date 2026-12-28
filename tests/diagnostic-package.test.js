@@ -151,23 +151,12 @@ for (const [format, input] of [
   });
 }
 
-test('F608 production builds have no expiry while sideload beta expires exactly', () => {
-  const productionSource = fs.readFileSync(
-    path.join(__dirname, '..', 'www', 'build-info.js'), 'utf8');
-  assert.match(productionSource, /channel:\s*"production"/);
-  assert.match(productionSource, /expiresAt:\s*null/);
-  const now = Date.parse('2026-09-27T00:00:00Z');
-  assert.deepEqual(Diagnostics.expiryState({
-    channel: 'production', expiresAt: '2020-01-01T00:00:00Z',
-  }, now), {
-    beta: false, expired: false, expiresAt: null, daysRemaining: null,
+test('F608 F1878 diagnostic build identity does not carry legacy deadlines forward', () => {
+  const info = Diagnostics.normalizeBuildInfo({
+    channel: 'testflight', buildId: '123.4', expiresAt: '2020-01-01T00:00:00Z',
   });
-  assert.equal(Diagnostics.expiryState({
-    channel: 'sideload', expiresAt: '2026-09-28T00:00:00Z',
-  }, now).daysRemaining, 1);
-  assert.equal(Diagnostics.expiryState({
-    channel: 'sideload', expiresAt: '2026-09-27T00:00:00Z',
-  }, now).expired, true);
+  assert.equal(info.buildId, '123.4');
+  assert.equal(info.expiresAt, undefined);
 });
 
 test('F608 diagnostic ZIP contains bounded documented files and no secrets', () => {
