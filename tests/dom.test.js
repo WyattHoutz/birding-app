@@ -2638,9 +2638,9 @@ test('F1546 F1547 active Home shape and editor are shared by main and submenu co
       await A.reconcileSavedBase();
       A.headerScopeRefresh();
       const saved = JSON.stringify([A.getHome(), A.tempHome(), A.activeScope(), A.personalPeriod()]);
-      for (const section of [null, 'sec-spLookupBtn', 'sec-rankBtn', 'sec-quickBtn']) {
-        if (section && !app.$(section)) continue;
-        if (kind === 'unset' && section === 'sec-quickBtn') continue;
+      if (kind === 'unset') app.click(app.$('setupSheetClose'));
+      const anchors = kind === 'unset' ? ['helpBody'] : ['spLookupBtn', 'rankBtn', 'quickBtn'];
+      for (const section of [null, ...anchors.map(id => app.$(id).closest('section').id)]) {
         if (section) A.showSection(section, {load:false}); else A.showMenu();
         const shortcut = app.$(section ? 'navHome' : 'hdrHome');
         assert.ok(shortcut, 'shared submenu Home action must exist');
@@ -30407,7 +30407,7 @@ test('F318: runtime county discovery loads references only and persists All/coun
 
 test('F676 F1382 F1715 aggregate menus retain destinations with honest per-tool capabilities', async () => {
   function ids(app) {
-    return [...app.document.querySelectorAll('#menuList .toclink')]
+    return [...app.document.querySelectorAll(ORIGINAL_MENU)]
       .map((node) => node.getAttribute('data-at'));
   }
   const wa = await boot({ report: 'wa' });
@@ -102464,6 +102464,10 @@ test('F188: the profile chip shows on a test profile and never on Main', async (
 
   app.window.localStorage.setItem(A.BC_PROFILE_PTR, '2');
   assert.equal(A.isDefaultProfile(), false, 'now standing in a test profile');
+  assert.equal(A.getHome(), null, 'a new slot must not inherit Main’s Home');
+  app.window.localStorage.setItem(A.bcReal('ebird_report'), 'wa');
+  app.window.localStorage.setItem(A.bcReal('ebird_home_lat:shared-v1'), '47.61');
+  app.window.localStorage.setItem(A.bcReal('ebird_home_lng:shared-v1'), '-122.33');
   app.open(/Tonight, arrivals, and departures/);
   await new Promise((r) => setTimeout(r, 40));
   const chip = app.window.document.querySelector('.secprofile');
