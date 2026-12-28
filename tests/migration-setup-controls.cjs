@@ -1082,6 +1082,9 @@ module.exports = function registerMigrationSetupControls({
       storage: { bc_setup_step_v1: 'summary' } });
     try {
       const A = app.window.__app, storage = app.window.localStorage;
+      assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home',
+        'a stale summary resumes at the missing required Home');
+      storage.setItem('bc_setup_step_v1', 'summary');
       A.openSetupSheet();
       app.click(app.$('setupContinue'));
       assert.equal(app.$('setupSheetBody').dataset.setupStep, 'home');
