@@ -20172,7 +20172,16 @@ test('F1883 expand either side without crossing gaps and live-search beyond the 
   };
   const hits=()=>find('.rankmatches');
   const reads=app.state.fetches.length;
+  const more=find('.ranksearch button');
+  assert.ok(more.hidden);
+  type('Birder');
+  assert.equal(hits().children.length,100);
+  assert.equal(more.hidden,false);
+  app.click(more);
+  assert.equal(hits().children.length,148);
+  assert.ok(more.hidden);
   type('zEL');
+  assert.equal(hits().children.length,1);
   assert.match(hits().textContent,/#150.*Zélie Finch.*151/);
   assert.ok(hits().querySelector('.extlink'));
   type('zelx');
@@ -34484,7 +34493,10 @@ test('F877 signed-in native capture parses region-suffixed links before owner-sc
     assert.equal(panel.querySelectorAll('table').length,1);
     assert.equal(panel.querySelectorAll('table[aria-label="Five birders above and below you"] tbody tr').length,11);
     assert.equal(panel.querySelector('[aria-current]').textContent,'#6You195—');
-    assert.equal(panel.querySelector('button'),null);
+    assert.equal(panel.querySelector('[data-rank-verify], [data-rank-account], [data-more]'),null,
+      'the signed-in standing needs no recovery or expansion for an eleven-row board');
+    assert.equal(panel.querySelector('button:not([hidden])'),null);
+    assert.ok(panel.querySelector('.ranksearch button').hidden);
     assert.equal(app.$('rankResults').querySelector('.rankrow .wholine a').getAttribute('data-href'),
       'https://ebird.org/profile/P0/US-WA');
     const cached = (await A.fetchRankPair({region:'US-WA'},period,'Sample Observer',false)).boards.spp;
