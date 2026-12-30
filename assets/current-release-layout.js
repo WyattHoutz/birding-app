@@ -343,6 +343,31 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           share.outerHTML,share.getBoundingClientRect(),share.previousElementSibling.getBoundingClientRect(),
           getComputedStyle(share).fontSize,getComputedStyle(share.parentNode).fontSize]));
       sourceReading('known');
+      const identity=localStorage.getItem(A.IDENTITY_META_KEY);
+      try {
+        localStorage.setItem(A.IDENTITY_META_KEY,JSON.stringify({profileId:'reader'}));
+        const rows=Array.from({length:23},(_,i)=>({rank:130+i,name:'Sample Birder '+i,
+          profileId:i===11?'reader':'neighbor'+i,species:255-i,checklists:700-i}));
+        A.renderRankPair({boards:{spp:{region:'US-WA',period:year,metric:'spp',rows,me:rows[11]}},
+          failures:{},stale:{}},'US-WA',year,'Sample Birder 11');
+        document.querySelector('[data-rank-metric="spp"]').click();
+        const input=document.getElementById('rankNameSearch');
+        input.value='Birder 22';input.dispatchEvent(new Event('input'));
+        document.querySelector('[data-more="above"]').click();
+        document.querySelector('[data-more="below"]').click();
+        const standing=scan('F1882–F1885 expanded neighbors and personal standing');
+        check(document.querySelectorAll('#rankNeighbors tbody tr').length===21
+          && document.querySelector('#rankMatches li').textContent.includes('#152')
+          && document.querySelector('.rankscore').textContent==='244 species'
+          && document.querySelector('.ranktopshare').getBoundingClientRect().height>0
+          && document.querySelector('.ranktable .rankme .hsnum').textContent==='141'
+          && standing.over<=.5 && standing.docScrollW<=innerWidth+.5
+          && !['items','clipped','crushed'].some(key=>(standing[key]||[]).length),
+          'expanded standings fit with live results: '+JSON.stringify(standing));
+      }finally{
+        if(identity===null)localStorage.removeItem(A.IDENTITY_META_KEY);
+        else localStorage.setItem(A.IDENTITY_META_KEY,identity);
+      }
     }finally{window.fetch=savedFetch;}
   }
   out.push({...totalReadings[1],scopedParticipantTotals:{

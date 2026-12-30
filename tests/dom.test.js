@@ -18961,7 +18961,8 @@ test('F1246 pending regional totals coalesce rerenders and isolate region/day co
     ? new Promise(resolve=>pending.push(resolve)) : []});
   try {
     const A=app.window.__app, NativeDate=app.window.Date;
-    const day=new NativeDate();
+    // Exercise consecutive days within one supported annual cohort even on Dec 30/31.
+    const day=new NativeDate(new NativeDate().getFullYear(), 5, 15, 12);
     app.window.Date=class extends NativeDate {
       constructor(...args){super(...(args.length ? args : [day.getTime()]));}
     };
@@ -19023,6 +19024,9 @@ test('F1246 pending regional totals coalesce rerenders and isolate region/day co
     pending[6]({value:17100});
     await waitFor(()=>app.document.querySelector('.rankbig')?.textContent==='#6/17,100',
       'later cache miss completed');
+    day.setFullYear(day.getFullYear()+1);paint('US-WA');
+    assert.equal(pending.length,7,'prior years cannot acquire the current-year count');
+    assert.equal(app.document.querySelector('.ranktotal'),null);
   }finally{app.window.close();}
 });
 
@@ -20139,6 +20143,56 @@ test('F857 acquisition retains 500 returned Species rows while explicit Top 100 
     assert.equal(requests.filter(url=>new URL(url).searchParams.get('maxResults')==='5000').length,1);
     assert.equal(requests.filter(url=>new URL(url).searchParams.get('maxResults')==='500').length,2);
   }finally{app.window.close();}
+});
+
+test('F1883 expand either side without crossing gaps and live-search beyond the neighborhood and Top 100', async t=>{
+  const app=await boot({sample:false,storage:{ebird_identity_v1:JSON.stringify({profileId:'p120'})},fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app, period=String(new Date().getFullYear());
+  const rows=Array.from({length:150},(_,i)=>({rank:i+1,name:'Birder '+i,profileId:'p'+i,
+    species:300-i,checklists:400-i}));
+  rows[149].name='Zélie Finch';
+  rows.splice(113,1);
+  const board={region:'US-WA',period,metric:'spp',rows,me:rows[119]};
+  const pair={boards:{spp:board,cl:{...board,metric:'cl'}},failures:{},stale:{}};
+  const paint=()=>A.renderRankPair(pair,board.region,period,board.me.name);
+  const find=sel=>app.document.querySelector('.ranknearby '+sel);
+  const ranks=()=>[...find('table').tBodies[0].rows].map(r=>r.cells[0].textContent);
+  paint();
+  assert.equal(ranks().length,11);
+  app.click(find('[data-more="above"]'));
+  assert.equal(ranks()[0],'#115','stop before the missing #114');
+  assert.equal(ranks().at(-1),'#126');
+  app.click(find('[data-more="below"]'));
+  assert.equal(ranks().at(-1),'#131');
+  assert.equal(new Set(ranks()).size,17);
+  const type=value=>{
+    const input=find('input[type=search]');
+    input.focus();input.value=value;input.dispatchEvent(new app.window.Event('input',{bubbles:true}));
+  };
+  const hits=()=>find('.rankmatches');
+  const reads=app.state.fetches.length;
+  type('zEL');
+  assert.match(hits().textContent,/#150.*Zélie Finch.*151/);
+  assert.ok(hits().querySelector('.extlink'));
+  type('zelx');
+  assert.match(find('.ranksearch [role=status]').textContent,/No matches.*149/);
+  assert.equal(hits().textContent,'');
+  assert.equal(app.state.fetches.length,reads);
+  rows.push({rank:151,name:'Zelx Finch',profileId:'p150',species:150,checklists:250});
+  paint();
+  assert.equal(app.document.activeElement,find('input'));
+  assert.match(hits().textContent,/#151.*Zelx Finch/);
+  assert.equal(ranks().at(-1),'#131');
+  type('');
+  assert.equal(hits().textContent,'');
+  type('Finch');
+  app.click(app.document.querySelector('[data-rank-metric="cl"]'));
+  assert.equal(find('input').value,'');
+  type('Zélie');
+  assert.match(hits().textContent,/251/);
+  board.region='US-OR';paint();
+  assert.equal(find('input'),null,'a different region cannot search the prior board');
 });
 
 test('F857 nearby targets use verified source rows and bounded neighborhood coverage', async () => {
@@ -35077,10 +35131,7 @@ test('Leader Board Ticks reads Species only for ONE geography: the active report
 });
 
 
-test('rankings: history is compact above the official Top 100 order', async () => {
-  // The summary carries the reader's current rank and history. The public
-  // board must stay in eBird's official order rather than prepending an
-  // outside-Top-100 YOU row that duplicates the summary.
+test('F1884 rankings: history is compact above the official Top 100 order with an outside standing last', async () => {
   // The identity must be set explicitly now. getDisplayName() no longer defaults
   // to any name, because that default was the author's and it is what the
   // leaderboard lookup keys on — a fresh install used to show his rank as yours.
@@ -35103,12 +35154,11 @@ test('rankings: history is compact above the official Top 100 order', async () =
     'the useful standing history remains');
 
   const rows = [...app.document.querySelectorAll('.ranktable .rankrow:not(.rankhdr)')];
-  assert.equal(rows.length, 3,
-    'the board renders exactly the fixture public rows, with no extra pinned user');
+  assert.equal(rows.length, 4);
   assert.equal(rows[0].querySelector('.hsnum').textContent.trim(), '1');
   assert.match(rows[0].querySelector('.ntext').textContent, /sally frandsen/);
-  assert.equal(app.document.querySelector('.ranktable .rankme'), null,
-    'an outside-Top-100 YOU row is not prepended to the public board');
+  assert.equal(app.document.querySelector('.ranktable .rankme'),rows.at(-1));
+  assert.equal(rows.at(-1).querySelector('.hsnum').textContent,'211');
   assert.equal(rows[0].querySelector('.hsdist').textContent.replace(/\s+/g, ''), '337sp.464cl.',
     'species standing is not in the shared card metric column');
   assert.equal(rows[0].querySelectorAll('.hsdist').length, 1,
@@ -43760,6 +43810,27 @@ test('quick outing offers home and current location, defaulting to home', async 
   // F1 step 1 retired the stored work anchor: a saved workplace is a guess
   // about where you will be, and "current location" is not.
   assert.equal(app.$('quickWorkBtn'), null, 'the work anchor button is gone');
+});
+
+test('F1880 Nearby Patches visible saved-base selector follows Temp Home through restore',async t=>{
+  const app=await boot({storage:{'ebird_home_lat:shared-v1':'19.65','ebird_home_lng:shared-v1':'-155.99',
+    ebird_temp_home_v1:JSON.stringify({lat:47.8,lng:-122.3,label:'Saved trip'})},fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  A.showSection('sec-quickBtn',{load:false});
+  const chip=app.document.querySelector('[data-goto="quick:home"]');
+  function check(label,lat,lng){
+    assert.equal(chip.querySelector('.mbtxt').textContent,label);
+    assert.ok(chip.getAttribute('aria-label').includes(label));
+    assert.equal(chip.getAttribute('aria-pressed'),'true');
+    const anchor=A.quickAnchor('home');
+    assert.deepEqual([anchor.lat,anchor.lng],[lat,lng]);
+  }
+  check('Temp Home',47.8,-122.3);
+  app.click(chip);
+  await waitFor(()=>app.state.fetches.some(url=>/hotspot\/geo\?lat=47\.8&lng=-122\.3/.test(url)),'actual Temp Home query');
+  assert.equal(await A.clearTempHome(),true);
+  check('Home',19.65,-155.99);
 });
 
 test('an anchor with no coordinate yet asks for one instead of dying on tap', async () => {
@@ -68753,8 +68824,9 @@ test('F732/F851 Top 100 keeps compact rank columns and readable latest-bird icon
   }, 'US-WA', 'https://ebird.org/top100', 'Birder Wyatt');
 
   const rows = [...doc.querySelectorAll('#rankResults .rankrow:not(.rankhdr)')];
-  assert.equal(rows.length, 1,
-    'only the official Top 100 row renders; rank 182 is not pinned into the board');
+  assert.equal(rows.length, 2);
+  assert.match(rows[1].querySelector('.rankbirdline').textContent, /American Golden-Plover/,
+    'the personal row uses the returned recent bird, not just the summary');
 
   const icon = rows[0].querySelector('.rankbirdline .rankbirdicon .thumb');
   assert.ok(icon, 'the latest species has no compact shared photo slot');
@@ -95867,6 +95939,101 @@ function participantCards(region,year,annual,all) {
   }
   return card('Region Stats',all,false)+card('eBirding This Year '+year,annual,true);
 }
+
+test('F1881 annual native recovery after 403 qualifies one period among unrelated headings and repaints both consumers',async t=>{
+  const year=String(new Date().getFullYear());
+  const app=await boot({sample:false,report:'wa',storage:{ebird_display_name:'Synthetic Owner',
+    ebird_ebirders_count_v1:JSON.stringify({'US-WA':{date:formatObsStamp(new Date()).slice(0,10),n:200}})},
+    fetch:url=>url.includes('/ebirders/count')?{__status:403}:[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,owner=A.personalListOwner(),me={rank:141,species:244,name:'Synthetic Owner'};
+  const board={metric:'spp',region:'US-WA',period:year,me,rows:[me],profile:owner.profile,ownerRevision:owner.identityRevision};
+  await A.rankCachePut('f1881',board);
+  app.window.localStorage.removeItem('ebird_ebirders_count_v1');
+  const cards=participantCards('US-WA',year,'17,625','63,987')
+    .replace('eBirding This Year','Overview</h2><h2>eBirding This Year')
+    .replaceAll('</section>','<h3>Explore</h3></section>');
+  const page=new JSDOM(cards,{url:'https://ebird.org/region/US-WA?yr=cur',runScripts:'outside-only'});
+  t.after(()=>page.window.close());
+  const w=page.window,code=A.buildRegionCountInject('US-WA',year);
+  let reply;
+  w.mobileApp={postMessage:m=>{reply=m.detail;}};
+  w.eval(code);
+  assert.equal(reply.data?.count,17625,reply.headingIssue);
+  w.document.body.innerHTML=cards.replace('This Year '+year,'This Year</h2><h3>'+year+'</h3><h2>Overview');
+  w.eval(code);
+  assert.equal(reply.data?.count,17625,'a separate adjacent year can qualify the same statistic');
+  for(const conflict of ['Region Stats','eBirding This Year '+(+year-1),'eBirding This Year '+year]){
+    w.document.body.innerHTML=cards.replace('Overview',conflict);
+    w.eval(code);
+    assert.equal(reply.parseStatus,'wrong-heading');
+    assert.ok(reply.headingKinds.includes('annual'));
+    assert.doesNotMatch(JSON.stringify(reply),/Overview|Explore|17,625/);
+  }
+  w.document.body.innerHTML=cards;
+  const handlers={};
+  app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+    addListener(k,fn){handlers[k]=fn;return {remove(){}};},
+    openWebView(){setTimeout(()=>handlers.browserPageLoaded({id:'region'}),0);return Promise.resolve({id:'region'});},
+    hide(){},close(){return Promise.resolve();},
+    executeScript({code}){w.eval(code);handlers.messageFromWebview({id:'region',detail:reply});return Promise.resolve();}
+  }}};
+  A.renderRankings(board,'US-WA','',me.name);
+  await waitFor(()=>app.$('hdrRankJump')?.textContent==='#141/17.6K','scoped menu total');
+  assert.equal(app.document.querySelector('.rankbig').textContent,'#141/17,625');
+  assert.match(app.$('rankSummary').textContent,/17,625 participating/);
+  assert.equal(app.document.querySelector('.ranktopshare').textContent,'Top 0.8%');
+});
+
+test('F1882 F1885 published score is independent of the denominator and Top share follows the selected board',async t=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,period=String(new Date().getFullYear()),region='US-WA';
+  const me={rank:20,name:'Owner',species:244,checklists:1234};
+  const board={region,period,metric:'spp',rows:[me],me};
+  const pair={boards:{spp:board,cl:{...board,metric:'cl',me:{...me,rank:1}}},stale:{},failures:{}};
+  const paint=()=>A.renderRankPair(pair,region,period,me.name);
+  const card=()=>app.document.querySelector('.rankhistorycard');
+  paint();
+  assert.match(card().textContent,/244 species/);
+  assert.doesNotMatch(card().textContent,/Top .*%/);
+  app.window.localStorage.setItem('ebird_ebirders_count_v1',JSON.stringify({[region]:{date:A.todayStr(),n:1000}}));
+  paint();
+  assert.match(card().textContent,/Top 2%/);
+  pair.stale.spp='yesterday';paint();
+  assert.doesNotMatch(card().textContent,/Top .*%/);
+  app.click(app.document.querySelector('[data-rank-metric="cl"]'));
+  assert.match(card().textContent,/1,234 checklists/);
+  assert.match(card().textContent,/Top 0\.1%/);
+});
+
+test('F1884 only the matched rank beyond 100 joins recent bird history and filtering',async t=>{
+  const app=await boot({sample:false,fetch:()=>[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,period=String(new Date().getFullYear()),region='US-WA';
+  const date=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+  const rows=[100,101,102].map(rank=>({rank,profileId:'id'+rank,name:'Birder '+rank,species:400-rank,
+    checklists:200,recent:rank===100?'':'Ruff ('+date+')'}));
+  const board={region,period,metric:'spp',profile:A.bcProfile(),ownerRevision:A.identityRevision(),
+    readAt:new Date(Date.now()-1000).toISOString(),rows,me:rows[1]};
+  assert.ok(A.recordRankBirdHistory(board,region,period,'spp',board.me.name));
+  const history=A.rankBirdHistoryRead(A.rankingHistoryOwner(region,period,'spp',board.me.name));
+  assert.deepEqual(Object.keys(history.people),['id101']);
+  rows[1].recent='';
+  const paint=()=>A.renderRankings(board,region,'',board.me.name);
+  paint();
+  const cards=()=>[...app.document.querySelectorAll('.ranktable .rankrow')];
+  assert.equal(cards().length,2);
+  assert.match(cards().at(-1).querySelector('.rankbirdline').textContent,/Ruff/);
+  app.click(app.$('rankNewOnly'));
+  assert.equal(cards().length,1);
+  assert.equal(cards()[0].querySelector('.hsnum').textContent,'101');
+  board.me=rows[0];paint();
+  assert.equal(cards().length,1);
+  assert.equal(cards()[0].querySelector('.hsnum').textContent,'100');
+  board.rows=[];paint();
+  assert.equal(cards().length,0,'rank 100 is not appended even if absent from a partial list');
+});
 
 test('F1733 actual scoped provider reads only exact published cohort counts without another API call',async()=>{
   const year=String(new Date().getFullYear()),day=formatObsStamp(new Date()).slice(0,10);

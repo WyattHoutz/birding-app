@@ -3666,7 +3666,7 @@
     .rankcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 6px 0 4px; background: color-mix(in srgb, var(--accent) 5%, transparent); }
     .rankyou { display: flex; align-items: baseline; gap: 8px; }
     .rankbig { font-size: calc(24px * var(--s)); font-weight: 800; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
-    .rankparticipants { display: grid; gap: 4px; color: var(--ink); margin: 12px 0;
+    .panel h2.rankparticipants { display: grid; gap: 4px; color: var(--ink); margin: 12px 0;
       font-size: calc(18px * var(--s)); line-height: 1.35; overflow-wrap: anywhere; }
     .rankparticipants .participant-value { font-size: calc(26px * var(--s)); font-weight: 800; }
     .rankparticipants.participant-unknown .participant-value { font-size: inherit; font-weight: 400; }
@@ -3705,6 +3705,8 @@
     .rankhistorycard > .ranktrend { min-width: 0; margin-top: 0; padding-top: 0;
                                     border-top: 0; }
     .rankhistorycard .rankwin { white-space: normal; }
+    .ranktrend .rankscore { font-size: calc(16px * var(--s)); margin-bottom: 3px; }
+    .ranktrend .ranktopshare { font-size: calc(14px * var(--s)); color: var(--safe-blue); }
     .rankhistorycard > .rankbig.rankwide { font-size: calc(22px * var(--s)); }
     .ranktotal { display:inline-block; font-size:calc(14px * var(--s)); font-weight:600;
                  line-height:1; letter-spacing:normal; white-space:nowrap; }
@@ -3871,6 +3873,12 @@
     .ranknearby .ranknumber { text-align: right; white-space: nowrap; }
     .ranknearby td .extlink { margin-top: 0; font-size: inherit; }
     .ranknearby [aria-current="true"] { font-weight: bold; border-left: 3px solid var(--safe-blue); }
+    .ranknearby [data-more], .ranksearch input { display: block; width: 100%; margin: 6px 0; }
+    .ranksearch { margin: 14px 0; }
+    .ranksearch label { font-weight: 700; }
+    .rankmatches { padding: 0; margin: 0; list-style: none; }
+    .rankmatches li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+    .rankmatches .extlink { margin-top: 0; }
     .rankrow .n { text-align: right; font-size: calc(14px * var(--s) * var(--rf)); }
     /* F125 movement column. Fixed width and nowrap: "avoid wrapping" was the
        explicit requirement, and a name is the thing allowed to ellipsis, not
@@ -6497,7 +6505,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.64.0';
+      var APP_VERSION = '2.65.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -35843,6 +35851,11 @@
         var hb = $('quickBtn'), eb = $('quickHereBtn');
         if (!hb || !eb) return;
         hb.textContent = activeSavedBase() ? '\uD83C\uDFE0 ' + (tempHome() ? 'Temp home' : 'Home') : '\uD83C\uDFE0 Set Home';
+        document.querySelectorAll('[data-goto="quick:home"]').forEach(function (chip) {
+          var label = tempHome() ? 'Temp Home' : 'Home';
+          chip.querySelector('.mbtxt').textContent = label;
+          chip.setAttribute('aria-label', 'Hotspots near ' + label);
+        });
         eb.textContent = quickHere ? '\uD83D\uDCCD Here' : '\uD83D\uDCCD Current location';
         [['home', hb], ['here', eb]].forEach(function (p) {
           p[1].classList.toggle('secondary', p[0] !== quickOrigin);
@@ -41166,6 +41179,11 @@
                 var receipt = channel + ' · parse=' + status;
                 if (status === 'wrong-heading' && ['multiple-cards','missing','ambiguous','position','text','year']
                     .includes(d.headingIssue)) receipt += ' · heading=' + d.headingIssue;
+                if (status === 'wrong-heading' && Array.isArray(d.headingKinds)) {
+                  receipt += ' · labels=' + d.headingKinds.slice(0,4).filter(function (kind) {
+                    return ['annual','year','all','other-period','other'].includes(kind);
+                  }).join(',');
+                }
                 if (sourceShapeLast !== receipt) trace('bridge receipt', receipt);
                 sourceShapeLast = receipt;
                 if (d.ok) finish(null, d.data);
@@ -41993,13 +42011,7 @@
         return rankConsumerResult(work, rr);
       }
       var _rankFetchInflight = {};
-      // The report prints "#210 of 13,303" — the rank alone says nothing about
-      // the size of the field it is a rank in. Ported from
-      // rankings.py::ebirder_count/_web_api_key: the count endpoint rejects a
-      // normal eBird API key (403), so the token is lifted from a public eBird
-      // region page exactly as the pipeline does. Every failure path resolves
-      // null and the denominator is omitted — the same graceful degradation
-      // the report has.
+      // Counts use the configured key and a scoped rendered-statistic fallback.
       var _webKeyPromise = null, _webKeyOwner = '';
       // Port of rankings.py::_extract_web_key: parse public runtime literals
       // without evaluation, retaining name-based resolution of older IIFE args.
@@ -42250,22 +42262,37 @@
               });
               if (links.length !== 1) return waiting(links.length ? 'ambiguous' : 'missing-link');
               var stats = links[0].closest('.PlaceStats-stats'), card = stats.parentElement;
-              function rejectHeading(issue) { send({ok:false,parseStatus:'wrong-heading',headingIssue:issue}); }
-              var headings, depth = 0;
+              function rejectHeading(issue) {
+                send({ok:false,parseStatus:'wrong-heading',headingIssue:issue,headingKinds:kinds.slice(0,4)});
+              }
+              var headings, kinds = [], depth = 0;
+              function headingText(node) { return node.textContent.replace(/\s+/g,' ').trim(); }
+              function headingKind(node) {
+                var text = headingText(node);
+                if (/^eBirding This Year\s*(?:\d{4})?$/.test(text)) return 'annual';
+                if (/^\d{4}$/.test(text)) return 'year';
+                if (text === 'Region Stats') return 'all';
+                return /region stats|ebirding this year|\b(?:year|annual|all time|all-time|month|today|\d{4})\b/i.test(text)
+                  ? 'other-period' : 'other';
+              }
               while (card && card !== document.body && depth < 4) {
                 if (card.querySelectorAll('.PlaceStats-stats').length !== 1) return rejectHeading('multiple-cards');
                 headings = Array.from(card.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]'))
-                  .filter(function (heading) { return !stats.contains(heading); });
+                  .filter(function (heading) { return !stats.contains(heading) && !heading.contains(stats); });
+                kinds = headings.map(headingKind);
+                headings = headings.filter(function (_, i) { return kinds[i] !== 'other'; });
                 if (headings.length) break;
                 card = card.parentElement;
                 depth++;
               }
               if (!headings || !headings.length) return rejectHeading('missing');
-              if (headings.length !== 1) return rejectHeading('ambiguous');
-              if (stats.contains(headings[0]) || !(headings[0].compareDocumentPosition(stats) & 4)) {
-                return rejectHeading('position');
-              }
-              var title = headings[0].textContent.replace(/\s+/g,' ').trim();
+              if (headings.some(function (node) { return !(node.compareDocumentPosition(stats) & 4); })) return rejectHeading('position');
+              var title = headingText(headings[0]);
+              // A title and its year may be adjacent headings, never separate cards.
+              if (annual && headings.length === 2 && title === 'eBirding This Year'
+                  && headings[0].nextElementSibling === headings[1] && headingKind(headings[1]) === 'year') {
+                title += ' ' + headingText(headings[1]);
+              } else if (headings.length !== 1) return rejectHeading('ambiguous');
               var annualHeading = /^eBirding This Year\s*(\d{4})$/.exec(title);
               if (annual ? !annualHeading || annualHeading[1] !== period : title !== 'Region Stats') {
                 return rejectHeading(annual && annualHeading ? 'year' : 'text');
@@ -42412,6 +42439,17 @@
 
       // eBird publishes the top 100; mirrors rankings.TOP_BOARD_N.
       var TOP_BOARD_N = 100;
+      function outsideStanding(data) {
+        var me = data.me, identity = getIdentityMeta();
+        if (!me || !Number.isInteger(me.rank) || me.rank <= TOP_BOARD_N
+            || identity && identity.profileId && me.profileId && identity.profileId !== me.profileId) return null;
+        var matches = (data.rows || []).filter(function (row) {
+          return row && (me.profileId ? row.profileId === me.profileId
+            : row.name === me.name && row.rank === me.rank && row.species === me.species && row.checklists === me.checklists);
+        });
+        if (matches.length > 1 || matches.length && matches[0].rank !== me.rank) return null;
+        return matches[0] || me;
+      }
 
       // --- rank history (forward-only) ---------------------------------------
       // eBird's top100 page has no "as of date" endpoint — ?year= is
@@ -42704,9 +42742,12 @@
       });
       if (recent.length) people[id] = recent.map(function (bird) { return Object.assign({}, bird); });
     });
-    (data.rows || []).filter(function (row) {
+    var tracked = (data.rows || []).filter(function (row) {
       return row && row.rank >= 1 && row.rank <= TOP_BOARD_N;
-    }).slice(0, TOP_BOARD_N).forEach(function (row) {
+    }).slice(0, TOP_BOARD_N);
+    var personal = outsideStanding(data);
+    if (personal) tracked.push(personal);
+    tracked.forEach(function (row) {
       if (!row.profileId || !/^[A-Za-z0-9_-]+$/.test(row.profileId)) return;
       var bird = lastNewParse(row.recent);
       if (!bird || !bird.species || !bird.date
@@ -43166,6 +43207,14 @@
         });
       }
       function renderRankPair(pair, region, period, name) {
+        var previous = $('rankSummary').querySelector('.ranknearby');
+        var scope = rankingHistoryOwner(region, period, _rankMetric, name);
+        var prior = previous && previous._explorer;
+        var explorer = prior && prior.scope === scope
+          ? { scope:scope, above:prior.above, below:prior.below, query:prior.query }
+          : { scope:scope, above:5, below:5, query:'' };
+        var restoreSearch = prior && prior.scope === scope
+          && document.activeElement === previous.querySelector('.ranksearch input');
         var previousWidget = document.querySelector('.rankcurrent-widget');
         if (previousWidget) previousWidget.remove();
         var selected = pair.boards[_rankMetric];
@@ -43184,14 +43233,16 @@
         {
           var nearby = document.createElement('div');
           nearby.className = 'ranknearby';
+          nearby._explorer = explorer;
           nearby.innerHTML = rankNearbyHTML(selected, region, period, name,
             pair.stale && pair.stale[_rankMetric], _rankMetric,
-            pair.pending && pair.pending[_rankMetric]);
+            pair.pending && pair.pending[_rankMetric], explorer);
           var diagnostics = $('rankDiagnostics');
           diagnostics.querySelectorAll('.ranksource,.rankcoverage').forEach(function (node) { node.remove(); });
           var source = nearby.querySelector('.ranksource');
           if (source) diagnostics.append(source);
           $('rankSummary').append(nearby);
+          if (data && source) bindRankExplorer(nearby, data, explorer, restoreSearch);
           var verify = nearby.querySelector('[data-rank-verify], [data-rank-account]');
           if (verify) verify.addEventListener('click', function () {
             verify.disabled = true;
@@ -43407,7 +43458,60 @@
           });
       }
 
-      function rankNearbyHTML(data, region, period, name, stale, metric, pending) {
+      function bindRankExplorer(panel, data, state, restoreSearch) {
+        var rows = data.rows || [], field = data.metric === 'cl' ? 'checklists' : 'species';
+        panel.querySelectorAll('[data-more]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            var side = button.dataset.more;
+            state[side] += 5;
+            var table = panel.querySelector('table');
+            table.tBodies[0].innerHTML = state.neighbors();
+            table.setAttribute('aria-label','Birders around you');
+            button.hidden = !state[side + 'Available'];
+          });
+        });
+        if (!rows.length) return;
+        var search = document.createElement('div');
+        search.className = 'ranksearch';
+        search.innerHTML = '<label for="rankNameSearch">Find a birder</label>'
+          + '<input type="search" id="rankNameSearch" placeholder="Search by name" autocomplete="off" aria-controls="rankMatches">'
+          + '<div class="hint" role="status"></div><ul class="rankmatches" id="rankMatches"></ul>'
+          + '<button type="button" class="secondary" hidden>Show more matches</button>';
+        panel.append(search);
+        var input = search.querySelector('input'), status = search.querySelector('[role=status]');
+        var list = search.querySelector('ul'), more = search.querySelector('button');
+        var matches = [], shown = 0;
+        function fold(text) {
+          return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+            .toLowerCase().trim().replace(/\s+/g,' ');
+        }
+        function showMatches() {
+          var batch = matches.slice(shown, shown + TOP_BOARD_N);
+          list.insertAdjacentHTML('beforeend', batch.map(function (row) {
+            return '<li>#' + esc(rankNum(row.rank)) + ' ' + rankProfileNameHtml(row)
+              + ' · ' + esc(rankNum(row[field])) + ' ' + field + '</li>';
+          }).join(''));
+          shown += batch.length;
+          more.hidden = shown >= matches.length;
+          status.textContent = (matches.length ? 'Showing ' + shown + ' of ' + rankNum(matches.length)
+            + ' matches in ' : fold(input.value) ? 'No matches in ' : 'Search ')
+            + rankNum(rows.length) + ' loaded ' + (field === 'checklists' ? 'checklist' : field) + ' standings.';
+        }
+        function searchNames() {
+          state.query = input.value;
+          var query = fold(state.query);
+          matches = query ? rows.filter(function (row) { return fold(row.name).includes(query); }) : [];
+          list.textContent = '';
+          shown = 0;
+          showMatches();
+        }
+        input.value = state.query;
+        input.addEventListener('input', searchNames);
+        more.addEventListener('click', showMatches);
+        searchNames();
+        if (restoreSearch) input.focus({preventScroll:true});
+      }
+      function rankNearbyHTML(data, region, period, name, stale, metric, pending, state) {
         metric = metric === 'cl' ? 'cl' : 'spp';
         var field = metric === 'cl' ? 'checklists' : 'species';
         var metricLabel = metric === 'cl' ? 'Checklists' : 'Species';
@@ -43455,7 +43559,7 @@
         var index = displayRows.indexOf(me);
         if (index >= 0) {
           var firstTie = displayRows.findIndex(function (row) {
-            return row.rank === me.rank && row.species === me.species;
+            return row.rank === me.rank && row[field] === me[field];
           });
           if (firstTie < index) {
             displayRows.splice(index, 1);
@@ -43584,16 +43688,34 @@
           + 'your standing is known, but your row is outside the returned competitor table.</p>';
         if (!contiguous) return html + unavailable
           + 'there are gaps around your row in returned coverage. Open the board in eBird.</p>';
-        html += '<h3 class="ranknearby-title">Birders around you</h3><table aria-label="Five birders above and below you"><thead><tr>'
-          + '<th scope="col">Rank</th><th scope="col">Birder</th>'
-          + '<th scope="col" class="ranknumber">' + metricLabel + '</th><th scope="col" class="ranknumber">Gap</th>'
-          + '</tr></thead><tbody>' + windowRows.map(function (row) {
+        state.neighbors = function () {
+          var start = index, end = index;
+          function higher() { return start > 0 && transitionIsComplete(displayRows[start - 1], displayRows[start]); }
+          function lower() { return end + 1 < displayRows.length && transitionIsComplete(displayRows[end], displayRows[end + 1]); }
+          while (index - start < state.above && higher()) start--;
+          while (end - index < state.below && lower()) end++;
+          state.aboveAvailable = higher();
+          state.belowAvailable = lower();
+          return displayRows.slice(start, end + 1).map(function (row) {
             var mine = row === me, gap = row[field] - own[field];
             return '<tr' + (mine ? ' aria-current="true"' : '') + '><td>#' + esc(rankNum(row.rank))
               + '</td><td>' + (mine ? 'You' : rankProfileNameHtml(row)) + '</td><td class="ranknumber">'
               + esc(row[field]) + '</td><td class="ranknumber">'
               + (mine ? '—' : gap > 0 ? '+' + gap : String(gap)) + '</td></tr>';
-          }).join('') + '</tbody></table><p class="hint">Gap = their ' + field + ' minus yours. '
+          }).join('');
+        };
+        var neighbors = state.neighbors();
+        function expand(side) {
+          return state[side + 'Available'] ? '<button type="button" class="secondary" data-more="' + side
+            + '" aria-controls="rankNeighbors">Show more ' + side + '</button>' : '';
+        }
+        html += '<h3 class="ranknearby-title">Birders around you</h3>' + expand('above')
+          + '<table id="rankNeighbors" aria-label="' + (state.above === 5 && state.below === 5
+            ? 'Five birders above and below you' : 'Birders around you') + '"><thead><tr>'
+          + '<th scope="col">Rank</th><th scope="col">Birder</th>'
+          + '<th scope="col" class="ranknumber">' + metricLabel + '</th><th scope="col" class="ranknumber">Gap</th>'
+          + '</tr></thead><tbody>' + neighbors + '</tbody></table>' + expand('below')
+          + '<p class="hint">Gap = their ' + field + ' minus yours. '
           + 'Snapshot targets assume unchanged totals; they do not guarantee future ranks.'
           + (index < 5 ? ' Fewer than five higher rows are available.' : '')
           + (index + 5 >= rows.length ? ' Lower neighbors may be truncated by returned coverage; '
@@ -43612,9 +43734,7 @@
         var label = rankRegionName(region), year = new Date().getFullYear();
         var board = data.url || url;
 
-        // Keep the current rank and its history above the public board. The
-        // board itself stays in eBird's official order; when the reader is in
-        // the Top 100, their normal row below carries the remaining details.
+        // The standing follows the selected published metric, not list membership.
         var card = document.createElement('div');
         card.setAttribute('aria-label', metricLabel + ' personal standing for ' + label + ' ' + period);
         if (me) {
@@ -43685,6 +43805,14 @@
           var trend = document.createElement('div');
           trend.innerHTML = rankTrendHTML(rankHistRecord(historyOwner, me));
           card.appendChild(trend.firstChild);
+          var score = metric === 'cl' ? me.checklists : me.species;
+          var stats = card.querySelector('.ranktrend');
+          if (Number.isSafeInteger(score) && score >= 0) {
+            var currentScore = document.createElement('b');
+            currentScore.className = 'rankscore';
+            currentScore.textContent = rankNum(score) + (metric === 'cl' ? ' checklists' : ' species');
+            stats.prepend(currentScore);
+          }
           var history = document.createElement('div');
           history.className = 'rankstanding-history';
           card.querySelectorAll('.rankbest,.spark').forEach(function (node) { history.append(node); });
@@ -43704,6 +43832,14 @@
                 : rankNum(total));
               big.append(denominator);
               big.setAttribute('aria-label','Rank ' + me.rank + ' out of ' + total + ' birders');
+              if (!(pair && pair.stale && pair.stale[metric])) {
+                var share = stats.querySelector('.ranktopshare') || document.createElement('b');
+                share.className = 'ranktopshare';
+                // Round up so the displayed cutoff never overstates the standing.
+                share.textContent = 'Top ' + (Math.ceil(1000 * me.rank / total) / 10) + '%';
+                if (currentScore) currentScore.after(share);
+                else stats.prepend(share);
+              }
               var goals = metric === 'spp' ? BL.rankClimbGoals(rows, me) : null;
               if (goals && goals.tieCount != null && !(pair && pair.stale && pair.stale[metric])
                   && me.rank - 1 + goals.tieCount <= total) {
@@ -43765,8 +43901,10 @@
         });
         if (!data.dual) boardRows = boardRows.slice(0, TOP_BOARD_N);
         var displayRows = boardRows.slice();
+        var personalRow = outsideStanding(data);
+        if (personalRow) displayRows.push(personalRow);
         var freshN = 0;
-        boardRows.forEach(function (r) {
+        displayRows.forEach(function (r) {
           if (rankRecentBirds(r, historyOwner).some(function (bird) { return rankTickIsFresh(bird.date); })) freshN++;
         });
         if (!freshN) _rankNewOnly = false;
@@ -43786,7 +43924,8 @@
         out.appendChild(bar);
         var cards = [];
           // F125: record the board, then read the movement back out of it.
-          var bhist = boardHistRecord(historyOwner, rows.filter(function (row) {
+          var historyRows = personalRow && !rows.includes(personalRow) ? rows.concat(personalRow) : rows;
+          var bhist = boardHistRecord(historyOwner, historyRows.filter(function (row) {
             return row && row.rank != null;
           }).map(function (row) {
             return { name: row.profileId || row.name, rank: row.rank };
@@ -43955,7 +44094,7 @@
             ? ' Captured bird history is session-only: it could not be saved on this device.' : '');
         });
         rankDiagnostic('render', { retained: rows.length, filtered: rows.length - boardRows.length,
-          rendered: cards.length, rowLimit: data.dual ? boardRows.length : TOP_BOARD_N });
+          rendered: cards.length, rowLimit: data.dual ? boardRows.length : TOP_BOARD_N + (personalRow ? 1 : 0) });
       }
 
       // --- 🧭 Where the top 100 actually bird (F28) ---------------------------
@@ -71779,6 +71918,7 @@
       // afterwards would replace the very elements those handlers are on and
       // silently leave two dead buttons.
       buildModeSwitches();
+      syncQuickButtons();
       $('mapProvider').addEventListener('change', function () { setMapProvider(this.value); });
       // The shared Go birding anchor. Unlike the Quick outing chips, which
       // navigate, these re-rank the section you are already looking at: the
