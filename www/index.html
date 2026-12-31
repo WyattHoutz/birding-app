@@ -3666,10 +3666,11 @@
     .rankcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 6px 0 4px; background: color-mix(in srgb, var(--accent) 5%, transparent); }
     .rankyou { display: flex; align-items: baseline; gap: 8px; }
     .rankbig { font-size: calc(24px * var(--s)); font-weight: 800; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
-    .panel h2.rankparticipants { display: grid; gap: 4px; color: var(--ink); margin: 12px 0;
+    .panel h2.rankparticipants { display: block; color: var(--ink); margin: 12px 0;
       font-size: calc(18px * var(--s)); line-height: 1.35; overflow-wrap: anywhere; }
-    .rankparticipants .participant-value { font-size: calc(26px * var(--s)); font-weight: 800; }
-    .rankparticipants.participant-unknown .participant-value { font-size: inherit; font-weight: 400; }
+    .rankparticipants .participant-value { font-weight: 800; }
+    .panel h2.rankparticipants.participant-unknown { display: grid; }
+    .rankparticipants.participant-unknown .participant-value { font-weight: 400; }
     .rankparticipants .participant-scope { font-size: inherit; font-weight: 700; }
     .rankwho { display: flex; flex-direction: column; min-width: 0; }
     .rankwho b { font-size: calc(13px * var(--s)); }
@@ -3708,8 +3709,8 @@
     .ranktrend .rankscore { font-size: calc(16px * var(--s)); margin-bottom: 3px; }
     .ranktrend .ranktopshare { font-size: calc(14px * var(--s)); color: var(--safe-blue); }
     .rankhistorycard > .rankbig.rankwide { font-size: calc(22px * var(--s)); }
-    .ranktotal { display:inline-block; font-size:calc(14px * var(--s)); font-weight:600;
-                 line-height:1; letter-spacing:normal; white-space:nowrap; }
+    .ranktotal { display:block; font-size:calc(14px * var(--s)); font-weight:600;
+                 line-height:1.35; letter-spacing:normal; white-space:nowrap; }
     .rankstanding-history { grid-column:1 / -1; min-width:0; }
     .rankstanding-history .rankbest { display:block; font-size:calc(11px * var(--s)); }
     .rankpercentile { font-size:calc(12px * var(--s)); margin:0 0 6px; }
@@ -6505,7 +6506,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.65.0';
+      var APP_VERSION = '2.65.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -43739,7 +43740,7 @@
         card.setAttribute('aria-label', metricLabel + ' personal standing for ' + label + ' ' + period);
         if (me) {
           card.className = 'rankcard rankhistorycard';
-          card.innerHTML = '<div class="rankbig' + (me.rank >= 100000 ? ' rankwide' : '') + '">#' + esc(rankNum(me.rank)) + '</div>';
+          card.innerHTML = '<div class="rankbig' + (me.rank >= 100000 ? ' rankwide' : '') + '"><span>#' + esc(rankNum(me.rank)) + '</span></div>';
         } else if (!name) {
           card.className = 'rankidentityprompt hint';
           card.innerHTML =
@@ -43827,7 +43828,7 @@
               var big = card.querySelector('.rankbig');
               var denominator = big.querySelector('.ranktotal') || document.createElement('span');
               denominator.className = 'ranktotal';
-              denominator.textContent = '/' + (total >= 100000
+              denominator.textContent = 'of ' + (total >= 100000
                 ? compactBirderTotal(total)
                 : rankNum(total));
               big.append(denominator);
@@ -54939,8 +54940,10 @@
             : 'Participating-birder total unavailable \u00b7 eBird access/read failed';
           if(host.classList.contains('rankparticipants')){
             host.classList.toggle('participant-unknown',!known);
-            host.innerHTML='<span class="participant-value">'+esc(value)+'</span> '
-              +'<span class="participant-scope">'+esc(scope)+'</span>';
+            var scopeHtml='<span class="participant-scope">'+esc(scope)+'</span>';
+            host.innerHTML=known
+              ? scopeHtml+' · <span class="participant-value">'+esc(rankNum(total))+(total===1?' birder':' birders')+'</span>'
+              : '<span class="participant-value">'+esc(value)+'</span> '+scopeHtml;
           }else host.textContent=scope+' · '+value;
           host.setAttribute('aria-busy',String(!!pending));
         }

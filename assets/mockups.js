@@ -4718,7 +4718,7 @@ const BOOTSTRAP = `
       }
       var seasonBest = document.querySelector('.rankcurrent-widget .rankbest');
       var annualTotal = document.querySelector('.rankcurrent-widget .ranktotal');
-      if(!annualTotal || annualTotal.textContent !== '/16,870')
+      if(!annualTotal || annualTotal.textContent !== 'of 16,870')
         throw new Error('Top 100 fixture lost its controlled annual regional total');
       if (!seasonBest
           || seasonBest.textContent.replace(/\\s+/g, ' ').trim()

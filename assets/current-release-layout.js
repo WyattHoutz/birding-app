@@ -269,8 +269,9 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
     const value=participant.querySelector('.participant-value'),scope=participant.querySelector('.participant-scope');
     check(participant.tagName==='H2' && value.textContent.includes(total.toLocaleString('en'))
       && scope.textContent.includes('Washington') && scope.textContent.includes(period==='AAAA'?'All time':year)
-      && parseFloat(getComputedStyle(value).fontSize)>parseFloat(getComputedStyle(scope).fontSize),
-      'the large participant heading retains exact count and readable adjacent region/period');
+      && getComputedStyle(value).fontSize===getComputedStyle(scope).fontSize
+      && participant.textContent===scope.textContent+' · '+total.toLocaleString('en')+' birders',
+      'the participant heading combines region, period and the exact count at one type size');
     const totals=scan('F1707 F1710 compact header and prominent scoped leaderboard total · '+period);
     check(totals.over<=.5 && totals.docScrollW<=innerWidth+.5
       && !['items','small','clipped','midword','crushed'].some(key=>(totals[key]||[]).length),
@@ -346,11 +347,22 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
       const identity=localStorage.getItem(A.IDENTITY_META_KEY);
       try {
         localStorage.setItem(A.IDENTITY_META_KEY,JSON.stringify({profileId:'reader'}));
+        localStorage.setItem('ebird_ebirders_count_v1',JSON.stringify({'US-WA':{date:A.todayStr(),n:18016}}));
         const rows=Array.from({length:23},(_,i)=>({rank:130+i,name:'Sample Birder '+i,
           profileId:i===11?'reader':'neighbor'+i,species:255-i,checklists:700-i}));
         A.renderRankPair({boards:{spp:{region:'US-WA',period:year,metric:'spp',rows,me:rows[11]}},
           failures:{},stale:{}},'US-WA',year,'Sample Birder 11');
         document.querySelector('[data-rank-metric="spp"]').click();
+        const rank=document.querySelector('.rankhistorycard .rankbig'),total=rank.querySelector('.ranktotal');
+        const numberBox=rank.firstElementChild.getBoundingClientRect(),totalBox=total.getBoundingClientRect();
+        const heading=document.querySelector('.rankparticipants');
+        check(rank.firstChild.textContent==='#141' && total.textContent==='of 18,016'
+          && totalBox.height>0 && totalBox.top>=rank.getBoundingClientRect().top+parseFloat(getComputedStyle(rank).lineHeight)-1
+          && Math.abs(totalBox.left-numberBox.left)<1
+          && heading.textContent==='Washington · '+year+' · 18,016 birders'
+          && (innerWidth<393 || parseFloat(getComputedStyle(heading).fontSize)>18
+            || heading.getBoundingClientRect().height<=parseFloat(getComputedStyle(heading).lineHeight)+1),
+          'F1886 stacked rank and combined scope: '+JSON.stringify([numberBox,totalBox,heading.textContent,heading.getBoundingClientRect()]));
         const input=document.getElementById('rankNameSearch');
         input.value='Birder 22';input.dispatchEvent(new Event('input'));
         document.querySelector('[data-more="above"]').click();

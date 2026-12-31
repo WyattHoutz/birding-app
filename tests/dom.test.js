@@ -18918,7 +18918,8 @@ test('F1246 ladder uses regional annual totals, complete ties and independent me
     const last=app.document.querySelector('.rankclimb-stop.current');
     assert.equal(last.querySelector('.rankclimb-cost').textContent,'You are here');
     assert.equal(last.querySelector('.rankclimb-arrow'),null,'no arrow below the current rank');
-    assert.equal(app.document.querySelector('.rankbig').textContent,'#197/16,870');
+    assert.equal(app.document.querySelector('.rankbig').firstChild.textContent,'#197');
+    assert.equal(app.document.querySelector('.ranktotal').textContent,'of 16,870');
     assert.match(app.document.querySelector('.rankpercentile').textContent,/98\.8% have fewer species/);
     assert.ok(app.document.querySelector('.rankstanding-history .rankbest'));
     assert.ok(app.document.querySelector('.rankmetric-actions [data-rank-metric="cl"]'));
@@ -18927,13 +18928,14 @@ test('F1246 ladder uses regional annual totals, complete ties and independent me
     assert.equal(app.document.querySelectorAll('table[aria-label="Five birders above and below you"] tbody tr').length,11);
     for(const [region,total,label] of [['US',242200,'242.2K'],['lower48',239900,'239.9K']]){
       paint(region);
-      assert.equal(app.document.querySelector('.rankbig').textContent,'#197/'+label);
+      assert.equal(app.document.querySelector('.ranktotal').textContent,'of '+label);
       assert.equal(app.document.querySelector('.rankbig').getAttribute('aria-label'),
         'Rank 197 out of '+total+' birders');
     }
     app.click(app.document.querySelector('[data-rank-metric="cl"]'));
     assert.equal(app.document.querySelector('[data-rank-metric="cl"]').getAttribute('aria-pressed'),'true');
-    assert.equal(app.document.querySelector('.rankbig').textContent,'#31/239.9K');
+    assert.equal(app.document.querySelector('.rankbig').firstChild.textContent,'#31');
+    assert.equal(app.document.querySelector('.ranktotal').textContent,'of 239.9K');
     assert.equal(app.document.querySelector('.rankpercentile'),null,'Species percentile is not Checklist standing');
     assert.equal(app.document.querySelector('.rankclimb-stop.current .rankclimb-rank').textContent,'#197');
     app.click(app.document.querySelector('[data-rank-metric="spp"]'));
@@ -18990,7 +18992,7 @@ test('F1246 pending regional totals coalesce rerenders and isolate region/day co
     assert.equal(app.document.querySelector('.ranktotal'),null,
       'a detached Washington result must not label the county card');
     pending[1]({value:2400});
-    await waitFor(()=>app.document.querySelector('.rankbig')?.textContent==='#6/2,400',
+    await waitFor(()=>app.document.querySelector('.ranktotal')?.textContent==='of 2,400',
       'county denominator rendered');
     assert.equal(cache()['US-WA']?.n,16870,'parallel region writes must preserve each other');
     clear('US-WA');paint('US-WA');
@@ -19012,17 +19014,17 @@ test('F1246 pending regional totals coalesce rerenders and isolate region/day co
     day.setDate(day.getDate()+1);paint('US-WA');
     assert.equal(pending.length,6,'a pending earlier day must not block the current day');
     pending[5]({value:17000});
-    await waitFor(()=>app.document.querySelector('.rankbig')?.textContent==='#6/17,000',
+    await waitFor(()=>app.document.querySelector('.ranktotal')?.textContent==='of 17,000',
       'current-day denominator rendered');
     pending[4]({value:15000});
     await new Promise(resolve=>setTimeout(resolve,0));
     assert.equal(cache()['US-WA'].n,17000,'late prior-day completion must not replace current data');
     assert.equal(cache()['US-WA'].date,A.todayStr());
-    assert.equal(app.document.querySelector('.rankbig').textContent,'#6/17,000');
+    assert.equal(app.document.querySelector('.ranktotal').textContent,'of 17,000');
     clear('US-WA');paint('US-WA');
     assert.equal(pending.length,7,'current-day completion must also release its pending entry');
     pending[6]({value:17100});
-    await waitFor(()=>app.document.querySelector('.rankbig')?.textContent==='#6/17,100',
+    await waitFor(()=>app.document.querySelector('.ranktotal')?.textContent==='of 17,100',
       'later cache miss completed');
     day.setFullYear(day.getFullYear()+1);paint('US-WA');
     assert.equal(pending.length,7,'prior years cannot acquire the current-year count');
@@ -23133,7 +23135,7 @@ test('F1712 actual Top 100 recovers the independent annual list through one nati
   await waitFor(()=>app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share')?.textContent==='40.0%',
     'independent annual membership percentage');
   assert.equal(closed,1);
-  assert.match(app.$('rankSummary').textContent,/987,654 participating eBird birders/);
+  assert.match(app.$('rankSummary').textContent,/987,654 birders/);
   A.setScorecardAnnual('aba',null);code='';
   A.renderRankings(board,'aba','','');
   await waitFor(()=>code && opened===2,'second owned annual source');
@@ -23213,9 +23215,10 @@ test('F1699 F1700 actual acquisition and leaderboard distinguish species percent
       'Regional percentage unavailable \u00b7 Published species total unavailable']);
   assert.equal(app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share').getAttribute('aria-label'),
     '75.0% of 4 regional species (published totals)');
-  await waitFor(()=>/3,180 participating eBird birders/.test(app.$('rankSummary').textContent),'board total without an owned standing');
+  await waitFor(()=>/3,180 birders/.test(app.$('rankSummary').textContent),'board total without an owned standing');
   const heading=app.$('rankSummary').querySelector('.rankparticipants');
   assert.equal(heading.tagName,'H2');
+  assert.equal(heading.textContent,'Washington · '+year+' · 3,180 birders');
   assert.ok(Number(app.window.getComputedStyle(heading.querySelector('.participant-value')).fontWeight)>=700,
     'the scoped participant total is a prominent leaderboard heading even without a personal rank');
   assert.equal(A.rankRegionalPercentage(3,page,'US-WA-033',year),'Regional percentage unavailable');
@@ -95992,8 +95995,10 @@ test('F1881 annual native recovery after 403 qualifies one period among unrelate
   }}};
   A.renderRankings(board,'US-WA','',me.name);
   await waitFor(()=>app.$('hdrRankJump')?.textContent==='#141/17.6K','scoped menu total');
-  assert.equal(app.document.querySelector('.rankbig').textContent,'#141/17,625');
-  assert.match(app.$('rankSummary').textContent,/17,625 participating/);
+  assert.equal(app.document.querySelector('.rankbig').firstChild.textContent,'#141');
+  assert.equal(app.document.querySelector('.ranktotal').textContent,'of 17,625');
+  assert.equal(app.document.querySelector('.rankparticipants').textContent,'Washington · '+year+' · 17,625 birders');
+  assert.doesNotMatch(app.$('rankSummary').textContent,/participating eBird birders/);
   assert.equal(app.document.querySelector('.ranktopshare').textContent,'Top 0.8%');
 });
 
@@ -96140,7 +96145,7 @@ test('F1733 F1712 actual Lower48 Home and Top 100 recover separate native source
     assert.equal(pages.size,2,'repaint shares both independent sources rather than retiring or duplicating them');
     for(const [id,code] of scripts)pages.get(id).window.eval(code);
     await waitFor(()=>app.$('rankResults').querySelector('.rank-checklists .rankcoverage-share')?.textContent==='40.0%'
-      &&/321,098 participating eBird birders/.test(app.$('rankSummary').textContent),'independent denominators');
+      &&/321,098 birders/.test(app.$('rankSummary').textContent),'independent denominators');
     assert.equal(app.$('hdrRankJump').textContent,'#2/321.1K');
     assert.match(app.$('hdrRankJump').getAttribute('aria-label'),/321,098/);
     assert.equal(physicalCounts,0);assert.equal(closed,2);
@@ -96430,7 +96435,7 @@ test('F1707 F1710 actual consumers coalesce cohorts and reject retired period an
     pending.get(url('US-WA-033',true))({value:4200});await county;
     assert.equal(app.$('hdrRankJump').textContent,'#20/4.2K');
     const heading=app.$('rankSummary').querySelector('.rankparticipants');
-    assert.match(heading.textContent,/4,200 participating eBird birders.*King.*All time/s);
+    assert.match(heading.textContent,/King.* · All time · 4,200 birders$/);
     assert.match(app.$('hdrRankJump').getAttribute('aria-label'),/4,200.*King.*All time/s);
     const reads=app.state.fetches.length;
     A.headerIdentityRefresh();A.headerIdentityRefresh();
