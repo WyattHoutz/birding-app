@@ -376,6 +376,37 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
           && standing.over<=.5 && standing.docScrollW<=innerWidth+.5
           && !['items','clipped','crushed'].some(key=>(standing[key]||[]).length),
           'expanded standings fit with live results: '+JSON.stringify(standing));
+        const native=window.Capacitor,handlers={};
+        try {
+          localStorage.removeItem('ebird_ebirders_count_v1');
+          window.Capacitor={...native,Plugins:{...native?.Plugins,CapgoInAppBrowser:{
+            addListener(k,fn){handlers[k]=fn;return {remove(){}};},
+            openWebView(){
+              setTimeout(()=>handlers.browserPageLoaded({id:'rounded'}),0);
+              return Promise.resolve({id:'rounded'});
+            },
+            hide(){},close(){return Promise.resolve();},
+            executeScript(){
+              handlers.messageFromWebview({id:'rounded',detail:{__ebird:true,kind:'regionCount',ok:true,
+                parseStatus:'rounded-count',data:{region:'US-WA',period:String(year),rounded:'284.8K',
+                  source:'https://ebird.org/region/US-WA?yr=cur'}}});
+              return Promise.resolve();
+            }
+          }}};
+          const me={...rows[11],rank:2059};
+          const board={region:'US-WA',period:year,metric:'spp',profile:owner.profile,
+            ownerRevision:owner.identityRevision,me,rows:[me]};
+          await A.rankCachePut('vnext-header-geometry-'+year,board);
+          await A.ebirderCount('US-WA',year,'manual');
+          A.renderRankPair({boards:{spp:board},failures:{},stale:{}},'US-WA',year,me.name);
+          const rounded=scan('F1887 rounded participants');
+          check(document.querySelector('.ranktotal')?.textContent==='of ≈284.8K'
+            && document.querySelector('.rankparticipants').textContent.includes('about 284.8K birders')
+            && !document.querySelector('.ranktopshare,.rankpercentile')
+            && rounded.over<=.5 && rounded.docScrollW<=innerWidth+.5
+            && !['items','clipped','crushed'].some(key=>(rounded[key]||[]).length),
+            'F1887 rounded participant label fits without false precision: '+JSON.stringify(rounded));
+        }finally{window.Capacitor=native;}
       }finally{
         if(identity===null)localStorage.removeItem(A.IDENTITY_META_KEY);
         else localStorage.setItem(A.IDENTITY_META_KEY,identity);

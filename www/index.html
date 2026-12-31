@@ -6506,7 +6506,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.65.1';
+      var APP_VERSION = '2.65.2';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -41174,7 +41174,7 @@
               }
               if (opts.kind === 'regionCount') {
                 var status = ['wrong-origin','wrong-region','wrong-period','challenge','missing-stats',
-                  'missing-link','ambiguous','wrong-heading','missing-count','inexact-count','ok','parser-error']
+                  'missing-link','ambiguous','wrong-heading','missing-count','inexact-count','rounded-count','ok','parser-error']
                   .includes(d.parseStatus) ? d.parseStatus : 'unknown';
                 var channel = ['mobileApp','webkit'].includes(d.transport) ? d.transport : 'unknown';
                 var receipt = channel + ' · parse=' + status;
@@ -42226,8 +42226,9 @@
           shouldWrite: function () { return owner === gbifOwner(); }
         });
       }
+      var ROUNDED_BIRDER_LABEL = /^[1-9]\d{0,2}(?:\.\d)?[KM]$/;
       function buildRegionCountInject(region, period) {
-        return '(' + function (region, period) {
+        return '(' + function (region, period, roundedLabel) {
             function send(value) {
               var message = {detail:Object.assign({__ebird:true,kind:'regionCount'},value)};
               try {
@@ -42298,19 +42299,30 @@
               if (annual ? !annualHeading || annualHeading[1] !== period : title !== 'Region Stats') {
                 return rejectHeading(annual && annualHeading ? 'year' : 'text');
               }
-              var text = links[0].querySelector('.StatsIcon-stat-count')?.textContent.trim();
+              var counts = links[0].querySelectorAll('.StatsIcon-stat-count');
+              if (counts.length > 1) return waiting('ambiguous');
+              var text = counts[0]?.textContent.trim();
               if (!text) return waiting('missing-count');
+              var source = location.origin + location.pathname + location.search;
+              if (roundedLabel.test(text)) {
+                send({ok:true,parseStatus:'rounded-count',data:{region:region,period:period,rounded:text,source:source}});
+                return;
+              }
               var count = Number(text.replace(/,/g,''));
               if (!/^(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)$/.test(text) || !Number.isSafeInteger(count)) {
                 send({ok:false,terminal:true,parseStatus:'inexact-count'});
                 return;
               }
-              send({ok:true,parseStatus:'ok',data:{region:region,period:period,count:count,
-                source:location.origin + location.pathname + location.search}});
+              send({ok:true,parseStatus:'ok',data:{region:region,period:period,count:count,source:source}});
             } catch (_) { waiting('parser-error'); }
-          }.toString() + ')(' + JSON.stringify(region) + ',' + JSON.stringify(String(period)) + ');';
+          }.toString() + ')(' + JSON.stringify(region) + ',' + JSON.stringify(String(period)) + ',' + ROUNDED_BIRDER_LABEL + ');';
       }
-      var _countFailures = new Set();
+      // An exact-count miss may still have a display label. Never feed it into arithmetic or persistence.
+      var _countMisses = new Map();
+      function roundedBirderLabel(region, period) {
+        var slot = ebirderCountSlot(region, period);
+        return slot && _countMisses.get(gbifOwner() + ':' + todayStr() + ':' + slot);
+      }
       function ebirderCount(regionCode, period, intent) {
         period = period == null ? String(new Date().getFullYear()) : String(period);
         var slot = ebirderCountSlot(regionCode, period);
@@ -42321,11 +42333,12 @@
         try { cache = _persistence.peekJson(EBIRDERS_CACHE_KEY) || {}; } catch (e) {}
         var hit = cache[slot];
         if (hit && hit.date === countDay && Number.isSafeInteger(hit.n) && hit.n >= 0) {
-          _countFailures.delete(pendingKey);
+          _countMisses.delete(pendingKey);
           return Promise.resolve(hit.n);
         }
         if (_ebirderCountPending[pendingKey]) return _ebirderCountPending[pendingKey];
-        if (intent === 'auto' && _countFailures.has(pendingKey)) return Promise.resolve(null);
+        if (intent === 'auto' && _countMisses.has(pendingKey)) return Promise.resolve(null);
+        var rounded = null;
         var path = 'product/region/' + encodeURIComponent(regionCode) + '/ebirders/count'
           + (String(period) === 'AAAA' ? '' : '?yr=cur');
         var previousEntry = JSON.stringify(hit || null);
@@ -42353,9 +42366,11 @@
             allowReveal:intent==='manual',
             revealAfterDelay:false,timeout:12000,injectAttempts:24
           }).then(function (data) {
-            return owns() && scope === activeScope().cacheIdentity && data
-              && data.region === regionCode && data.period === String(period) && data.source === source
-              && Number.isSafeInteger(data.count) && data.count >= 0 ? data.count : null;
+            if (!ownsResult() || !data || data.region !== regionCode || data.period !== period
+                || data.source !== source) return null;
+            if (typeof data.rounded === 'string' && ROUNDED_BIRDER_LABEL.test(data.rounded)
+                && data.count === undefined) rounded = data.rounded;
+            return data.rounded === undefined && Number.isSafeInteger(data.count) && data.count >= 0 ? data.count : null;
           }).catch(function () { return null; });
         }
         function store(n) {
@@ -42411,8 +42426,10 @@
           }, 12000); })
         ]).then(function (n) { return n == null ? nativeCount() : n; })
           .then(done).then(function (value) {
-            if (ownsResult() && value == null) _countFailures.add(pendingKey);
-            else _countFailures.delete(pendingKey);
+            if (ownsResult() && value == null) {
+              _countMisses.set(pendingKey, rounded || _countMisses.get(pendingKey) || null);
+              if (rounded) headerIdentityRefresh();
+            } else _countMisses.delete(pendingKey);
             return value;
           }).finally(function () { delete _ebirderCountPending[pendingKey]; });
         return _ebirderCountPending[pendingKey];
@@ -43823,16 +43840,18 @@
             var applyCount = function (total) {
               if (!card.isConnected || countOwner !== bcProfile() || countRevision !== identityRevision()
                   || countDay !== todayStr() || !ebirderCountSlot(region, period)
-                  || !Number.isInteger(me.rank) || me.rank < 1
-                  || !Number.isInteger(total) || total < me.rank || total < 1) return;
+                  || !Number.isInteger(me.rank) || me.rank < 1) return;
+              var rounded = total == null && roundedBirderLabel(region, period);
+              if (!rounded && (!Number.isInteger(total) || total < me.rank)) return;
               var big = card.querySelector('.rankbig');
               var denominator = big.querySelector('.ranktotal') || document.createElement('span');
               denominator.className = 'ranktotal';
-              denominator.textContent = 'of ' + (total >= 100000
+              denominator.textContent = rounded ? 'of \u2248' + rounded : 'of ' + (total >= 100000
                 ? compactBirderTotal(total)
                 : rankNum(total));
               big.append(denominator);
-              big.setAttribute('aria-label','Rank ' + me.rank + ' out of ' + total + ' birders');
+              big.setAttribute('aria-label','Rank ' + me.rank + ' out of ' + (rounded ? 'about ' + rounded : total) + ' birders');
+              if (rounded) return;
               if (!(pair && pair.stale && pair.stale[metric])) {
                 var share = stats.querySelector('.ranktopshare') || document.createElement('b');
                 share.className = 'ranktopshare';
@@ -54933,8 +54952,10 @@
         function paint(total,pending) {
           if (!host.isConnected || owner !== gbifOwner() || day !== todayStr() || alive && !alive()) return;
           var scope=rankRegionName(region)+' · '+(period==='AAAA'?'All time':period);
-          var known=Number.isInteger(total) && total>=0;
-          var value=known ? rankNum(total)+' participating eBird birders'
+          var rounded=total==null && roundedBirderLabel(region, period);
+          var known=!!rounded || Number.isInteger(total) && total>=0;
+          var label=rounded ? 'about '+rounded : rankNum(total);
+          var value=known ? label+' participating eBird birders'
             : !supported ? 'Participating-birder total unavailable for this period'
             : pending ? 'Checking participating-birder total\u2026'
             : 'Participating-birder total unavailable \u00b7 eBird access/read failed';
@@ -54942,7 +54963,7 @@
             host.classList.toggle('participant-unknown',!known);
             var scopeHtml='<span class="participant-scope">'+esc(scope)+'</span>';
             host.innerHTML=known
-              ? scopeHtml+' · <span class="participant-value">'+esc(rankNum(total))+(total===1?' birder':' birders')+'</span>'
+              ? scopeHtml+' · <span class="participant-value">'+esc(label)+(total===1?' birder':' birders')+'</span>'
               : '<span class="participant-value">'+esc(value)+'</span> '+scopeHtml;
           }else host.textContent=scope+' · '+value;
           host.setAttribute('aria-busy',String(!!pending));
@@ -66538,13 +66559,15 @@
         }
         var speciesText = countText(species), checklistText = countText(checklists);
         var total=cachedEbirderCount(scope.effectiveRegion,period);
+        var rounded=total==null && roundedBirderLabel(scope.effectiveRegion,period);
         if(me && (!Number.isInteger(total) || total<me.rank))total=null;
         var rankText = me && me.rank != null ? '#' + rankNum(me.rank)
-            +'/'+compactBirderTotal(total)
+            +'/'+(rounded ? '\u2248'+rounded : compactBirderTotal(total))
           : _headerStandingPending === scope.cacheIdentity ? 'Loading'
           : entry ? 'No rank' : 'n/a';
         var rankLabel = me && me.rank != null ? 'Species rank '+rankNum(me.rank)
-            +(total==null?' · participating-birder total unavailable':' out of '+rankNum(total)+' participating eBird birders')
+            +(total==null && !rounded?' · participating-birder total unavailable'
+              :' out of '+(rounded?'about '+rounded:rankNum(total))+' participating eBird birders')
           : entry ? 'Not in the returned species leaderboard' : 'Species rank ' + rankText;
         el.hidden = false;
         el.innerHTML = '<span class="hdrname" title="' + esc(name) + '">' + esc(name || 'Birder') + '</span>'

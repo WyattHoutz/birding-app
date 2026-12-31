@@ -96002,6 +96002,62 @@ test('F1881 annual native recovery after 403 qualifies one period among unrelate
   assert.equal(app.document.querySelector('.ranktopshare').textContent,'Top 0.8%');
 });
 
+test('F1887 ABA 403 preserves the published rounded label without inventing an exact total or percentages',async t=>{
+  const year=String(new Date().getFullYear());
+  let exact=false;
+  const app=await boot({sample:false,report:'aba',storage:{ebird_display_name:'Synthetic Owner',
+    ebird_ebirders_count_v1:JSON.stringify({aba:{date:formatObsStamp(new Date()).slice(0,10),n:3000}})},
+    fetch:url=>url.includes('/ebirders/count')?(exact?{value:284839}:{__status:403}):
+      url.includes('/bird-list?')?scorecardHtml(true).replaceAll('US-WA','aba'):[]});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,owner=A.personalListOwner(),me={rank:2059,species:360,name:'Synthetic Owner'};
+  const board={metric:'spp',region:'aba',period:year,me,rows:[me],profile:owner.profile,ownerRevision:owner.identityRevision};
+  await A.rankCachePut('f1887',board);
+  app.window.localStorage.removeItem('ebird_ebirders_count_v1');
+  const handlers={},pages=[];
+  t.after(()=>pages.forEach(page=>page.window.close()));
+  app.window.Capacitor={Plugins:{CapgoInAppBrowser:{
+    addListener(k,fn){handlers[k]=fn;return {remove(){}};},
+    openWebView({url}){
+      const page=new JSDOM(participantCards('aba',year,'284.8K','995K'),{url,runScripts:'outside-only'});
+      pages.push(page);
+      page.window.mobileApp={postMessage:m=>handlers.messageFromWebview({id:'region',detail:m.detail})};
+      setTimeout(()=>handlers.browserPageLoaded({id:'region'}),0);
+      return Promise.resolve({id:'region'});
+    },
+    hide(){},close(){return Promise.resolve();},
+    executeScript({code}){pages.at(-1).window.eval(code);return Promise.resolve();}
+  }}};
+  const paint=()=>A.renderRankings(board,'aba','',me.name);
+  const text=selector=>app.document.querySelector(selector)?.textContent;
+  paint();
+  assert.equal(await A.ebirderCount('aba',year,'auto'),null);
+  assert.equal(text('.rankparticipants'),'ABA Area · '+year+' · about 284.8K birders');
+  assert.equal(text('.ranktotal'),'of ≈284.8K');
+  assert.match(app.document.querySelector('.rankbig').getAttribute('aria-label'),/out of about 284\.8K birders/);
+  assert.equal(text('#hdrRankJump'),'#2,059/≈284.8K');
+  assert.match(app.$('hdrRankJump').getAttribute('aria-label'),/about 284\.8K/);
+  assert.equal(A.cachedEbirderCount('aba',year),null);
+  assert.equal(app.document.querySelector('.ranktopshare,.rankpercentile'),null);
+  paint();
+  assert.equal(text('.ranktotal'),'of ≈284.8K');
+  assert.deepEqual(pages.map(p=>p.window.location.href),['https://ebird.org/region/aba?yr=cur']);
+  A.showSection('sec-scorecardBtn',{load:false});
+  A.renderScorecard(null,null);
+  assert.match(text('.scorecard-participants'),/about 284\.8K participating eBird birders/);
+  A.showSection('sec-rankBtn',{load:false});
+  A.renderRankings({...board,period:'AAAA'},'aba','',me.name);
+  assert.doesNotMatch(app.$('rankSummary').textContent,/284\.8K/);
+  assert.equal(await A.ebirderCount('aba','AAAA','auto'),null);
+  assert.equal(text('.ranktotal'),'of ≈995K');
+  exact=true;
+  assert.equal(await A.ebirderCount('aba',year,'manual'),284839);
+  paint();
+  assert.equal(text('.rankparticipants'),'ABA Area · '+year+' · 284,839 birders');
+  assert.equal(text('.ranktopshare'),'Top 0.8%');
+  assert.doesNotMatch(text('.ranktotal'),/≈/);
+});
+
 test('F1882 F1885 published score is independent of the denominator and Top share follows the selected board',async t=>{
   const app=await boot({sample:false,fetch:()=>[]});
   t.after(()=>app.window.close());
@@ -96257,7 +96313,9 @@ test('F1824 wrapped statistics bind to one heading, never a sibling period or ro
       for(const [html,period,expected] of [[cards,year,123456],[cards,'AAAA',789012],
         [cards.replaceAll('<a class="StatsIcon','<h3>Participants</h3><a class="StatsIcon'),year,123456],
         [cards.replaceAll('<a class="StatsIcon','<h3>Participants</h3><a class="StatsIcon'),'AAAA',789012],
-        [cards.replace('123,456','123K'),year,'inexact-count'],
+        [cards.replace('123,456','123K'),year,'rounded-count'],
+        [cards.replace('123,456','123.45K'),year,'inexact-count'],
+        [cards.replace('123,456','123K</span><span class="StatsIcon-stat-count">100K'),year,'ambiguous'],
         [cards.replace('This Year','This Year 2020'),year,'wrong-heading'],
         [cards.replaceAll('<section>','').replaceAll('</section>',''),year,'wrong-heading'],
         [cards.replace('eBirding','Region Stats</h2><h2>eBirding'),year,'wrong-heading']]){
@@ -96274,7 +96332,7 @@ test('F1824 wrapped statistics bind to one heading, never a sibling period or ro
   });
 });
 
-test('F1733 rendered statistics reject rounded, malformed, ambiguous and unmatched card totals',async()=>{
+test('F1733 rendered statistics never treat rounded, malformed, ambiguous or unmatched totals as exact',async()=>{
   const app=await boot({sample:false,fetch:()=>[]});
   const A=app.window.__app,year=String(new Date().getFullYear());
   try {
@@ -96304,8 +96362,12 @@ test('F1733 rendered statistics reject rounded, malformed, ambiguous and unmatch
         }else{
           assert.equal(reads,0,mode);
           assert.equal(messages.length,2,mode+': both samples evaluate the same rendered evidence');
-          assert.equal(messages[0].detail.ok,mode==='zero',mode);
+          assert.equal(messages[0].detail.ok,mode==='zero'||mode==='rounded',mode);
           if(mode==='zero')assert.equal(messages[0].detail.data.count,0);
+          else if(mode==='rounded'){
+            assert.equal(messages[0].detail.data.rounded,value);
+            assert.equal(messages[0].detail.data.count,undefined);
+          }
           else assert.equal(messages[0].detail.terminal,true,mode);
         }
         assert.doesNotMatch(JSON.stringify(messages),/synthetic-native-only-key|ebirdApiKey|X-eBirdApiToken/);
