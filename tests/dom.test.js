@@ -24,7 +24,8 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { JSDOM, VirtualConsole, requestInterceptor } = require('jsdom');
 const { IDBFactory } = require('fake-indexeddb');
-const { advancingFixtureDate, buildValidFixtureAt } = require('../assets/fixture-clock');
+const { advancingFixtureDate, buildValidFixtureAt, capturedSeasonAt } = require('../assets/fixture-clock');
+const Date = advancingFixtureDate(globalThis.Date, capturedSeasonAt);
 const domCatalog = require('../assets/dom-catalog');
 
 const DEFAULT_TEST_TIMEOUT_MS = 120000;
@@ -17651,7 +17652,7 @@ function boot(opts = {}) {
     pretendToBeVisual: true,
     virtualConsole,
     beforeParse(window) {
-      if (opts.Date) window.Date = opts.Date;
+      window.Date = opts.Date || advancingFixtureDate(window.Date, Date.now());
       if (opts.IntersectionObserver) window.IntersectionObserver = opts.IntersectionObserver;
       if (opts.nativeCompression) {
         window.CompressionStream = CompressionStream;
@@ -22867,6 +22868,27 @@ test('F1888 F1889 regional Prevalence shares inline filters, verified membership
   await waitFor(()=>app.$('spLookup').value===taxa[1].name,'Prevalence icon opens Stakeout');
   A.setActiveReport('aba');
   assert.equal(panel.isConnected,false);
+});
+
+test('F1888 January uses the new personal year, rejects last year’s annual page and falls back only on empty history',async t=>{
+  const years=[];
+  const app=await boot({sample:false,Date:advancingFixtureDate(globalThis.Date,Date.UTC(2027,0,1,19)),fetch:url=>{
+    if(!url.includes('facet=verbatimScientificName'))return [];
+    years.push(new URL(url).searchParams.get('year'));
+    return years.length===1?{count:0}:{count:12,facets:[
+      {field:'MONTH',counts:Array.from({length:12},(_,i)=>({name:String(i+1),count:1}))},
+      {field:'VERBATIM_SCIENTIFIC_NAME',counts:[{name:'Ductus test',count:12}]}
+    ]};
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app;
+  await seedSeen(app,['testduck'],null,[{code:'testduck',name:'Test Duck',sci:'Ductus test'}]);
+  A.showSection('sec-scorecardBtn',{load:false});
+  A.renderScorecard(A.parseFirstYearBirdList(scorecardHtml(),true));
+  assert.match(app.$('scorecardResults').querySelector('[data-scorecard-metric="annual"]').textContent,/2027 Coverage Unavailable/);
+  await waitFor(()=>app.$('prevalence').querySelector('details'),'January historical rank');
+  assert.deepEqual(years,['2026','2025']);
+  assert.match(app.$('prevalence').textContent,/2025 eBird reports.*2027 Year List.*1\/1/);
 });
 
 test('F1888 rejects incomplete cache, retired region replies, truncated facets and stale lists',async t=>{

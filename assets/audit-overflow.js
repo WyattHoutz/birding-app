@@ -22,7 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn, spawnSync } = require('child_process');
-const { withFixtureClock } = require('./fixture-clock');
+const { withFixtureClock, advancingFixtureDate, capturedSeasonAt } = require('./fixture-clock');
 
 const WWW = process.env.BIRDCHASER_WWW || path.join(__dirname, '..', 'www');
 const WIDTH = +(process.argv[2] || 390);
@@ -76,6 +76,7 @@ const MIME = {
 // and a fetch stub so the sweep is offline and deterministic.
 const BOOTSTRAP = `<script>
 (function () {
+  window.Date = (${advancingFixtureDate.toString()})(window.Date, ${capturedSeasonAt});
   var nativeConfirm = window.confirm;
   window.confirm = function (message) {
     return /^Are you sure you want to close setup\\?/.test(message) || nativeConfirm.call(window,message);
@@ -6722,7 +6723,7 @@ server.listen(0, '127.0.0.1', () => {
         if (!header.identityBelowControls || header.nameWidth <= 0 || !header.regionFirst
             || !header.justified || header.nameClipped || !header.fullWidth || !header.compact || !header.fullCounts
             || header.topBorder !== 0
-            || header.basis !== (header.mode === 'all' ? 'All' : String(new Date().getFullYear()))
+            || header.basis !== (header.mode === 'all' ? 'All' : String(new Date(capturedSeasonAt).getUTCFullYear()))
             || header.region !== header.basis+' US-WA' || !header.homeBeforeScope || Math.abs(header.rowGap) > 1
             || Math.abs(header.spacingSaved - (8+4*(header.gridRows-1))) > 1
             || header.controls.length !== (header.mode === 'unavailable' ? 2 : 3)

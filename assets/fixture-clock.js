@@ -30,4 +30,6 @@ function buildValidFixtureAt(info, preferred = Date.now()) {
   return preferred >= start && preferred < end ? preferred : start + Math.min(3600000, (end - start) / 2);
 }
 
-module.exports = { withFixtureClock, advancingFixtureDate, buildValidFixtureAt };
+// The captured annual lists, migration snapshots and rank boards belong to 2026.
+const capturedSeasonAt = Date.UTC(2026, 11, 30, 20);
+module.exports = { withFixtureClock, advancingFixtureDate, buildValidFixtureAt, capturedSeasonAt };
