@@ -61268,6 +61268,7 @@ test('F1667 F1668 actual limited lookups expose details without inventing exact 
     assert.equal(action.textContent,'Show Hierarchy Details');
     assert.match(hero.textContent,/Exact membership unpublished.*not this label’s verified membership/s);
     assert.match(hero.textContent,/Candidate membership unresolved/);
+    assert.equal(hero.querySelector('.spuhmembers'),null);
     assert.equal(hero.querySelector('.spuhcandidatecard, .spuhrepresentativename'),null);
     assert.deepEqual(arr(model.candidates(code)),[]);
   }
@@ -61457,6 +61458,79 @@ test('F368 an ordinary query progressively merges species and matching spuh grou
     /product\/spplist\/US(?:\?|$)/.test(url)).length, 0,
   'local species hits still triggered the unnecessary parent-country index');
   app.window.close();
+});
+
+test('F1890 Stakeout hierarchy opens every screech-owl independently of regional sightings', async t => {
+  const owls = Array.from({length:22}, (_, i) => ({
+    speciesCode: i === 0 ? 'wesowl1' : i === 1 ? 'easowl1' : `owl${i}`,
+    comName: (i === 0 ? 'Western' : i === 1 ? 'Eastern' : `Fixture ${i}`) + ' Screech-Owl',
+    sciName: 'Megascops ' + (i === 0 ? 'kennicottii' : i === 1 ? 'asio' : `fixture${i}`),
+    category:'species', order:'Strigiformes', familySciName:'Strigidae', taxonOrder:i+1
+  }));
+  const app = await boot({
+    fetch(url) {
+      if (url.includes('back=30') && url.includes('maxResults=10000')) return [{speciesCode:'wesowl1'}];
+      if (url.includes('api.ebird.org')) return [];
+      return null;
+    },
+    storage: {'ebird_species_v2:US-WA': JSON.stringify({
+      at:Date.now(), rows:[{code:'wesowl1', name:owls[0].comName, sci:owls[0].sciName}]
+    })}
+  });
+  t.after(() => app.window.close());
+  const A = app.window.__app;
+  A.setSpuhModel(app.window.Spuh.createFromTaxonomy(owls.concat({
+    speciesCode:'screec1', comName:'screech-owl sp.', sciName:'Megascops sp.',
+    category:'spuh', order:'Strigiformes', familySciName:'Strigidae', taxonOrder:23
+  })));
+  app.open(/Stakeout Birds/);
+  await A.renderSpuhNode('screec1');
+  const hero = app.$('spLookupQueryHelp'), regional = hero.querySelector('.spuhcandidatelane');
+  const members = hero.querySelector('.spuhhierarchyblock .spuhmembers');
+  assert.ok(members && !members.open);
+  assert.match(members.querySelector('summary').textContent, /All 22 members/);
+  assert.equal(members.querySelector('li'), null);
+  assert.equal(regional.querySelectorAll('.spuhcandidatecard').length, 1);
+  assert.match(regional.textContent, /Western Screech-Owl.*RECENT/s);
+  members.querySelector('summary').click();
+  await waitFor(() => members.querySelector('li'), 'worldwide spuh members');
+  const cards = [...members.querySelectorAll('li.spuhcandidatecard')];
+  assert.deepEqual(cards.map(card => card.dataset.sp), owls.map(row => row.speciesCode));
+  assert.ok(cards.every(card => card.querySelector('.thumb') && card.tabIndex === 0));
+  assert.match(members.textContent, /taxonomy, not local sightings/i);
+  assert.doesNotMatch(members.textContent, /RECENT|REGIONAL LIST/);
+  assert.ok(regional.hidden);
+  members.querySelector('summary').click();
+  await waitFor(() => !regional.hidden, 'regional list restored');
+  members.querySelector('summary').click();
+  await waitFor(() => regional.hidden, 'worldwide list reopened');
+  assert.equal(members.querySelectorAll('li').length, 22);
+  app.click(cards[1].querySelector('.thumb'));
+  await waitFor(() => app.$('spLookup').value === 'Eastern Screech-Owl', 'nonregional Stakeout');
+  assert.ok(!members.isConnected);
+});
+
+test('F1890 taxonomy members stay usable through a failed regional index and stop paging on navigation', async t => {
+  const app = await boot({fetch(url) {
+    if (url.includes('product/spplist/')) return ['missing'];
+    if (url.includes('api.ebird.org')) return [];
+    return null;
+  }});
+  t.after(() => app.window.close());
+  const model = installSpuhFixture(app, true), A = app.window.__app;
+  await A.renderSpuhNode('scol');
+  const hero = app.$('spLookupQueryHelp'), members = hero.querySelector('.spuhmembers');
+  assert.match(hero.querySelector('.spuhcandidatestatus').textContent, /Regional birds unavailable/);
+  members.open = true;
+  await waitFor(() => members.querySelector('.progressive-more'), 'paged taxonomy');
+  const more = members.querySelector('.progressive-more');
+  more.click();
+  const codes = () => [...members.querySelectorAll('li')].map(card => card.dataset.sp);
+  assert.deepEqual(codes(), arr(model.candidates('scol')).slice(0,35).map(bird => bird.code));
+  await A.renderSpuhNode('cal');
+  more.click();
+  assert.equal(codes().length, 35);
+  assert.ok(!hero.querySelector('.spuhmembers').open);
 });
 
 test('F369 spuh candidates distinguish recent presence without inventing report counts', async (t) => {
@@ -77837,6 +77911,11 @@ test('F1854 Stakeout bird sp. shows only branches with commented checklists (F18
   assert.equal(tree.querySelector('h3').textContent,'bird sp.');
   assert.match(tree.textContent,/None of the comments found so far were reported directly as bird sp\./);
   assert.ok(app.$('spLookupQueryHelp').hidden,'the full hierarchy is not the root result');
+  const members=app.$('spLookupReport').querySelector('.spuhmembers');
+  members.open=true;
+  await waitFor(()=>members.querySelector('li'),'bird sp. taxonomy outside the comment tree');
+  assert.equal(members.querySelectorAll('li').length,model.candidates('bird1').length);
+  members.open=false;
   const codes=()=>[...tree.querySelectorAll('[data-spuh-branch]')].map(b=>b.dataset.spuhBranch);
   assert.deepEqual(codes(),['passer'],'Stakeout starts with the same nonempty groups as Field Notes');
   assert.equal(results.querySelectorAll('article').length,1);

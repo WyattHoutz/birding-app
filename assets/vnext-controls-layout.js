@@ -254,6 +254,19 @@ module.exports = async function vnextControlsLayout(scan, preparePersonalFixture
     results.push(recentGeometry);
     more.click();
     await until(()=>more.hidden&&recent.querySelectorAll('[data-recent-sub]').length===9,'remaining Recent row');
+    A.showSection('sec-spLookupBtn',{load:false});
+    await A.renderSpuhNode('loon');
+    const members=document.querySelector('#spLookupQueryHelp .spuhhierarchyblock .spuhmembers');
+    const summary=members.querySelector('summary');
+    check(summary.offsetHeight>=44&&summary.scrollWidth<=summary.clientWidth+1,'F1890 usable member disclosure');
+    summary.click();
+    await until(()=>members.querySelectorAll('.spuhcandidatecard').length===2,'F1890 all loon members');
+    check([...members.querySelectorAll('.spuhcandidatecard')].every(card=>{
+      const box=card.getBoundingClientRect(),text=card.querySelector('.ntext');
+      return box.height>=44&&box.left>=0&&box.right<=innerWidth&&text.offsetWidth>0
+        &&text.scrollWidth<=text.clientWidth+1&&card.querySelector('.thumb').offsetWidth>0;
+    }),'F1890 readable worldwide member cards');
+    document.getElementById('spLookupClear').click();
   } finally {
     window.fetch=originalFetch;A.setSpuhModel(originalModel);
     A.setActiveReport(originalReport);A.setCountyView(originalCounty);A.cancelStalledWork();

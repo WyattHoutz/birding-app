@@ -4323,7 +4323,8 @@
     .spuhresulthero { margin: 0; }
     .spuhresultcard .spuhsummaryname { font: inherit; white-space: normal; }
     .spuhresultdetails { margin: 0; }
-    .spuhresultdetails > summary { display: list-item; min-height: 44px; cursor: pointer; color: var(--link); }
+    .spuhresultdetails > summary, .spuhmembers > summary {
+                 display: list-item; min-height: 44px; cursor: pointer; color: var(--link); }
     .spuhsummaryname { min-width: 0; overflow: hidden; text-overflow: ellipsis;
                  white-space: nowrap; font-size: calc(18px * var(--s));
                  font-weight: 900; }
@@ -17011,7 +17012,7 @@
 
       function spuhCandidateCard(row) {
         if (!row || !row.code) return '';
-        var evidence = row.regionRecent
+        var evidence = row.regionRecent == null ? '' : row.regionRecent
           ? '<span class="spuhcandidateevidence">RECENT</span> · reported in '
             + esc(row.regionLabel) + ' in the last 30 days'
           : '<span class="spuhcandidateevidence">REGIONAL LIST</span> · no row '
@@ -17022,7 +17023,7 @@
           icon: photoSlot(row.name, row.code),
           name: '<span class="spuhcandidatecardname">' + esc(row.name) + '</span>',
           sub: (row.sci ? '<i>' + esc(row.sci) + '</i>' : '')
-            + (row.sci ? ' · ' : '') + evidence,
+            + (row.sci && evidence ? ' · ' : '') + evidence,
           right: '<span class="spgo" aria-hidden="true">›</span>'
         });
       }
@@ -17042,6 +17043,35 @@
               card.click();
             });
           });
+      }
+
+      function addSpuhMembers(host, model, node, generation, regionalLane) {
+        if (node.limit) return;
+        var count = model.coverage(node).species.length;
+        if (!count) return;
+        var members = document.createElement('details');
+        members.className = 'spuhmembers';
+        members.innerHTML = '<summary>' + (count === 1 ? '1 member' : 'All ' + count + ' members')
+          + '</summary><p class="hint">Worldwide taxonomy, not local sightings.</p><div></div>';
+        host.appendChild(members);
+        var list = members.querySelector('div');
+        function current() {
+          return generation === _spLookupGeneration && members.isConnected;
+        }
+        members.ontoggle = function () {
+          if (!current()) return;
+          if (regionalLane) regionalLane.hidden = members.open;
+          if (!members.open || list.firstChild) return;
+          ProgressiveList.mount({
+            host: list, items: model.candidates(node), batchSize: 25,
+            listClass: 'obs card-sm spuhcandidatecards', noun: 'birds',
+            isCurrent: current, renderItem: spuhCandidateCard,
+            afterAppend: function (rows) {
+              wireSpuhCandidateCards(rows);
+              hydratePhotos(rows);
+            }
+          });
+        };
       }
 
       function populateSpuhRegionalCandidates(host, model, node, generation, scopeSlug) {
@@ -17141,14 +17171,14 @@
             'spuhcandidateregional');
           hydratePhotos(host);
           return rows;
-        }).catch(function (e) {
+        }, function (e) {
           if (generation !== _spLookupGeneration || scopeSlug !== getReportSlug()) {
             return null;
           }
           var status = host.closest('.spuhcandidatelane')
             .querySelector('.spuhcandidatestatus');
-          status.textContent = netErr(e);
-          throw e;
+          status.textContent = 'Regional birds unavailable. ' + netErr(e);
+          return null;
         });
       }
 
@@ -17504,9 +17534,12 @@
             loadSpuhReport(null,node.code);
             if (spuhReportRoot(node)) {
               detail.hidden=true;
+              addSpuhMembers($('spLookupReport'), model, node, generation);
               return node;
             }
           }
+          addSpuhMembers(detail.querySelector('.spuhhierarchyblock'), model, node,
+            generation, detail.querySelector('.spuhcandidatelane'));
           var resultDetails = detail.querySelector('.spuhresultdetails');
           if (resultDetails) {
             var resultCard = resultDetails.closest('.spuhresultcard');
@@ -18110,6 +18143,7 @@
         options = options || {};
         if ($('spLookupReport').firstElementChild) {
           $('spuhReportDock').appendChild($('spuhReportBody'));
+          $('spLookupReport').replaceChildren();
           _spuhReport=null;
           spuhScanMeter();
           $('spuhReportBtn').disabled=false;
