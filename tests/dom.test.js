@@ -7998,7 +7998,7 @@ function busyResourceFixtureRows() {
       ...(index >= 2 ? { groupId: 'known-synthetic-' + days + '-' + index } : {}),
     });
   }
-  assert.equal(BL.busyPatchActivity(BL.normalizeChecklistRows(rows))[0].observers, 6,
+  assert.equal(BL.busyPatchActivity(BL.normalizeChecklistRows(rows), {now:now.getTime()})[0].observers, 6,
     'fixture must contain six estimated current parties before detail verification');
   return rows;
 }
@@ -11354,6 +11354,7 @@ test('F1206 F1207 actual owned native readers settle and close explicit empty mo
         const id = 'empty-reader-' + pages.length;
         const page = new JSDOM(options.url.includes('yr=curM') ? month : annual,
           { url: options.url, runScripts: 'outside-only' });
+        page.window.Date = app.window.Date;
         pages.push(page);
         page.window.mobileApp = { postMessage(message) { handlers.messageFromWebview({ id, detail: message.detail }); } };
         setTimeout(() => handlers.browserPageLoaded({ id }), 0);
@@ -105864,6 +105865,7 @@ test('F356 live and cached eBird cost follows the request owner after navigation
 });
 
 require('./migration-setup-controls.cjs')({
+  Date,
   test, assert, boot, seedSeen, seedRarityChase, fixtureIsoWeek, sampleDateForWeek, foySourceFixture,
   formatObsStamp, IDBFactory, waitFor, HTML, f821Page, f821Hotspots, otherStateMegaAlertHtml, surgeSourceRoot,
   readPersistedFixture,

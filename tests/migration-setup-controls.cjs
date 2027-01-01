@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 module.exports = function registerMigrationSetupControls({
+  Date,
   test, assert, boot, seedSeen, seedRarityChase, fixtureIsoWeek, sampleDateForWeek, foySourceFixture,
   formatObsStamp, IDBFactory, waitFor, HTML, f821Page, f821Hotspots, otherStateMegaAlertHtml, surgeSourceRoot,
   readPersistedFixture
