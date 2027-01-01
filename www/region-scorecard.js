@@ -206,7 +206,58 @@
         || a.label.localeCompare(b.label);
     });
   }
-  var api = { dayValid: dayValid, windowRows: windowRows, parseAllYears: parseAllYears,
+  function validHistory(data, region, year) {
+    function complete(rows, month) {
+      var keys = new Set(), sum = 0;
+      return Array.isArray(rows) && rows.length > 0 && rows.length <= 1000
+        && (!month || rows.length === 12) && rows.every(function (row) {
+          if (!row || typeof row.name !== 'string' || !row.name.trim()
+              || month && !/^(?:[1-9]|1[012])$/.test(row.name)
+              || !Number.isSafeInteger(row.count) || row.count <= 0) return false;
+          keys.add(row.name.trim().toLowerCase());
+          sum += row.count;
+          return true;
+        }) && keys.size === rows.length && sum === data.count;
+    }
+    return !!data && data.region === region && data.year === year && Number.isSafeInteger(data.count)
+      && complete(data.months, true) && complete(data.names, false);
+  }
+  function prevalence(names, taxa, observed) {
+    var index = new Map(), totals = new Map();
+    Object.keys(taxa).forEach(function (code) {
+      var t = taxa[code];
+      if (t.category !== 'species' || !t.sci) return;
+      var name = t.sci.toLowerCase();
+      index.set(name, index.has(name) ? null : code);
+    });
+    names.forEach(function (entry) {
+      var name = entry.name.trim().toLowerCase(), code = index.get(name);
+      if (name === 'troglodytes pacificus' && taxa.pacwre1) code = 'pacwre1';
+      if (name === 'troglodytes hiemalis' && taxa.winwre3) code = 'winwre3';
+      // The historical Marsh Wren aggregate predates the split.
+      if (name === 'cistothorus palustris') code = null;
+      var key = code || ':' + name;
+      totals.set(key, (totals.get(key) || 0) + entry.count);
+    });
+    var rank, previous;
+    var ranked = Array.from(totals).sort(function (a, b) {
+      return b[1] - a[1] || a[0].localeCompare(b[0]);
+    }).map(function (pair, i) {
+      if (previous !== pair[1]) rank = i + 1;
+      previous = pair[1];
+      var code = pair[0], taxon = taxa[code];
+      return { rank: rank, code: code, name: taxon && taxon.name,
+        seen: taxon && rank <= 200 ? observed(code, taxon.name) : null };
+    });
+    return [50, 100, 150, 200].map(function (top) {
+      var pool = ranked.filter(function (row) { return row.rank <= top; });
+      var rows = pool.filter(function (row) { return row.seen != null; });
+      return { top: top, rows: rows, unknown: pool.length - rows.length,
+        seen: rows.filter(function (row) { return row.seen; }).length };
+    });
+  }
+  var api = { validHistory: validHistory, prevalence: prevalence,
+    dayValid: dayValid, windowRows: windowRows, parseAllYears: parseAllYears,
     allYearsValid: allYearsValid, createGroups: createGroups, catalog: catalog };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.BirdScorecard = api;

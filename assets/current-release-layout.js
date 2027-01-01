@@ -65,6 +65,11 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
   const shortcut=document.getElementById('easyScorecard').getBoundingClientRect();
   check(shortcut.height>=44 && shortcut.width>0 && shortcut.right<=innerWidth+.5,
     'Target Birds scorecard shortcut remains visible outside the replaced load row');
+  const historyKey='prevalence-v1|4fa7b334-ce0d-4e88-aaae-2e0c138d049e|US-WA|'+page.source.year;
+  localStorage.setItem('ebird_gbif_v1',JSON.stringify({...A.gbifCache(),[historyKey]:{at:Date.now(),v:{
+    region:'US-WA',year:page.source.year-1,count:12,months:Array.from({length:12},(_,i)=>({name:String(i+1),count:1})),
+    names:[{name:taxa[0].sci,count:8},{name:largeFamily[0].sci,count:4}]
+  }}}));
   A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page,common);
   const checkbox=document.getElementById('scorecardUnseen');
   check(checkbox && checkbox.getAttribute('aria-pressed')==='true'
@@ -171,9 +176,16 @@ module.exports = async function currentReleaseLayout(scan, preparePersonalFixtur
     }));
   for(const name of group.querySelectorAll('.scorecard-bird')){
     const box=name.getBoundingClientRect(),date=name.closest('tr').lastElementChild.getBoundingClientRect();
-    check(name.title===name.textContent && box.right<=date.left+.5
-      && getComputedStyle(name).whiteSpace==='nowrap','expanded long-name family retains accessible single-line rows');
+    check(name.title===name.textContent && box.bottom<=date.top+.5 && name.scrollWidth<=name.clientWidth+1
+      && name.querySelector('img').getBoundingClientRect().width>=36,'expanded names and icons fit above dates');
   }
+  const top=document.querySelector('#prevalence [data-top="100"]');
+  check(top && /1\/2/.test(top.textContent),'F1888 ranked historical group uses verified observed membership');
+  top.open=true;
+  await new Promise(resolve=>setTimeout(resolve,50));
+  const ranked=top.querySelector('button');
+  check(ranked && ranked.getBoundingClientRect().height>=44 && ranked.scrollWidth<=ranked.clientWidth+1
+    && ranked.querySelector('img').getBoundingClientRect().width>=36,'F1888 icon and whole long name fit the action');
   document.getElementById('scorecardInfo').click();
   const sheet=document.getElementById('appSheet'),close=sheet.querySelector('.sheetclose');
   const closeBox=close.getBoundingClientRect();

@@ -7,6 +7,29 @@ const { JSDOM } = require('jsdom');
 const scorecard = require(path.join(process.env.BIRDCHASER_WWW || path.join(__dirname, '..', 'www'), 'region-scorecard.js'));
 const html = fs.readFileSync(path.join(__dirname, 'fixtures', 'ebird-all-years.html'), 'utf8');
 
+test('F1888 rejects partial, duplicated, malformed or wrong-scope annual aggregates', () => {
+  const months = Array.from({length:12}, (_,i) => ({name:String(i+1),count:1}));
+  const data = {year:2025, region:'aba', count:12, months, names:[{name:'Anas platyrhynchos',count:12}]};
+  const valid = changes => scorecard.validHistory({...data,...changes},'aba',2025);
+  assert.ok(valid({}));
+  for (const changes of [{year:2024},{region:'US-WA'},{months:months.slice(1)},
+    {months:months.map(() => months[0])},{names:[{name:'A',count:11}]},
+    {names:[{name:'A',count:6},{name:'a',count:6}]},{names:[null]}]) assert.ok(!valid(changes));
+});
+
+test('F1888 ranks before filtering with cutoff ties, genus changes and unresolved splits', () => {
+  const taxa = {}, names = Array.from({length:202}, (_,i) => {
+    taxa['bird'+i] = {name:'Bird '+i, sci:'Bird '+i, category:'species'};
+    return {name:'bird '+i,count:i===200 ? 101 : 300-i};
+  });
+  names[0].name='troglodytes pacificus';taxa.pacwre1=taxa.bird0;
+  names[1].name='cistothorus palustris';taxa.bird1.sci=names[1].name;
+  const groups=scorecard.prevalence(names,taxa,code=>code==='pacwre1');
+  assert.deepEqual(groups.map(g=>[g.top,g.rows.length,g.seen,g.unknown]),
+    [[50,49,1,1],[100,99,1,1],[150,149,1,1],[200,200,1,1]]);
+  assert.deepEqual(groups[3].rows.slice(-2).map(r=>r.rank),[200,200]);
+});
+
 function parse(source) {
   const dom = new JSDOM('', { runScripts: 'outside-only' });
   try {

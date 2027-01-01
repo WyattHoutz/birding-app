@@ -22823,6 +22823,87 @@ test('F1705 retired annual source cannot repaint or seed a replacement scorecard
   }finally{for(const resolve of releases)resolve(html);A.cancelStalledWork();app.window.close();}
 });
 
+test('F1888 F1889 regional Prevalence shares inline filters, verified membership and Stakeout icons',async t=>{
+  const requests=[];
+  const taxa=['First','Second'].map((name,i)=>({name:name+' Test Duck',code:'testduck'+i,
+    sci:'Ductus '+name,scoreGroup:'Ducks, Geese, and Waterfowl'}));
+  const app=await boot({sample:false,fetch:url=>{
+    if(!url.includes('facet=verbatimScientificName'))return [];
+    requests.push(new URL(url).searchParams);
+    return {count:12,facets:[
+      {field:'MONTH',counts:Array.from({length:12},(_,i)=>({name:String(i+1),count:1}))},
+      {field:'VERBATIM_SCIENTIFIC_NAME',counts:taxa.map((r,i)=>({name:r.sci,count:i?4:8}))}
+    ]};
+  }});
+  t.after(()=>app.window.close());
+  const A=app.window.__app,page=A.parseFirstYearBirdList(scorecardHtml(),true);
+  await seedSeen(app,[taxa[0].code],null,taxa);
+  seedScorecardGroups(app,taxa);
+  page.rows=taxa.map(row=>({...row,date:A.todayStr(),sensitive:false}));page.declared=2;
+  page.readAt=new app.window.Date().toISOString();page.taxonomyEdition=A.taxonomyEdition();
+  A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(page);
+  const panel=app.$('prevalence');
+  await waitFor(()=>panel.querySelector('details')||panel.textContent.includes('unavailable'),'regional prevalence');
+  assert.equal(requests[0].get('stateProvince'),'Washington');
+  assert.deepEqual([...panel.querySelectorAll('details')].map(d=>d.dataset.top),['50','100','150','200'],panel.textContent);
+  const family=()=>app.document.querySelector('[data-scorecard-family]');
+  family().querySelector('summary [data-scorecard-metric]').click();
+  const group=panel.querySelector('[data-top="100"]');group.open=true;
+  await waitFor(()=>family().querySelector('button img')&&group.querySelector('button img'),'inline bird icons');
+  for(const image of [family().querySelector('button img'),group.querySelector('button img')]){
+    assert.match(image.src,/assets\/birds\/testduck1\.jpg$/);
+    image.dispatchEvent(new app.window.Event('error'));
+    image.dispatchEvent(new app.window.Event('error'));
+    assert.match(image.src,/assets\/birds\/fallback\.svg$/);
+  }
+  assert.match(group.textContent,/1\/2.*Second Test Duck/);
+  assert.doesNotMatch(group.textContent,/First Test Duck/);
+  app.click(panel.querySelector('[data-pre-filter="all"]'));
+  assert.equal(family().querySelectorAll('button img').length,2);
+  assert.equal(group.querySelectorAll('button img').length,2);
+  app.click(app.$('scorecardUnseen'));
+  assert.equal(group.querySelectorAll('button img').length,1);
+  app.click(group.querySelector('button img'));
+  await waitFor(()=>app.$('spLookup').value===taxa[1].name,'Prevalence icon opens Stakeout');
+  A.setActiveReport('aba');
+  assert.equal(panel.isConnected,false);
+});
+
+test('F1888 rejects incomplete cache, retired region replies, truncated facets and stale lists',async t=>{
+  const calls=[];
+  const app=await boot({sample:false,fetch:url=>url.includes('facet=verbatimScientificName')
+    ?new Promise(resolve=>calls.push({query:new URL(url).searchParams,resolve})):[]});
+  t.after(()=>app.window.close());
+  const W=app.window,A=W.__app,year=A.activeScope().year;
+  const names=[{name:'Ductus test',count:12}],months=Array.from({length:12},(_,i)=>({name:String(i+1),count:1}));
+  const result={count:12,facets:[{field:'MONTH',counts:months},{field:'VERBATIM_SCIENTIFIC_NAME',counts:names}]};
+  const key='prevalence-v1|4fa7b334-ce0d-4e88-aaae-2e0c138d049e|US-WA|'+year;
+  W.localStorage.setItem('ebird_gbif_v1',JSON.stringify({[key]:{at:W.Date.now(),v:{
+    region:'US-WA',year:year-1,months,names,count:13
+  }}}));
+  await seedSeen(app,['testduck'],null,[{code:'testduck',name:'Test Duck',sci:'Ductus test'}]);
+  A.showSection('sec-scorecardBtn',{load:false});A.renderScorecard(null);
+  await waitFor(()=>calls.length===1,'invalid cache retried');
+  const old=app.$('prevalence');
+  A.setActiveReport('aba');A.renderScorecard(null);
+  await waitFor(()=>calls.length===2,'ABA query');
+  assert.deepEqual(calls[1].query.getAll('country'),['US','CA','PM']);
+  calls[0].resolve(result);calls[1].resolve({...result,count:13});
+  await waitFor(()=>app.$('prevalence').textContent.includes('unavailable'),'incomplete history withheld');
+  assert.equal(old.isConnected,false);
+  assert.equal(A.gbifCache()[key].v.count,13,'late reply must not write');
+  assert.ok(!Object.keys(A.gbifCache()).some(k=>k.includes('|aba|')));
+  A.setActiveReport('wa');
+  const personal=A.bcReal(A.personalListKey(A.personalListOwner()));
+  const snapshot=await A.unpackJson(W.localStorage.getItem(personal));
+  W.localStorage.setItem(personal,JSON.stringify({...snapshot,readDate:'2000-01-01'}));
+  A.renderScorecard(null);
+  await waitFor(()=>calls.length===3,'retry for Washington');
+  calls[2].resolve(result);
+  await waitFor(()=>app.$('prevalence').textContent.includes('unavailable'),'stale list cannot establish misses');
+  assert.equal(app.$('prevalence').querySelector('details'),null);
+});
+
 test('F1699 F1711 actual scorecard honors official membership, annual checklist controls and bird navigation',async t=>{
   const app=await boot({sample:false,fetch:url=>/\/ebirders\/count\?/.test(url)?{value:3180}:[]});
   t.after(()=>app.window.close());

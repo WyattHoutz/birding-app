@@ -4051,6 +4051,20 @@
     .scorecard-metric strong, .scorecard-metric span { display: block; }
     .scorecard-meter { height: 7px; background: #ddd; overflow: hidden; margin-top: 3px; }
     .scorecard-fill { height: 100%; }
+    #prevalence { margin-top: 14px; }
+    #prevalence .scorecard-fill { background: #0072b2; }
+    #prevalence .sortpick { margin-left: 0; max-width: 100%; }
+    .scorecard-icon { flex: none; width: 38px; height: 38px; object-fit: cover; border-radius: 6px; }
+    #scorecardResults .prevalence-bird, .scorecard-group .scorecard-bird {
+      display: flex; align-items: center; gap: 7px; width: 100%; min-height: 44px; padding: 5px 0;
+      text-align: left; white-space: normal; color: var(--link); background: none; border: 0; }
+    .prevalence-bird span, .scorecard-group .scorecard-bird span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .prevalence-bird small { display: block; color: var(--muted); }
+    .scorecard-group .scorecard-table tr { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; }
+    .scorecard-group .scorecard-table td:last-child { grid-column: 2; width: auto; text-align: left; }
+    .scorecard-group .scorecard-table tbody { display: block; }
+    .scorecard-group .scorecard-table { display: block; }
+    .scorecard-group summary .scorecard-metric { display: inline; }
     .scorecard-families { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
     .scorecard-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 12px 0; }
     .scorecard-modes button { min-width: 0; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
@@ -6507,7 +6521,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.65.2';
+      var APP_VERSION = '2.66.0';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -22344,6 +22358,8 @@
           && scope.cacheIdentity === activeScope().cacheIdentity;
       }
       function beginScopeTransition() {
+        $('scorecardResults').replaceChildren();
+        _scorecardGroups = {}; _scorecardGroupLimits = {}; _scorecardLimit = 20;
         retireLastNewJump();
         _scopeGeneration++;
         ++_recentChecklistGeneration;
@@ -54944,7 +54960,7 @@
           : coverage.seen + '/' + coverage.total + ' · ' + (fraction * 100).toFixed(1) + '%'
             + (fraction === 1 ? ' · Complete' : fraction >= 0.9 ? ' · Near' : '');
         return '<div class="scorecard-metric" data-scorecard-metric="' + esc(key) + '"><strong>'
-          + esc(label) + '</strong><span>' + esc(value) + '</span><div class="scorecard-meter" aria-hidden="true">'
+          + esc(label) + '</strong> <span>' + esc(value) + '</span><div class="scorecard-meter" aria-hidden="true">'
           + '<div class="scorecard-fill" style="width:' + (fraction == null ? 0 : fraction * 100)
           + '%;background-color:' + scorecardHeat(fraction || 0) + '"></div></div></div>';
       }
@@ -55006,6 +55022,120 @@
         paint(cached,cached==null && supported);
         if (!supported) return Promise.resolve(null);
         return ebirderCount(region, period,'auto').then(function (total) { paint(total); return total; }).catch(function () { paint(null); });
+      }
+      async function prevalenceArea(region) {
+        if (region === 'aba') return '&country=US&country=CA&country=PM';
+        if (region === 'lower48') return '&country=US' + Object.keys(BL.US_STATES)
+          .filter(function (key) { return !/^US-(AK|HI|PR)$/.test(key); })
+          .map(function (key) { return '&stateProvince=' + encodeURIComponent(BL.US_STATES[key]); }).join('');
+        if (/^[A-Z]{2}$/.test(region)) return '&country=' + region;
+        var parent = region.split('-').slice(0, 2).join('-'), state = window.AbaRegions.find(parent);
+        if (!state) return '';
+        var area = '&country=' + parent.slice(0, 2) + '&stateProvince=' + encodeURIComponent(state.label);
+        if (parent === region) return area;
+        var county = getCountyChoices().find(function (c) { return c.code === region; });
+        if (!county) return '';
+        var bounds = await ensureCountyBounds(parent, [county]);
+        if (!bounds.complete) return '';
+        var b = bounds.rows[0].bounds;
+        var match = await gbifCountyRegion((b.minY + b.maxY) / 2, (b.minX + b.maxX) / 2);
+        if (!match || !match.gid || match.state !== state.label
+            || match.county !== String(county.label || county.name).replace(/ County$/, '')) return '';
+        return area + '&gadmGid=' + encodeURIComponent(match.gid);
+      }
+      async function prevalenceHistory(scope, current) {
+        var region = scope.effectiveRegion, owner = gbifOwner();
+        var key = 'prevalence-v1|' + GBIF_DS + '|' + region + '|' + scope.year;
+        await readGbifCache();
+        var hit = gbifCacheGet(key, GBIF_EDGE_TTL_MS);
+        if (hit && [scope.year - 1, scope.year - 2].includes(hit.year)
+            && BirdScorecard.validHistory(hit, region, hit.year)) return hit;
+        if (!current()) return null;
+        var area = await prevalenceArea(region);
+        if (!area) return null;
+        for (var year = scope.year - 1; year >= scope.year - 2 && current(); year--) {
+          var json = await gbifJson(GBIF_OCC + '&taxonKey=' + GBIF_AVES + area + '&year=' + year
+            + '&limit=0&facet=verbatimScientificName&facet=month&facetLimit=1000');
+          if (!json || !current()) return null;
+          if (json.count === 0) continue;
+          var data = { region: region, year: year, count: json.count,
+            months: facetCounts(json, 'month'), names: facetCounts(json, 'verbatimScientificName') };
+          if (!BirdScorecard.validHistory(data, region, year)) return null;
+          return gbifCachePut(key, data, owner);
+        }
+        return null;
+      }
+      function scorecardIcons(parent) {
+        parent.querySelectorAll('img.scorecard-icon:not([src])').forEach(function (img) {
+          var code = img.closest('[data-sp]').dataset.sp, i = 0;
+          function next() {
+            if (i < ICON_EXTS.length) img.src = ICON_DIR + code + ICON_EXTS[i++];
+            else { img.onerror = null; img.src = ICON_DIR + ICON_FALLBACK; }
+          }
+          img.onerror = next;
+          next();
+        });
+      }
+      function renderPrevalence(panel, scope, personalScope, page, current) {
+        var groups, icon = '<img class="scorecard-icon" alt="" loading="lazy">';
+        var status = panel.querySelector('p');
+        function update() {
+          if (!current() || !groups) return;
+          panel.querySelectorAll('[data-pre-filter]').forEach(function (button) {
+            button.setAttribute('aria-pressed', String((button.dataset.preFilter === 'unseen') === _scorecardUnseen));
+          });
+          panel.querySelectorAll('details').forEach(function (details, i) {
+            var list = details.lastElementChild;
+            list.replaceChildren();
+            if (!details.open) return;
+            var rows = groups[i].rows.filter(function (row) { return !_scorecardUnseen || !row.seen; });
+            list.innerHTML = rows.map(function (row) {
+              return '<button type="button" class="splink prevalence-bird" data-sp="' + esc(row.code)
+                + '" data-spname="' + esc(row.name) + '">' + icon + '<span>' + esc(row.name)
+                + '<small>' + (row.seen ? '✓ Seen' : '○ Unseen') + '</small></span><b>#' + row.rank + '</b></button>';
+            }).join('') || '<p>No verified unseen birds. Select All to browse.</p>';
+            scorecardIcons(list);
+          });
+        }
+        prevalenceHistory(scope, current).catch(function () { return null; }).then(function (data) {
+          if (!current()) return;
+          var personal = scorecardPersonalEvidence(personalScope);
+          if (!data || taxonomyReferenceDue() || !personal.complete || personal.stale) {
+            status.textContent = 'Prevalence unavailable for ' + scope.label + '. Refresh regional history, taxonomy and your matching list.';
+            return;
+          }
+          var withheld = new Set((page ? page.rows : []).filter(function (row) { return row.sensitive; })
+            .map(function (row) { return row.code; }));
+          groups = BirdScorecard.prevalence(data.names, _taxonomyModel.byCode, function (code, name) {
+            return withheld.has(code) ? null : personalMembership(personal, code, name);
+          });
+          status.textContent = scope.label + ' · ' + data.year + ' eBird reports via GBIF · Your '
+            + (personalScope.targetPeriod === 'all' ? 'Life' : scope.year + ' Year')
+            + ' List. Seen / known, starting at #1. Ties included; unknowns excluded.';
+          panel.insertAdjacentHTML('beforeend', ToggleControls.group({ label: 'Birds shown in all groups', options: [
+            { label: 'Unseen', data: { 'pre-filter': 'unseen' } }, { label: 'All', data: { 'pre-filter': 'all' } }
+          ] }));
+          panel.querySelectorAll('[data-pre-filter]').forEach(function (button) {
+            button.onclick = function () {
+              if (current() && (button.dataset.preFilter === 'unseen') !== _scorecardUnseen) $('scorecardUnseen').click();
+            };
+          });
+          groups.forEach(function (group) {
+            var total = group.rows.length, missing = total - group.seen;
+            var details = document.createElement('details');
+            details.dataset.top = group.top;
+            details.className = 'scorecard-group';
+            details.innerHTML = '<summary>Top ' + group.top + ' · '
+              + (total ? group.seen + '/' + total + ' · ' + (missing ? missing + ' unseen' : group.unknown ? 'None unseen' : '✓ Complete') : 'Unknown')
+              + (group.unknown ? ' · ' + group.unknown + ' unknown' : '')
+              + '<div class="scorecard-meter" aria-hidden="true"><div class="scorecard-fill" style="width:'
+              + (total ? 100 * group.seen / total : 0) + '%"></div></div></summary><div></div>';
+            details.ontoggle = update;
+            panel.appendChild(details);
+          });
+          update();
+        });
+        return update;
       }
       function renderScorecard(page, common) {
         var scope = activeScope(), year = new Date().getFullYear(), host = $('scorecardResults');
@@ -55084,16 +55214,6 @@
           + (recent ? '<p class="hint">Regional reports: ' + esc(recent.start) + ' to ' + esc(recent.end)
             + ' inclusive; ' + recent.unknown + ' withheld/unknown dates excluded from the known-dated pool.'
             + (!windowComplete ? ' Recent score unavailable: prior-year coverage is not established.' : '') + '</p>' : '')
-          + '<h4>In progress · ' + esc(label) + ' (' + unfinished.length + ')</h4>'
-          + '<div class="scorecard-families">' + unfinished.map(function (family) {
-            return scorecardMetric(family[0], scorecardCoverage(families[family[1]], complete), family[1], true);
-          }).join('') + '</div>'
-          + (completed.length ? '<h4>Complete · ' + esc(label) + ' (' + completed.length + ')</h4>'
-            + completed.map(function (family) {
-              return '<div class="scorecard-complete" data-scorecard-metric="' + esc(family[1])
-                + '"><span class="scorecard-complete-mark" aria-label="Complete">\u2713</span><strong>'
-                + esc(family[0]) + '</strong><span>' + families[family[1]].length + '/' + families[family[1]].length + '</span></div>';
-            }).join('') : '') + '</div>'
           + '<p class="hint">' + unclassified + ' unclassified species remain separate from classified group metrics.'
           + (model.stale ? ' Saved evidence; refresh needed before a definitive score.' : '')
           + (page ? ' Regional source read ' + esc(page.readAt ? fmtDateTime(page.readAt) : 'this session')
@@ -55101,7 +55221,7 @@
           + (!personal.complete ? '<p class="hint">Verify identity, official taxonomy and your matching regional '
             + (allYears ? 'Life' : 'Year') + ' List in Settings.</p>'
             + '<button id="scorecardSettings" type="button" class="secondary">Open personal-list Settings</button>' : '')
-          + '<h3>Checklist · ' + esc(label) + '</h3><p class="hint">' + esc(scope.label) + ' · ' + esc(label)
+          + '<p class="hint">' + esc(scope.label) + ' · ' + esc(label)
           + ' regional pool. Checked = observed on your ' + (allYears ? 'Life' : 'Year')
           + ' List; empty = unseen; ? = membership unknown. Some checked observations do not count toward coverage; see Info.'
           + ' Read only. Slashes mark combined display groups, not taxonomic families.</p>'
@@ -55116,7 +55236,10 @@
               ariaLabel: 'Show verified unseen birds only', pressed: _scorecardUnseen })
           + ToggleControls.pressed({ id: 'scorecardGroup', label: 'Group',
               ariaLabel: 'Group checklist by Scorecard display group', pressed: _scorecardGrouped }) + '</div>'
-          + '<p id="scorecardMatches" role="status"></p><div id="scorecardBirds"></div>');
+          + '<p id="scorecardMatches" role="status"></p><div id="scorecardBirds"></div></div>'
+          + '<section class="scorecard-summary" id="prevalence"><h3>Prevalence</h3>'
+          + '<p class="hint" role="status">Loading regional report counts…</p></section>');
+        var updatePrevalence = renderPrevalence($('prevalence'), scope, personalScope, page, current);
         function normalize(value) {
           return String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
             .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -55132,7 +55255,8 @@
                   : '<input type="checkbox" disabled' + (row.observed ? ' checked' : '') + ' aria-label="' + membership + '">')
                 + '</td><td><button type="button" class="scorecard-bird splink" data-sp="' + esc(row.code)
                 + '" data-spname="' + esc(row.name) + '" title="' + esc(row.name) + '">'
-                + esc(row.name) + '</button></td><td>'
+                + (_scorecardGrouped ? '<img class="scorecard-icon" loading="lazy" alt=""><span>' + esc(row.name) + '</span>'
+                  : esc(row.name)) + '</button></td><td>'
                 + (row.sensitive ? '<span title="Regional report date withheld">Withheld</span>'
                   : row.date ? '<time datetime="' + esc(row.date) + '">' + esc(row.date) + '</time>'
                     : '<span title="Regional report date unavailable">Unknown</span>') + '</td></tr>';
@@ -55158,7 +55282,7 @@
           var target = $('scorecardBirds');
           target.innerHTML = '';
           if (!available) { target.textContent = 'No qualified regional pool; this is not zero birds.'; return; }
-          if (!rows.length) { target.textContent = 'No birds match.'; return; }
+          if (!rows.length && tokens.length) { target.textContent = 'No birds match.'; return; }
           function moreButton(parent, group, list, append) {
             stopScrolling(parent);
             var limit = group ? _scorecardGroupLimits[group] || 20 : _scorecardLimit;
@@ -55171,6 +55295,7 @@
               var oldButton = parent.querySelector('[data-scorecard-more]');
               if (oldButton) oldButton.remove();
             } else parent.innerHTML = table(list, limit);
+            scorecardIcons(parent);
             if (list.length <= limit) return;
             var button = document.createElement('button');
             button.type = 'button'; button.textContent = 'Show 20 more';
@@ -55198,29 +55323,52 @@
               observer.observe(button);
             }
           }
-          if (!_scorecardGrouped) { moreButton(target, '', rows); return; }
-          familyCatalog.concat([['Unclassified', 'unclassified']])
+          target.innerHTML = '<h4>In progress · ' + esc(label) + ' (' + unfinished.length + ')</h4>'
+            + '<div class="scorecard-families"></div>'
+            + (completed.length ? '<h4>Complete · ' + esc(label) + ' (' + completed.length + ')</h4>' : '');
+          var bars = target.querySelector('.scorecard-families');
+          unfinished.concat(completed, [['Unclassified', 'unclassified']])
             .forEach(function (family) {
               var list = rows.filter(function (row) {
                 return (row.family || 'unclassified') === family[1];
               });
-              if (!list.length) return;
+              if (!list.length && (tokens.length || family[1] === 'unclassified')) return;
+              var done = completed.includes(family), parent = done || family[1] === 'unclassified' ? target : bars;
+              var groupCoverage = scorecardCoverage(families[family[1]] || [], complete);
+              var metric = family[1] === 'unclassified' ? 'Unclassified'
+                : done ? '<div class="scorecard-complete" data-scorecard-metric="' + esc(family[1])
+                  + '"><span class="scorecard-complete-mark" aria-label="Complete">\u2713</span><strong>'
+                  + esc(family[0]) + '</strong> <span>' + groupCoverage.total + '/' + groupCoverage.total + '</span></div>'
+                : scorecardMetric(family[0], groupCoverage, family[1], true);
+              if (!_scorecardGrouped) {
+                if (family[1] !== 'unclassified') parent.insertAdjacentHTML('beforeend', metric);
+                return;
+              }
               var details = document.createElement('details'), summary = document.createElement('summary');
               details.className = 'scorecard-group'; details.dataset.scorecardFamily = family[1];
               details.dataset.scorecardGroup = family[1];
-              var groupCoverage = scorecardCoverage(families[family[1]] || [], complete);
-              summary.textContent = family[0] + ' ' + (groupCoverage.seen == null ? '?' : groupCoverage.seen) + '/' + groupCoverage.total;
+              summary.innerHTML = metric;
               var content = document.createElement('div');
-              details.append(summary, content); target.appendChild(details);
+              details.append(summary, content); parent.appendChild(details);
+              function populate() {
+                if (list.length) moreButton(content, family[1], list);
+                else content.textContent = 'No verified unseen birds. Turn off Unseen to browse all.';
+              }
               details.open = !!_scorecardGroups[family[1]];
-              if (details.open) moreButton(content, family[1], list);
+              if (details.open) populate();
               details.ontoggle = function () {
                 if (!current() || !details.isConnected) return;
                 _scorecardGroups[family[1]] = details.open;
-                if (details.open) moreButton(content, family[1], list);
+                if (details.open) populate();
                 else { stopScrolling(content); content.innerHTML = ''; }
               };
             });
+          if (!_scorecardGrouped) {
+            var flat = document.createElement('div');
+            target.appendChild(flat);
+            if (rows.length) moreButton(flat, '', rows);
+            else flat.textContent = 'No birds match.';
+          }
         }
         function resetChecklist() {
           _scorecardLimit = 20; _scorecardGroupLimits = {};
@@ -55242,6 +55390,7 @@
           ToggleControls.syncPressed(this, { icon: '\uD83D\uDD0D', label: 'Unseen',
             ariaLabel: 'Show verified unseen birds only', pressed: _scorecardUnseen });
           resetChecklist();
+          updatePrevalence();
         };
         $('scorecardGroup').onclick = function () {
           _scorecardGrouped = !_scorecardGrouped;
@@ -55267,7 +55416,7 @@
             button.focus({ preventScroll: true });
           };
         });
-        if (!available) host.querySelectorAll('.scorecard-controls button').forEach(function (button) { button.disabled = true; });
+        if (!available) host.querySelectorAll('.scorecard-controls button:not(#scorecardUnseen)').forEach(function (button) { button.disabled = true; });
         if (normalize(_scorecardSearch)) familyCatalog.concat([['Unclassified', 'unclassified']]).forEach(function (family) {
           _scorecardGroups[family[1]] = true;
         });
