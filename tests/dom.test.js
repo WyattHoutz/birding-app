@@ -25,7 +25,13 @@ const zlib = require('node:zlib');
 const { JSDOM, VirtualConsole, requestInterceptor } = require('jsdom');
 const { IDBFactory } = require('fake-indexeddb');
 const { advancingFixtureDate, buildValidFixtureAt, capturedSeasonAt } = require('../assets/fixture-clock');
-const Date = advancingFixtureDate(globalThis.Date, capturedSeasonAt);
+// Keep captured pages in their source year without changing Node's clock.
+const wallDate = globalThis.Date;
+class Date extends advancingFixtureDate(wallDate, capturedSeasonAt) {
+  static now() {
+    return globalThis.Date === wallDate ? super.now() : globalThis.Date.now();
+  }
+}
 const domCatalog = require('../assets/dom-catalog');
 
 const DEFAULT_TEST_TIMEOUT_MS = 120000;
@@ -31200,6 +31206,7 @@ test('F840 raw profile shell qualifies direct and injected reads without inventi
   }
   resolved='https://ebird.org/profile/fixtureA';
   const native = new JSDOM(list,{url,runScripts:'outside-only'});
+  native.window.Date=app.window.Date;
   let bridged;
   native.window.fetch=fetch;
   native.window.mobileApp={postMessage(message){bridged=message.detail;}};
@@ -31275,6 +31282,7 @@ test('F840 browser session diagnostic captures the repaired reader without savin
   const shell=FIX('personal-profile-shell.html');
   const list=ownedPersonalListFixture().replace(/<header>[\s\S]*?<\/header>/,'');
   const native=new JSDOM(list,{url:A.personalListUrl(A.personalListOwner()),runScripts:'outside-only'});
+  native.window.Date=app.window.Date;
   native.window.fetch=async url => ({ok:true,
     url:url.endsWith('/profile') ? 'https://ebird.org/profile/fixtureA' : url,
     text:async () => url.endsWith('/profile') ? shell : list});
@@ -31348,6 +31356,7 @@ test('F838 same-session profile IDs own list reads despite mutable display names
   assert.equal(aborted,true);
   app.window.setTimeout = realTimer;
   const native = new JSDOM(list,{url:A.personalListUrl(A.personalListOwner()),runScripts:'outside-only'});
+  native.window.Date=app.window.Date;
   let bridged, profileCalls=0;
   native.window.fetch = async url => ({ok:true,
     url:url.endsWith('/profile') ? 'https://ebird.org/profile/fixtureA' : url,
@@ -31677,6 +31686,7 @@ test('F805 personal source parses owned metadata, explicit zero and date-free me
   const native = new JSDOM(ownedPersonalListFixture(), {
     url: A.personalListUrl(owner), runScripts: 'outside-only',
   });
+  native.window.Date=app.window.Date;
   native.window.mobileApp = { postMessage(value) { bridged = value; } };
   native.window.eval(A.buildPersonalListInject(owner));
   assert.equal(bridged.detail.ok, true, 'injected production parser carries every dependency');

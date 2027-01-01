@@ -4052,7 +4052,7 @@
     .scorecard-meter { height: 7px; background: #ddd; overflow: hidden; margin-top: 3px; }
     .scorecard-fill { height: 100%; }
     #prevalence { margin-top: 14px; }
-    #prevalence .scorecard-fill { background: #0072b2; }
+    #prevalence .scorecard-fill { background: var(--safe-blue-base); }
     #prevalence .sortpick { margin-left: 0; max-width: 100%; }
     .scorecard-icon { flex: none; width: 38px; height: 38px; object-fit: cover; border-radius: 6px; }
     #scorecardResults .prevalence-bird, .scorecard-group .scorecard-bird {
@@ -55077,6 +55077,7 @@
         });
       }
       function renderPrevalence(panel, scope, personalScope, page, current) {
+        if (visibleSectionId() !== 'sec-scorecardBtn') return function () {};
         var groups, icon = '<img class="scorecard-icon" alt="" loading="lazy">';
         var status = panel.querySelector('p');
         function update() {
