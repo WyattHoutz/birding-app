@@ -31551,6 +31551,22 @@ test('F1665 F841 personal Date/Name and text controls preserve dates, ordinals, 
   assert.match(visible()[0],/3\.\s*Zulu recent bird/);
   assert.match(visible()[2],/1\.\s*Beta undated bird/);
   assert.equal(app.window.localStorage.getItem(key),raw,'controls never rewrite exact personal evidence');
+  // F1892: a new year's first outing can put every bird on one date.
+  const [alpha,zulu,beta] = snapshot.rows;
+  const tied = {...snapshot,rows:[zulu,{...alpha,observedAt:zulu.observedAt},beta,snapshot.rows[3]]};
+  app.window.localStorage.setItem(key,JSON.stringify(tied));
+  controls.querySelector('[data-year-sort="name"]').click();
+  assert.match(visible()[0],/Alpha older bird/);
+  controls.querySelector('[data-year-sort="date"]').click();
+  assert.match(visible()[0],/3\.\s*Zulu recent bird/,'Date preserves eBird order on tied dates');
+  assert.match(visible()[1],/2\.\s*Alpha older bird/);
+  assert.match(visible()[2],/Beta undated bird/);
+  assert.match(app.$('myYearFilterStatus').textContent,/same date.*eBird order/i);
+  app.window.localStorage.setItem(key,JSON.stringify({...tied,rows:tied.rows.map(row=>({...row,observedAt:''}))}));
+  A.updateMyYear();
+  assert.match(visible()[0],/Zulu recent bird/);
+  assert.match(app.$('myYearFilterStatus').textContent,/No dates supplied/);
+  app.window.localStorage.setItem(key,raw);
   input('zulu');
   A.setPersonalPeriod('all');
   A.updateMyYear();

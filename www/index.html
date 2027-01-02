@@ -6521,7 +6521,7 @@
       // Single source of truth for the shipped version. The footer and the debug
       // header both render from this, and tests/version.test.js asserts it
       // matches package.json so a release can't ship a mislabeled build.
-      var APP_VERSION = '2.66.0';
+      var APP_VERSION = '2.66.1';
       var K = { api: 'ebird_api_key', region: 'ebird_region', report: 'ebird_report', seen: 'ebird_seen', seenMeta: 'ebird_seen_meta', field: 'ebird_seen_field' };
       var IMPORT_PAYLOAD_KEYS = [K.seenMeta, K.seen, 'ebird_life_names', 'ebird_year_names'];
       var _importDraft = null, _importQueues = Object.create(null), _importGenerations = Object.create(null);
@@ -64466,9 +64466,12 @@
         return !query || [entry.name,sciFor(entry.code),entry.code,alphaFor(entry.code)]
           .join(' ').toLocaleLowerCase().indexOf(query)>=0;
       }
+      function myYearDateOrder(a,b) {
+        return String(b.date || '').localeCompare(String(a.date || '')) || a.sourceIndex-b.sourceIndex;
+      }
       function myYearViewOrder(a,b) {
-        return (_myYearView.sort==='date' ? String(b.date || '').localeCompare(String(a.date || '')) : 0)
-          || a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
+        return _myYearView.sort==='date' ? myYearDateOrder(a,b)
+          : a.name.localeCompare(b.name) || a.code.localeCompare(b.code);
       }
       function updateMyYear() {
         var el = $('myYearBody'), list = $('myYearList');
@@ -64486,20 +64489,24 @@
         var escapees = {};
         (saved && saved.escapeeCodes || []).forEach(function (code) { escapees[code] = true; });
         var byRoot = {};
-        (saved && saved.rows || []).forEach(function (row) {
+        (saved && saved.rows || []).forEach(function (row,sourceIndex) {
           if (!evidence.exact[row.code] || escapees[row.code]) return;
           var root = resolveSpecies(row.code, parents), previous = byRoot[root];
           var entry = { code: root, name: speciesDisplayName(row.name, root),
-            date: row.observedAt || '', subId: row.subId || '' };
+            date: row.observedAt || '', subId: row.subId || '', sourceIndex: sourceIndex };
           if (!previous || entry.date && (!previous.date || entry.date < previous.date)) byRoot[root] = entry;
         });
-        var entries = Object.keys(byRoot).map(function (code) { return byRoot[code]; }).sort(function (a, b) {
-          return String(b.date).localeCompare(String(a.date)) || a.name.localeCompare(b.name);
-        });
+        var entries = Object.keys(byRoot).map(function (code) { return byRoot[code]; }).sort(myYearDateOrder);
         entries.forEach(function (entry,index) {entry.ordinal=entries.length-index;});
         entries=entries.filter(myYearMatches).sort(myYearViewOrder);
-        $('myYearFilterStatus').textContent=_myYearView.query.trim()
+        var status=_myYearView.query.trim()
           ? entries.length+' matching recorded species. Membership totals are unchanged.' : '';
+        if (_myYearView.sort==='date' && entries.length>1) {
+          status+=(status ? ' ' : '')+(entries[0].date
+            ? 'Newest first. Birds with the same date stay in eBird order.'
+            : 'No dates supplied. Showing eBird order.');
+        }
+        $('myYearFilterStatus').textContent=status;
         el.innerHTML = '<div class="bignum">'
           + (evidence.complete ? esc(evidence.count) + ' <small>recorded species</small>'
             + (evidence.seenCount > evidence.count ? ' <small>+ ' + esc(evidence.seenCount - evidence.count) + ' Escapees</small>' : '')
@@ -64563,11 +64570,11 @@
           button.setAttribute('aria-label', action.getAttribute('aria-label'));
         });
         var ex = { escapee: [], hybrid: [], additional: [] };
-        (saved && saved.rows || []).forEach(function (row) {
+        (saved && saved.rows || []).forEach(function (row,sourceIndex) {
           if (evidence.exact[row.code] && !escapees[row.code]) return;
           var taxon = _taxonomyModel && _taxonomyModel.byCode[row.code];
           var category = escapees[row.code] ? 'escapee' : taxon && taxon.category === 'hybrid' ? 'hybrid' : 'additional';
-          ex[category].push({ code: row.code, name: row.name, date: row.observedAt, subId: row.subId });
+          ex[category].push({ code: row.code, name: row.name, date: row.observedAt, subId: row.subId, sourceIndex: sourceIndex });
         });
         var groups = [
           ['escapee', '\u2731 Exotic: escapee', 'Released or escaped birds. eBird does not count these toward your species total, and neither does this list.'],

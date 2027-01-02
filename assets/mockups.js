@@ -4904,6 +4904,12 @@ const BOOTSTRAP = `
           date:index===3?'':A.todayStr(),observedAt:index===3?'':A.todayStr()+' 09:00',
           sensitive:index===3});})};
       A.setScorecardAnnual('US-WA',scorePage);
+      var historyKey='prevalence-v1|4fa7b334-ce0d-4e88-aaae-2e0c138d049e|US-WA|'+scorePage.source.year;
+      localStorage.setItem('ebird_gbif_v1',JSON.stringify({...A.gbifCache(),[historyKey]:{at:Date.now(),v:{
+        region:'US-WA',year:scorePage.source.year-1,count:12,
+        months:Array.from({length:12},(_,i)=>({name:String(i+1),count:1})),
+        names:scoreTaxa.map(function(row,i){return {name:row.sci,count:[5,4,2,1][i]};})
+      }}}));
       A.renderScorecard(scorePage,{region:'US-WA',day:A.todayStr(),
         counts:{fragul:3,lewwoo:4,tersan:2}});
       if(host.querySelectorAll('[data-scorecard-mode]').length!==4
@@ -4914,6 +4920,8 @@ const BOOTSTRAP = `
         throw new Error('Scorecard gallery requires four modes, qualified progress/completed groups and production defaults');
       host.querySelector('[data-scorecard-group="Shorebirds"]').open=true;
       await new Promise(function(resolve){requestAnimationFrame(function(){requestAnimationFrame(resolve);});});
+      if(document.querySelectorAll('#prevalence details').length!==4)
+        throw new Error('Scorecard gallery requires four populated Prevalence groups');
       markHost(host,label);
     } else if (spec.kind === 'stakeout-merged') {
       await prepareStakeoutSpts(A, document, sec, false);
